@@ -49,7 +49,7 @@ python infra/server_scheduler.py   # 배치 스케줄러 (crontab 파싱 → APS
 | `/ticker`, `/compare` | 개별 종목 상세·비교 | `services/etf_holdings_service.py` |
 | `/batch`, `/system` | 배치 수동 실행·상태 | `utils/system_service.py`, `utils/batch_queue.py` |
 | `/data-tables` | DB 컬렉션 카탈로그 — 분류·크기·고아 데이터 | `utils/data_table_catalog.py` |
-| `/m` | 폰 전용. 모바일 전용 API 는 만들지 않는다(`web/app/m/mobile-data.ts` 가 기존 API 합성) | |
+| `/m`, `/m/assets`, `/m/details` | 미니앱. 화면·공통 틀·스타일·데이터 연결은 `web/app/m/`에 모으고, `MobileFrame`이 하단 탐색을 공유한다. 모바일 전용 API는 만들지 않으며 `mobile-data.ts`가 기존 API를 합성한다. 가격 판정은 데스크톱과 같은 공통 경로를 사용한다. | `web/app/m/` |
 
 사고팔기의 구버전 화면·배치가 공유 DB를 더 이상 읽지 않으면 `strategy_trade_settings.accounts.*.pools`를 일괄 제거한다. `strategies.*.pool`은 가격 출처와 기존 주문 연결에 사용한다.
 `strategy_trade_settings.strategies.*.sort_order`는 계좌별 사고팔기 목록의 표시 순서다.

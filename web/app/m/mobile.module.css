@@ -1,10 +1,11 @@
 /* 모바일 전용(`/m`) 스타일 — 폰 폭 기준. 데스크톱 화면 CSS 와 섞이지 않게 모듈로 둔다. */
 
-/* 화면 전체 틀 — 헤더·본문·푸터. 푸터는 항상 화면 아래에 붙는다. */
+/* 미니앱 공통 틀 — 하단 메뉴와 아이폰 홈 표시줄만큼 본문 공간을 확보한다. */
 .frame {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
   width: 100%;
 }
 
@@ -40,13 +41,13 @@
   min-width: 0;
 }
 
-/* 푸터 — 기준 시각과 새로고침. iOS 홈 인디케이터 영역만큼 아래를 띄운다. */
+/* 갱신 정보 — 고정 메뉴 위에서 본문과 함께 스크롤한다. */
 .footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px;
   border-top: 1px solid var(--border-color, #e9ecef);
   color: var(--text-muted);
   font-size: var(--fs-sm);
@@ -74,11 +75,7 @@
   font-weight: 800;
 }
 
-.backLink {
-  color: var(--text-muted);
-  text-decoration: none;
-  font-size: var(--fs-base);
-}
+
 
 .summaryCard {
   background: var(--bg-muted, rgba(0, 0, 0, 0.03));
@@ -197,40 +194,60 @@
   font-weight: 700;
 }
 
-/* 홈(런처) — 위는 비우고 버튼은 아래에 둔다(엄지가 닿는 자리). */
-.homePage {
-  justify-content: flex-start;
+.assetsPage {
   gap: 14px;
 }
 
-.homeTop {
-  flex: 1;
-}
-
-.homeMenu {
+.bottomNav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-height: calc(64px + env(safe-area-inset-bottom));
+  padding: 4px env(safe-area-inset-right) calc(4px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  border-top: 1px solid var(--border-color, #e9ecef);
+  background: var(--bg);
 }
 
-.homeButton {
+.bottomTab {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 64px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--accent);
-  color: #fff;
-  font-size: var(--fs-lg);
-  font-weight: 700;
+  gap: 4px;
+  min-height: 56px;
+  color: var(--text-muted);
   text-decoration: none;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 
-.homeButton:active {
-  transform: translateY(1px);
-  box-shadow: none;
+.bottomTab[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.bottomTab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+
+.emptyState {
+  margin: auto;
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--fs-base);
+}
+
+.emptyTitle {
+  margin: 0 0 8px;
+  font-size: var(--fs-lg);
+  color: var(--text);
 }
 
 .state {

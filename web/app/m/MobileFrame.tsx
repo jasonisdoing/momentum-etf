@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { IconChartLine, IconWallet, IconListDetails } from "@tabler/icons-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import styles from "./mobile.module.css";
@@ -45,8 +47,7 @@ export function MobileMaskProvider({ children }: { children: ReactNode }) {
 
 type Props = {
   title: string;
-  /** 홈이 아니면 뒤로 갈 주소 — 주면 왼쪽에 `←` 가 나온다. */
-  backHref?: string;
+  showMaskToggle: boolean;
   /** 기준 시각 — 이 화면 데이터를 받아온 시점. */
   loadedAt?: Date | null;
   onRefresh?: () => void;
@@ -61,41 +62,43 @@ function formatTime(value: Date): string {
   return `${pad(value.getHours())}시 ${pad(value.getMinutes())}분 ${pad(value.getSeconds())}초`;
 }
 
-/** 모바일 화면 공용 틀 — 헤더(제목·금액 숨김) + 본문 + 푸터(기준 시각·새로고침). */
+const MINIAPP_TABS = [
+  { href: "/m", label: "종목", icon: IconChartLine },
+  { href: "/m/assets", label: "자산", icon: IconWallet },
+  { href: "/m/details", label: "상세", icon: IconListDetails },
+];
+
+/** 미니앱 공용 틀 — 헤더·본문·갱신 정보·하단 고정 탐색. */
 export function MobileFrame({
   title,
-  backHref,
+  showMaskToggle,
   loadedAt,
   onRefresh,
   refreshing,
   children,
 }: Props) {
   const { hidden, toggle } = useContext(MobileMaskContext);
+  const pathname = usePathname();
 
   return (
     <div className={styles.frame}>
       <header className={styles.header}>
         <span className={styles.headerLeft}>
-          {backHref ? (
-            <Link href={backHref} className={styles.backLink} aria-label="뒤로">
-              ←
-            </Link>
-          ) : null}
           <span className={styles.headerTitle}>{title}</span>
         </span>
-        <button
+        {showMaskToggle ? <button
           type="button"
           className={styles.iconButton}
           onClick={toggle}
           aria-label={hidden ? "금액 표시" : "금액 숨김"}
         >
           {hidden ? "🙈" : "👁"}
-        </button>
+        </button> : null}
       </header>
 
       <main className={styles.page}>{children}</main>
 
-      <footer className={styles.footer}>
+      {loadedAt || onRefresh ? <footer className={styles.footer}>
         <span>{loadedAt ? `${formatTime(loadedAt)} 기준` : "-"}</span>
         {onRefresh ? (
           <button
@@ -108,7 +111,18 @@ export function MobileFrame({
             {refreshing ? "…" : "↻"}
           </button>
         ) : null}
-      </footer>
+      </footer> : null}
+      <nav className={styles.bottomNav} aria-label="미니앱 메뉴">
+        {MINIAPP_TABS.map(({ href, label, icon: Icon }) => {
+          const active = pathname === href || (href !== "/m" && pathname.startsWith(`${href}/`));
+          return (
+            <Link key={href} href={href} className={styles.bottomTab} aria-current={active ? "page" : undefined}>
+              <Icon size={22} stroke={1.8} aria-hidden="true" />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }

@@ -1,27 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Cell, Pie, PieChart } from "recharts";
 
-import type { HoldingsRow } from "../../assets/assets-helpers";
 import { MobileFrame, useMaskedAmount } from "../MobileFrame";
 import { signColor } from "@/lib/grid-cells";
 import styles from "../mobile.module.css";
 import {
+  ACCOUNT_COLORS,
   accountLabel,
   formatKoreanMoney,
   formatKrw,
   formatPct,
   loadMobileSnapshot,
   type MobileAccount,
+  type MobilePeriods,
   type MobileTotals,
 } from "../mobile-data";
 
-/** 자산 — 전체 요약 + 계좌 목록. 계좌를 누르면 그 자리에서 보유 종목이 펼쳐진다. */
+const PERIOD_LABELS: { key: keyof MobilePeriods; label: string }[] = [
+  { key: "daily", label: "금일" },
+  { key: "weekly", label: "금주" },
+  { key: "monthly", label: "금월" },
+  { key: "yearly", label: "금년" },
+];
+
+/** 미니앱 자산 — 총자산·계좌별 비중·기간 수익률. */
 export function MobileAssetsClient() {
   const [accounts, setAccounts] = useState<MobileAccount[]>([]);
   const [totals, setTotals] = useState<MobileTotals | null>(null);
-  const [rows, setRows] = useState<HoldingsRow[]>([]);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [periods, setPeriods] = useState<MobilePeriods>({});
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +42,7 @@ export function MobileAssetsClient() {
       const snapshot = await loadMobileSnapshot();
       setAccounts(snapshot.accounts);
       setTotals(snapshot.totals);
-      setRows(snapshot.rows);
+      setPeriods(snapshot.periods);
       setLoadedAt(new Date());
     } catch (loadError) {
       setError(
@@ -49,153 +57,116 @@ export function MobileAssetsClient() {
     void load();
   }, [load]);
 
-  // 계좌별 보유 종목 — 평가금액 큰 순. 폰에서는 정렬 컨트롤 없이 한 기준으로 고정한다.
-  const holdingsByAccount = useMemo(() => {
-    const grouped = new Map<string, HoldingsRow[]>();
-    for (const row of rows) {
-      const key = row.account_id;
-      if (!key) continue;
-      if (!grouped.has(key)) grouped.set(key, []);
-      grouped.get(key)!.push(row);
-    }
-    for (const list of grouped.values()) {
-      list.sort((a, b) => (b.valuation_krw ?? 0) - (a.valuation_krw ?? 0));
-    }
-    return grouped;
-  }, [rows]);
+  // 계좌별 비중 — 총자산 기준. 비중이 큰 순으로 돌려 색이 섞이지 않게 한다.
+  const pieData = useMemo(() => {
+    const total = accounts.reduce(
+      (sum, account) => sum + account.total_assets_krw,
+      0,
+    );
+    if (total <= 0) return [];
+    return [...accounts]
+      .sort((a, b) => b.total_assets_krw - a.total_assets_krw)
+      .map((account) => ({
+        name: accountLabel(account),
+        amount: account.total_assets_krw,
+        weight_pct: (account.total_assets_krw / total) * 100,
+      }));
+  }, [accounts]);
 
   return (
     <MobileFrame
       title="자산"
-      backHref="/m"
+      showMaskToggle={true}
       loadedAt={loadedAt}
       onRefresh={() => void load()}
       refreshing={loading}
     >
-      <div className={styles.page}>
+      <div className={`${styles.page} ${styles.assetsPage}`}>
         {error ? (
           <div className={styles.state}>{error}</div>
-        ) : loading || !totals ? (
-          <div className={styles.state}>불러오는 중…</div>
         ) : (
           <>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>총자산</span>
               <span className={styles.summaryValue}>
-                {mask(formatKrw(totals.total_assets))}
+                {mask(formatKrw(totals?.total_assets ?? null))}
               </span>
-              <div className={styles.summaryMetrics}>
-                <span>
-                  <span className={styles.metricLabel}>금일</span>
-                  <span
-                    className={styles.metricValue}
-                    style={{ color: signColor(totals.daily_return_pct) }}
+            </div>
+
+            <section className={styles.section}>
+              <h2 className={styles.sectionTitle}>계좌 비중</h2>
+              <div className={styles.pieBlock}>
+                <PieChart
+                  width={150}
+                  height={150}
+                  margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                >
+                  <Pie
+                    data={pieData}
+                    dataKey="weight_pct"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={38}
+                    outerRadius={68}
+                    paddingAngle={2}
+                    strokeWidth={0}
+                    isAnimationActive={false}
                   >
-                    {formatPct(totals.daily_return_pct)}
-                  </span>
-                </span>
-                <span>
-                  <span className={styles.metricLabel}>누적</span>
-                  <span
-                    className={styles.metricValue}
-                    style={{ color: signColor(totals.net_profit_pct) }}
-                  >
-                    {formatPct(totals.net_profit_pct)} (
-                    {mask(formatKoreanMoney(totals.net_profit))})
-                  </span>
-                </span>
+                    {pieData.map((_, index) => (
+                      <Cell
+                        key={index}
+                        fill={ACCOUNT_COLORS[index % ACCOUNT_COLORS.length]}
+                      />
+                    ))}
+                  </Pie>
+                </PieChart>
+                <div className={styles.pieLegend}>
+                  {pieData.map((item, index) => (
+                    <span key={item.name} className={styles.legendRow}>
+                      <span
+                        className={styles.legendDot}
+                        style={{
+                          background:
+                            ACCOUNT_COLORS[index % ACCOUNT_COLORS.length],
+                        }}
+                      />
+                      <span className={styles.legendName}>{item.name}</span>
+                      <span className={styles.legendAmount}>
+                        {mask(formatKoreanMoney(item.amount))}
+                      </span>
+                      <span className={styles.legendValue}>
+                        {item.weight_pct.toFixed(1)}%
+                      </span>
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
+            </section>
 
-            <div className={styles.list}>
-              {accounts.map((account) => {
-                const expanded = expandedId === account.account_id;
-                const holdings =
-                  holdingsByAccount.get(account.account_id) ?? [];
-                return (
-                  <div key={account.account_id} className={styles.group}>
-                    <button
-                      type="button"
-                      className={styles.row}
-                      aria-expanded={expanded}
-                      onClick={() =>
-                        setExpandedId(expanded ? null : account.account_id)
-                      }
-                    >
-                      <span className={styles.rowMain}>
-                        <span className={styles.rowName}>
-                          {expanded ? "▾" : "▸"} {accountLabel(account)}
-                        </span>
-                        <span className={styles.rowSub}>
-                          {holdings.length}종목 · 현금{" "}
-                          {mask(formatKoreanMoney(account.cash_balance_krw))}
+            <section className={styles.section}>
+              <h2 className={styles.sectionTitle}>수익률</h2>
+              <div className={styles.periodCard}>
+                {PERIOD_LABELS.map(({ key, label }) => {
+                  const item = periods[key];
+                  return (
+                    <div key={key} className={styles.periodRow}>
+                      <span className={styles.metricLabel}>{label}</span>
+                      <span
+                        className={styles.periodValue}
+                        style={{ color: signColor(item?.return_pct) }}
+                      >
+                        {formatPct(item?.return_pct)}
+                        <span className={styles.periodProfit}>
+                          {mask(formatKoreanMoney(item?.profit))}
                         </span>
                       </span>
-                      <span className={styles.rowSide}>
-                        <span className={styles.rowAmount}>
-                          {mask(formatKoreanMoney(account.total_assets_krw))}
-                        </span>
-                        <span
-                          className={styles.rowPct}
-                          style={{
-                            color: signColor(account.daily_return_pct),
-                          }}
-                        >
-                          {formatPct(account.daily_return_pct)}
-                        </span>
-                      </span>
-                    </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
-                    {expanded ? (
-                      <div className={styles.children}>
-                        {holdings.length === 0 ? (
-                          <div className={styles.state}>
-                            보유 종목이 없습니다.
-                          </div>
-                        ) : (
-                          holdings.map((row) => {
-                            const weight =
-                              account.total_assets_krw > 0
-                                ? (row.valuation_krw /
-                                    account.total_assets_krw) *
-                                  100
-                                : 0;
-                            return (
-                              <div
-                                key={`${account.account_id}:${row.ticker}`}
-                                className={styles.childRow}
-                              >
-                                <span className={styles.rowMain}>
-                                  <span className={styles.rowName}>
-                                    {row.name}
-                                  </span>
-                                  <span className={styles.rowSub}>
-                                    {row.ticker} · {weight.toFixed(1)}%
-                                  </span>
-                                </span>
-                                <span className={styles.rowSide}>
-                                  <span className={styles.rowAmount}>
-                                    {mask(formatKoreanMoney(row.valuation_krw))}
-                                  </span>
-                                  <span
-                                    className={styles.rowPct}
-                                    style={{
-                                      color: signColor(row.return_pct),
-                                    }}
-                                  >
-                                    {formatPct(row.return_pct)}
-                                  </span>
-                                </span>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
           </>
         )}
       </div>
