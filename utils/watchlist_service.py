@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from config import CACHE_TTL_LIVE
+from config import WATCHLIST_QUOTE_REFRESH_SECONDS
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
 
@@ -31,7 +31,7 @@ def _public(document: dict | None) -> dict:
         if document is None
         else {"lists": document["lists"], "revision": document["revision"]}
     )
-    return {**state, "country": COUNTRY, "quote_refresh_seconds": CACHE_TTL_LIVE}
+    return {**state, "country": COUNTRY, "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS}
 
 
 def load_watchlists() -> dict:

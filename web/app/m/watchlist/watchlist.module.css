@@ -101,3 +101,14 @@ button.stockIdentity { min-height: 44px; cursor: pointer; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-base); }
 .formError { margin: 8px 0 0; color: var(--tblr-red, #d63939); font-size: var(--fs-sm); }
+
+.emojiNameRow { display: flex; align-items: stretch; gap: 6px; }
+.emojiNameRow input { min-width: 0; }
+.emojiTrigger { display: flex; align-items: center; justify-content: center; min-width: 44px; border: 1px solid var(--border-color, #e9ecef); border-radius: 6px; background: var(--bg); color: var(--text); font-size: var(--fs-2xl); }
+.emojiPicker { border: 1px solid var(--border-color, #e9ecef); border-radius: 8px; background: var(--bg); }
+.emojiCategories { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border-color, #e9ecef); }
+.emojiCategories button, .emojiGrid button { min-width: 0; min-height: 40px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-2xl); cursor: pointer; }
+.emojiCategories button { flex: 1; flex-shrink: 0; min-width: 38px; }
+.emojiCategories button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+.emojiGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 4px; max-height: 240px; overflow-y: auto; }
+.emojiGrid button[aria-pressed="true"] { background: var(--bg-muted); border-radius: 6px; }

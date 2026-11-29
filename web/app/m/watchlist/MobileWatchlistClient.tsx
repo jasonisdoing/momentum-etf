@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
+import { EmojiNameInput } from "./EmojiNameInput";
 import { AppModal } from "../../components/AppModal";
 import { formatCurrencyPrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
@@ -183,7 +184,7 @@ export function MobileWatchlistClient() {
     <AppModal open={nameDraft !== null} title={`${nameDraft?.kind === "group" ? "소그룹" : "관심목록"} ${nameDraft?.id ? "이름 수정" : "추가"}`} onClose={close}
       footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-name-form" className="btn btn-primary" disabled={!nameDraft?.name.trim()}>적용</button></>}>
       <form id="watchlist-name-form" onSubmit={saveName}>
-        <label className={styles.field}>이름<input autoFocus required className="form-control" value={nameDraft?.name ?? ""} onChange={(event) => { if (nameDraft) setNameDraft({ ...nameDraft, name: event.target.value }); setFormError(null); }} /></label>
+        <EmojiNameInput value={nameDraft?.name ?? ""} onChange={(name) => { if (nameDraft) setNameDraft({ ...nameDraft, name }); setFormError(null); }} />
         {formError ? <p role="alert" className={styles.formError}>{formError}</p> : null}
       </form>
     </AppModal>

@@ -7,7 +7,7 @@ const proxy = createFastApiProxy({
   GET: {
     path: "/internal/quotes",
     error: "시세를 불러오지 못했습니다.",
-    forwardQuery: ["country", "tickers"],
+    forwardQuery: ["country", "tickers", "profile"],
   },
 });
 

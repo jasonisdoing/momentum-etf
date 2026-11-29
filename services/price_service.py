@@ -4,6 +4,7 @@ import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from math import isfinite
+from threading import Lock
 from typing import Any
 
 from config import CACHE_TTL_COMPUTE, CACHE_TTL_LIVE, MARKET_SCHEDULES
@@ -44,8 +45,27 @@ _FX_RETRY_BASE_SECONDS = 3.0
 _FX_CACHE: dict[str, dict[str, Any]] = {}
 
 
+_SNAPSHOT_LOCKS: dict[str, Any] = {}
+
+
 def get_realtime_snapshot(country_code: str, tickers: Sequence[str]) -> dict[str, dict[str, float]]:
-    """국가별 실시간 스냅샷을 반환한다. 종목별 캐시를 사용한다."""
+    """기존 국가별 신선도 정책으로 공통 종목 캐시를 읽는다."""
+    country = _normalize_country_code(country_code)
+    return get_realtime_snapshot_with_max_age(country, tickers, _get_realtime_ttl_seconds(country))
+
+
+def get_realtime_snapshot_with_max_age(
+    country_code: str, tickers: Sequence[str], max_age_seconds: int
+) -> dict[str, dict[str, float]]:
+    """같은 캐시·가격 판정에서 요청 신선도만 달리하고 동시 만료 조회를 합친다."""
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds <= 0:
+        raise ValueError("시세 최대 수명은 양의 정수 초여야 합니다.")
+    country = _normalize_country_code(country_code)
+    with _SNAPSHOT_LOCKS.setdefault(country, Lock()):
+        return _load_realtime_snapshot(country, tickers, max_age_seconds)
+
+
+def _load_realtime_snapshot(country_code: str, tickers: Sequence[str], ttl_seconds: int) -> dict[str, dict[str, float]]:
     from utils.market_session import market_session
 
     country = _normalize_country_code(country_code)
@@ -54,7 +74,6 @@ def get_realtime_snapshot(country_code: str, tickers: Sequence[str]) -> dict[str
         return {}
 
     now = datetime.now()
-    ttl_seconds = _get_realtime_ttl_seconds(country)
     session = market_session(country)["session"]
 
     # 캐시 히트/만료 분리
@@ -679,7 +698,7 @@ def _reuse_stale_fx_cache(cache_key: str, exc: Exception) -> dict[str, Any] | No
 
 
 def _get_realtime_ttl_seconds(country: str) -> int:
-    return 60
+    return CACHE_TTL_LIVE
 
 
 # 지원 통화 → 야후 심볼. 조회 대상은 호출부가 고른다 — 8개를 전부 받는 데 실측 3.7초가
