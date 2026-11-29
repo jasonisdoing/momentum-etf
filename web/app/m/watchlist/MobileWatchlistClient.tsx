@@ -13,7 +13,7 @@ import styles from "./watchlist.module.css";
 
 type NameDraft = { kind: "list" | "group"; id: string | null; name: string };
 type StockDraft = { stock: WatchStock; originalGroupId: string | null; groupId: string | null; existing: boolean };
-type Removal = { title: string; description: string; remove: () => void };
+type Removal = { title: string; description: string; remove: () => Promise<boolean> };
 
 /** 새로 만드는 모바일 편집 컨트롤은 목록·그룹·종목에서 같은 모양과 순서를 쓴다. */
 function OrderControls({ label, index, count, onMove, onDelete }: {
@@ -27,7 +27,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, setLists, selectedId, setSelectedId, country, refreshSeconds, loading, ready, saving, dirty, error, save, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState<NameDraft | null>(null);
   const [stockDraft, setStockDraft] = useState<StockDraft | null>(null);
@@ -42,14 +42,17 @@ export function MobileWatchlistClient() {
   const { quotes, updatedAt, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds);
 
   const updateList = (update: (list: Watchlist) => Watchlist) => {
-    setLists((current) => current.map((list) => list.id === selectedId ? update(list) : list));
+    return changeLists((current) => {
+      if (!current.some((list) => list.id === selectedId)) throw new Error("선택한 관심목록이 없습니다.");
+      return current.map((list) => list.id === selectedId ? update(list) : list);
+    });
   };
-  const close = () => { resolveRequest.current?.abort(); resolveRequest.current = null; setResolving(false); setNameDraft(null); setStockDraft(null); setFormError(null); };
+  const close = () => { if (saving) return; resolveRequest.current?.abort(); resolveRequest.current = null; setResolving(false); setNameDraft(null); setStockDraft(null); setFormError(null); };
   const addStock = (groupId: string | null) => {
     setFormError(null);
     setStockDraft({ stock: { id: crypto.randomUUID(), symbol: "" }, groupId, originalGroupId: groupId, existing: false });
   };
-  const saveName = (event: FormEvent) => {
+  const saveName = async (event: FormEvent) => {
     event.preventDefault();
     if (!nameDraft || !nameDraft.name.trim()) return;
     const name = nameDraft.name.trim();
@@ -57,21 +60,28 @@ export function MobileWatchlistClient() {
     if (peers?.some((item) => item.id !== nameDraft.id && item.name === name)) {
       setFormError("같은 이름이 이미 있습니다."); return;
     }
+    let committed: boolean;
     if (nameDraft.kind === "list") {
       if (nameDraft.id === null) {
         const id = crypto.randomUUID();
-        setLists((current) => [...current, { id, name, stocks: [], groups: [] }]);
-        setSelectedId(id);
+        committed = await changeLists((current) => [...current, { id, name, stocks: [], groups: [] }]);
+        if (committed) setSelectedId(id);
       } else {
-        setLists((current) => current.map((list) => list.id === nameDraft.id ? { ...list, name } : list));
+        committed = await changeLists((current) => {
+          if (!current.some((list) => list.id === nameDraft.id)) throw new Error("수정할 관심목록이 없습니다.");
+          return current.map((list) => list.id === nameDraft.id ? { ...list, name } : list);
+        });
       }
     } else {
       const id = nameDraft.id ?? crypto.randomUUID();
-      updateList((list) => ({ ...list, groups: nameDraft.id === null
-        ? [...list.groups, { id, name, stocks: [] }]
-        : list.groups.map((group) => group.id === id ? { ...group, name } : group) }));
+      committed = await updateList((list) => {
+        if (nameDraft.id !== null && !list.groups.some((group) => group.id === id)) throw new Error("수정할 소그룹이 없습니다.");
+        return { ...list, groups: nameDraft.id === null
+          ? [...list.groups, { id, name, stocks: [] }]
+          : list.groups.map((group) => group.id === id ? { ...group, name } : group) };
+      });
     }
-    close();
+    if (committed) close();
   };
   const saveStock = async (event: FormEvent) => {
     event.preventDefault();
@@ -93,7 +103,10 @@ export function MobileWatchlistClient() {
       if (!response.ok) throw new Error(meta.error ?? "미국 티커를 확인하지 못했습니다.");
       if (meta.country_code !== country || meta.ticker !== stock.symbol) throw new Error("미국 종목만 등록할 수 있습니다.");
       if (resolveRequest.current !== controller) return;
-    updateList((list) => {
+    clearTimeout(timeout);
+    const committed = await updateList((list) => {
+      const original = stockDraft.originalGroupId === null ? list.stocks : list.groups.find((group) => group.id === stockDraft.originalGroupId)?.stocks;
+      if (stockDraft.existing && !original?.some((item) => item.id === stock.id)) throw new Error("수정할 종목이 없습니다.");
       if (stockDraft.existing && stockDraft.originalGroupId === stockDraft.groupId) {
         return updateStocks(list, stockDraft.groupId, (stocks) => stocks.map((item) => item.id === stock.id ? stock : item));
       }
@@ -101,7 +114,7 @@ export function MobileWatchlistClient() {
         ? updateStocks(list, stockDraft.originalGroupId, (stocks) => stocks.filter((item) => item.id !== stock.id)) : list;
       return updateStocks(removed, stockDraft.groupId, (stocks) => [...stocks, stock]);
     });
-    close();
+    if (committed) close();
     } catch (error) {
       if (resolveRequest.current === controller) setFormError(controller.signal.aborted ? "티커 확인 시간이 초과됐습니다." : error instanceof Error ? error.message : "티커 확인 실패");
     } finally {
@@ -113,9 +126,10 @@ export function MobileWatchlistClient() {
     if (!selected) return;
     const index = lists.findIndex((list) => list.id === selected.id);
     const next = lists[index + 1] ?? lists[index - 1];
-    setRemoval({ title: "관심목록 삭제", description: `${selected.name} 목록과 그 안의 소그룹·종목을 모두 삭제합니다.`, remove: () => {
-      setLists((current) => current.filter((list) => list.id !== selected.id));
-      setSelectedId(next?.id ?? null);
+    setRemoval({ title: "관심목록 삭제", description: `${selected.name} 목록과 그 안의 소그룹·종목을 모두 삭제합니다.`, remove: async () => {
+      const committed = await changeLists((current) => current.filter((list) => list.id !== selected.id));
+      if (committed) setSelectedId(next?.id ?? null);
+      return committed;
     } });
   };
 
@@ -130,12 +144,13 @@ export function MobileWatchlistClient() {
       {editing ? <OrderControls label={stock.symbol} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
         onDelete={() => setRemoval({ title: "종목 삭제", description: `${stock.symbol}을 관심목록에서 삭제합니다.`, remove: () => {
-          updateList((list) => updateStocks(list, groupId, (items) => items.filter((item) => item.id !== stock.id)));
+          return updateList((list) => updateStocks(list, groupId, (items) => items.filter((item) => item.id !== stock.id)));
         } })} /> : null}
     </div>
   ));
 
   return <MobileFrame title="종목" showHeader={false} showMaskToggle={false}>
+    {saving ? <p role="status" className={styles.notice}>저장 중…</p> : null}
     {loading ? <p className={styles.notice}>관심목록 불러오는 중…</p> : null}
     {error ? <p role="alert" className={styles.formError}>{error} {!ready ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError} {updatedAt ? "마지막 조회 가격을 표시합니다." : ""}</p> : null}
@@ -147,7 +162,6 @@ export function MobileWatchlistClient() {
             onClick={() => setSelectedId(list.id)}>{list.name}</button>)}
         </nav>
         <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}><IconPlus size={21} /></button>
-        {dirty ? <button type="button" className={styles.editButton} onClick={() => void save()}>{saving ? "저장 중…" : "저장"}</button> : null}
         {selected ? <button type="button" className={styles.editButton} aria-pressed={editing} onClick={() => setEditing((current) => !current)}>{editing ? "완료" : "편집"}</button> : null}
       </div>
       {!selected ? <div className={styles.emptyState}>
@@ -163,7 +177,7 @@ export function MobileWatchlistClient() {
         <div className={styles.columnHeader}><span>티커</span><span>현재가</span><span>변동%</span>{editing ? <span>순서·삭제</span> : null}</div>
         {editing ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name }); }}><IconPencil size={15} /> {selected.name}</button>
-          <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => setLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
+          <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
         </div> : null}
         {renderStocks(selected.stocks, null)}
         {selected.groups.map((group, index) => <section key={group.id} aria-label={group.name}>
@@ -182,26 +196,29 @@ export function MobileWatchlistClient() {
       </>}
     </div>
     <AppModal open={nameDraft !== null} title={`${nameDraft?.kind === "group" ? "소그룹" : "관심목록"} ${nameDraft?.id ? "이름 수정" : "추가"}`} onClose={close}
-      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-name-form" className="btn btn-primary" disabled={!nameDraft?.name.trim()}>적용</button></>}>
-      <form id="watchlist-name-form" onSubmit={saveName}>
+      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-name-form" className="btn btn-primary" disabled={!nameDraft?.name.trim() || saving}>{saving ? "저장 중…" : "저장"}</button></>}>
+      <form id="watchlist-name-form" onSubmit={(event) => void saveName(event)}>
         <EmojiNameInput value={nameDraft?.name ?? ""} onChange={(name) => { if (nameDraft) setNameDraft({ ...nameDraft, name }); setFormError(null); }} />
-        {formError ? <p role="alert" className={styles.formError}>{formError}</p> : null}
+        {formError || error ? <p role="alert" className={styles.formError}>{formError || error}</p> : null}
+        {error ? <button type="button" className="btn btn-outline-secondary" onClick={() => void reload()}>최신 목록 불러오기</button> : null}
       </form>
     </AppModal>
     <AppModal open={stockDraft !== null} title={`종목 ${stockDraft?.existing ? "수정" : "추가"}`} onClose={close}
-      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-stock-form" className="btn btn-primary" disabled={!stockDraft?.stock.symbol.trim() || resolving}>{resolving ? "확인 중…" : "적용"}</button></>}>
+      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-stock-form" className="btn btn-primary" disabled={!stockDraft?.stock.symbol.trim() || resolving}>{saving ? "저장 중…" : resolving ? "확인 중…" : "저장"}</button></>}>
       <form id="watchlist-stock-form" onSubmit={(event) => void saveStock(event)} className={styles.form}>
         <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label>
 
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>
           <option value="">그룹 없음</option>{selected?.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label>
-        {formError ? <p role="alert" className={styles.formError}>{formError}</p> : null}
+        {formError || error ? <p role="alert" className={styles.formError}>{formError || error}</p> : null}
+        {error ? <button type="button" className="btn btn-outline-secondary" onClick={() => void reload()}>최신 목록 불러오기</button> : null}
       </form>
     </AppModal>
-    <AppModal open={removal !== null} title={removal?.title ?? "삭제"} onClose={() => setRemoval(null)}
-      footer={<><button type="button" className="btn btn-outline-secondary" onClick={() => setRemoval(null)}>취소</button><button type="button" className="btn btn-danger" onClick={() => { removal?.remove(); setRemoval(null); }}>삭제</button></>}>
+    <AppModal open={removal !== null} title={removal?.title ?? "삭제"} onClose={() => { if (!saving) setRemoval(null); }}
+      footer={<><button type="button" className="btn btn-outline-secondary" onClick={() => setRemoval(null)}>취소</button><button type="button" className="btn btn-danger" onClick={() => { void (async () => { if (removal && await removal.remove()) setRemoval(null); })(); }}>삭제</button></>}>
       <p>{removal?.description}</p>
+      {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
     </AppModal>
     </fieldset>
   </MobileFrame>;

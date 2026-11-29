@@ -1,0 +1,49 @@
+export type WatchStock = { id: string; symbol: string };
+export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
+export type Watchlist = { id: string; name: string; stocks: WatchStock[]; groups: WatchGroup[] };
+export type StoredWatchlists = { lists: Watchlist[]; revision: number; country: string; quote_refresh_seconds: number };
+type Payload = { lists: Watchlist[]; revision: number } | null;
+export type WatchlistRequest = (method: "GET" | "PUT", payload: Payload) => Promise<StoredWatchlists>;
+
+export async function requestWatchlists(method: "GET" | "PUT", payload: Payload): Promise<StoredWatchlists> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch("/api/watchlists", {
+      method, cache: "no-store", signal: controller.signal,
+      ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "관심목록 요청에 실패했습니다.");
+    if (!Array.isArray(result.lists) || !Number.isInteger(result.revision) || typeof result.country !== "string" || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
+      throw new Error("관심목록 응답 형식이 올바르지 않습니다.");
+    }
+    return result;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("관심목록 요청 시간이 초과됐습니다. 다시 시도하세요.");
+    throw error;
+  } finally { clearTimeout(timeout); }
+}
+
+function signature(lists: Watchlist[]): string {
+  return JSON.stringify(lists.map((list) => [list.id, list.name, list.stocks.map((stock) => [stock.id, stock.symbol]),
+    list.groups.map((group) => [group.id, group.name, group.stocks.map((stock) => [stock.id, stock.symbol])])]));
+}
+
+/** 저장 요청은 한 번만 보낸다. 응답을 잃었으면 저장본과 대조한 뒤 성공 여부를 확정한다. */
+export async function commitWatchlistChange(
+  current: StoredWatchlists,
+  update: (lists: Watchlist[]) => Watchlist[],
+  request: WatchlistRequest,
+): Promise<StoredWatchlists> {
+  const lists = update(structuredClone(current.lists));
+  try {
+    return await request("PUT", { lists, revision: current.revision });
+  } catch (saveError) {
+    let stored: StoredWatchlists;
+    try { stored = await request("GET", null); }
+    catch { throw saveError; }
+    if (stored.revision === current.revision + 1 && signature(stored.lists) === signature(lists)) return stored;
+    throw saveError;
+  }
+}

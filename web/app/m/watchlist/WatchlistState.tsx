@@ -2,12 +2,12 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
-export type WatchStock = { id: string; symbol: string };
-export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
-export type Watchlist = { id: string; name: string; stocks: WatchStock[]; groups: WatchGroup[] };
+import { commitWatchlistChange, requestWatchlists, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
+export type { WatchStock, WatchGroup, Watchlist } from "./watchlist-storage";
+
 type WatchlistState = {
   lists: Watchlist[];
-  setLists: Dispatch<SetStateAction<Watchlist[]>>;
+  changeLists: (update: (lists: Watchlist[]) => Watchlist[]) => Promise<boolean>;
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   country: string | null;
@@ -15,44 +15,20 @@ type WatchlistState = {
   loading: boolean;
   ready: boolean;
   saving: boolean;
-  dirty: boolean;
   error: string | null;
-  save: () => Promise<void>;
   reload: () => Promise<void>;
 };
 
 const WatchlistContext = createContext<WatchlistState | null>(null);
 
-type StoredWatchlists = { lists: Watchlist[]; revision: number; country: string; quote_refresh_seconds: number };
-
-async function request(method: "GET" | "PUT", payload: { lists: Watchlist[]; revision: number } | null): Promise<StoredWatchlists> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await fetch("/api/watchlists", {
-      method, cache: "no-store", signal: controller.signal,
-      ...(payload ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? "관심목록 요청에 실패했습니다.");
-    if (!Array.isArray(result.lists) || !Number.isInteger(result.revision) || typeof result.country !== "string" || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
-      throw new Error("관심목록 응답 형식이 올바르지 않습니다.");
-    }
-    return result;
-  } catch (error) {
-    if (controller.signal.aborted) throw new Error("관심목록 요청 시간이 초과됐습니다. 다시 시도하세요.");
-    throw error;
-  } finally { clearTimeout(timeout); }
-}
-
-/** DB 저장본과 편집본을 구분하고 동시 편집 시 이전 버전을 덮어쓰지 않는다. */
+/** 모든 변경을 DB에 확정한 뒤 반영한다. 화면 메모리를 저장본으로 취급하지 않는다. */
 export function WatchlistProvider({ children }: { children: ReactNode }) {
   const [lists, setLists] = useState<Watchlist[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [country, setCountry] = useState<string | null>(null);
   const [refreshSeconds, setRefreshSeconds] = useState<number | null>(null);
-  const [revision, setRevision] = useState<number | null>(null);
-  const [saved, setSaved] = useState("[]");
+  const stored = useRef<StoredWatchlists | null>(null);
+  const savingRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -62,27 +38,39 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     const sequence = ++loadSequence.current;
     setLoading(true); setError(null);
     try {
-      const data = await request("GET", null);
+      const data = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
-      setLists(data.lists); setRevision(data.revision); setCountry(data.country); setRefreshSeconds(data.quote_refresh_seconds);
-      setSaved(JSON.stringify(data.lists));
-      setSelectedId((current) => data.lists.some((list) => list.id === current) ? current : (data.lists[0]?.id ?? null));
+      stored.current = data;
+      setLists(data.lists); setCountry(data.country); setRefreshSeconds(data.quote_refresh_seconds);
+      setSelectedId((current) => current === null ? (data.lists[0]?.id ?? null) : data.lists.some((list) => list.id === current) ? current : null);
       setReady(true);
     } catch (error) { if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "관심목록 조회 실패"); }
     finally { if (sequence === loadSequence.current) setLoading(false); }
   }, []);
   useEffect(() => { void reload(); return () => { loadSequence.current += 1; }; }, [reload]);
-  const save = async () => {
-    if (revision === null || saving) return;
+  const changeLists = async (update: (lists: Watchlist[]) => Watchlist[]): Promise<boolean> => {
+    if (stored.current === null || savingRef.current) {
+      setError("목록을 읽거나 저장 중입니다. 잠시 후 다시 시도하세요.");
+      return false;
+    }
+    savingRef.current = true;
     setSaving(true); setError(null);
     try {
-      const data = await request("PUT", { lists, revision });
-      setLists(data.lists); setRevision(data.revision); setSaved(JSON.stringify(data.lists));
-    } catch (error) { setError(error instanceof Error ? error.message : "관심목록 저장 실패"); }
-    finally { setSaving(false); }
+      const data = await commitWatchlistChange(stored.current, update, requestWatchlists);
+      stored.current = data;
+      setLists(data.lists);
+      return true;
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "관심목록 저장 실패");
+      return false;
+    } finally { savingRef.current = false; setSaving(false); }
   };
-  return <WatchlistContext.Provider value={{ lists, setLists, selectedId, setSelectedId, country, refreshSeconds, loading, ready, saving,
-    dirty: JSON.stringify(lists) !== saved, error, save, reload }}>{children}</WatchlistContext.Provider>;
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (savingRef.current) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
 }
 
 export function useWatchlists() {
