@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "@tabler/core/dist/css/tabler.min.css";
 import { AppShell } from "./AppShell";
+import { PWA_THEME_COLOR } from "@/lib/pwa";
 import { buildBucketCssVariables } from "../lib/bucket-theme";
 import { ServiceWorkerRegistrar } from "./components/ServiceWorkerRegistrar";
 import { SessionExpiryWatcher } from "./components/SessionExpiryWatcher";
@@ -29,7 +30,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#206bc4",
+  themeColor: PWA_THEME_COLOR,
 };
 
 type RootLayoutProps = {

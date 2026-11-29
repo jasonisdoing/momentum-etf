@@ -338,3 +338,5 @@
   font-weight: 700;
   color: var(--text-muted);
 }
+
+.installButton { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 44px; padding: 4px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }

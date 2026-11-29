@@ -5,9 +5,8 @@ import { useEffect } from "react";
 
 /** 좁은 화면으로 홈에 들어오면 모바일 화면(`/m`)으로 보낸다.
  *
- * PWA manifest 는 사이트당 하나라 `start_url` 을 기기별로 나눌 수 없다. 그래서 시작 주소는
- * `/` 하나로 두고 여기서 폭을 보고 가른다. 폰에서 데스크톱 화면을 보려면 `/?desktop=1` 로
- * 들어오면 되고, 그 선택은 탭이 살아 있는 동안 유지된다.
+ * 미니앱 설치는 전용 manifest로 `/m`에서 시작한다. 일반 웹 홈 접속만 폭으로 구분한다.
+ * `/?desktop=1`로 들어오면 탭이 살아 있는 동안 데스크톱 화면을 유지한다.
  */
 const MOBILE_MAX_WIDTH = 768;
 const SKIP_KEY = "momentum-etf:skip-mobile-redirect";

@@ -1,11 +1,7 @@
-// PWA 설치 조건용 서비스워커.
-//
-// 크롬은 "오프라인에서 응답할 수 있는가"를 설치 조건으로 보므로 fetch 핸들러가 필요하다.
-// 자산·시세는 항상 최신이어야 하니 **캐시를 쓰지 않는다** — 네트워크로 그대로 보내고,
-// 완전히 끊겼을 때만 안내 문구를 돌려준다. 오래된 잔고를 보여주는 것보다 낫다.
-
-self.addEventListener("install", () => {
-  self.skipWaiting();
+// 자산·시세·인증 응답과 앱 코드를 오프라인 저장하지 않는다.
+// 페이지 이동의 네트워크 실패만 안내하고 API·JS 요청은 가로채지 않는다.
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -13,14 +9,13 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
+  if (event.request.method !== "GET" || event.request.mode !== "navigate") return;
   event.respondWith(
-    fetch(event.request).catch(
-      () =>
-        new Response("<!doctype html><meta charset='utf-8'><p>네트워크에 연결되어 있지 않습니다.</p>", {
-          status: 503,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        }),
-    ),
+    fetch(event.request, { cache: "no-store" }).catch(() => new Response(
+      `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>연결 확인 · Invest</title></head>
+      <body style="font-family:system-ui,sans-serif;text-align:center;padding:2rem;margin:0">
+      <h1>네트워크 연결을 확인해주세요</h1><p>최신 시세와 자산 정보를 불러오려면 인터넷 연결이 필요합니다.</p><p><a href="">다시 시도</a></p></body></html>`,
+      { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+    )),
   );
 });

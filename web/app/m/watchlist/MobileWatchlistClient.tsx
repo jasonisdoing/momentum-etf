@@ -7,6 +7,7 @@ import { AppModal } from "../../components/AppModal";
 import { formatCurrencyPrice, formatReferencePrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
 import { useWatchlistQuotes } from "./useWatchlistQuotes";
+import { PwaInstallButton } from "../PwaInstallButton";
 import { MobileFrame } from "../MobileFrame";
 import { moveItem, updateStocks, useWatchlists, type Watchlist, type WatchStock } from "./WatchlistState";
 import styles from "./watchlist.module.css";
@@ -170,6 +171,7 @@ export function MobileWatchlistClient() {
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
             onClick={() => setSelectedId(list.id)}>{list.name}</button>)}
         </nav>
+        <PwaInstallButton />
         <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}><IconPlus size={21} /></button>
         {selected ? <button type="button" className={styles.editButton} aria-pressed={editing} onClick={() => setEditing((current) => !current)}>{editing ? "완료" : "편집"}</button> : null}
       </div>
