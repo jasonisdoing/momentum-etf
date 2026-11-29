@@ -1,0 +1,103 @@
+/* 미니앱 시세 목록은 큰 제목 없이 짧은 행으로 채운다. */
+.watchlist { width: 100%; min-width: 0; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: sticky;
+  top: env(safe-area-inset-top);
+  z-index: 11;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-color, #e9ecef);
+}
+.listSelector {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  gap: 6px;
+  scrollbar-width: none;
+}
+.listSelector::-webkit-scrollbar { display: none; }
+.listChip {
+  flex-shrink: 0;
+  border: 1px solid var(--border-color, #e9ecef);
+  border-radius: 22px;
+  padding: 7px 12px;
+  min-height: 36px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.listChip[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+  font-weight: 700;
+}
+.iconButton, .editButton, .actions button, .renameButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  min-height: 44px;
+  padding: 4px 7px;
+  gap: 4px;
+}
+.iconButton { min-width: 36px; padding: 4px; }
+.editButton { color: var(--accent); font-weight: 700; }
+.actions { display: flex; align-items: center; gap: 6px; }
+.actions button { color: var(--accent); }
+.count { margin-left: auto; color: var(--text-muted); font-size: var(--fs-sm); }
+.editor { min-width: 0; margin: 0; padding: 0; border: 0; }
+.notice { margin: 0; padding: 4px; color: var(--text-muted); font-size: var(--fs-sm); }
+.updatedAt { display: block; text-align: right; color: var(--text-muted); font-size: var(--fs-sm); }
+.stockRow, .columnHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr);
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-color, #e9ecef);
+  padding: 2px;
+}
+.stockRow { min-height: 32px; }
+.columnHeader { min-height: 26px; color: var(--text-muted); font-size: var(--fs-sm); }
+.columnHeader span:not(:first-child) { text-align: right; }
+.editing .stockRow, .editing .columnHeader { grid-template-columns: minmax(0, 1fr) 90px 68px 108px; }
+.stockIdentity { min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.stockIdentity { min-height: 44px; cursor: pointer; }
+.stockIdentity strong { font-size: var(--fs-base); font-weight: 700; }
+.price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.price { color: var(--text); }
+.groupHeader { display: flex; align-items: center; gap: 2px; min-height: 40px; padding-top: 5px; }
+.groupHeader h2, .renameButton {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.groupHeader h2 span { padding-left: 4px; font-weight: 400; }
+.orderControls { display: inline-flex; flex-shrink: 0; }
+.orderControls button:disabled { opacity: 0.25; cursor: default; }
+.deleteButton { color: var(--tblr-red, #d63939); }
+.emptyState { padding: 42px 12px; text-align: center; color: var(--text-muted); font-size: var(--fs-sm); }
+.groupEmpty { margin: 0; padding: 12px 6px; color: var(--text-muted); font-size: var(--fs-sm); }
+.form { display: flex; flex-direction: column; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-base); }
+.formError { margin: 8px 0 0; color: var(--tblr-red, #d63939); font-size: var(--fs-sm); }

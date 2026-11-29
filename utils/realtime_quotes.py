@@ -863,6 +863,17 @@ def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in
     return entry
 
 
+def resolve_toss_us_ticker(ticker: str) -> str:
+    """종목풀 등록 여부와 무관하게 공통 미국 상품 식별 경로로 티커를 검증한다."""
+    symbol = str(ticker).strip().upper()
+    if not symbol or ":" in symbol:
+        raise ValueError("미국 티커를 입력하세요.")
+    code = _resolve_toss_product_codes([symbol]).get(symbol)
+    if not code or re.fullmatch(r"A\d{6}", code):
+        raise ValueError(f"{symbol}을 미국 종목으로 확인하지 못했습니다.")
+    return symbol
+
+
 def fetch_toss_us_stock_snapshot(tickers: Sequence[str]) -> dict[str, dict[str, Any]]:
     """토스증권 API에서 미국 주식의 실시간 가격 정보를 조회합니다.
 

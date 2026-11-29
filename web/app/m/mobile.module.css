@@ -241,20 +241,6 @@
   border-radius: 8px;
 }
 
-.emptyState {
-  margin: auto;
-  padding: 48px 16px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: var(--fs-base);
-}
-
-.emptyTitle {
-  margin: 0 0 8px;
-  font-size: var(--fs-lg);
-  color: var(--text);
-}
-
 .state {
   color: var(--text-muted);
   padding: 24px 4px;

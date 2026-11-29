@@ -42,6 +42,7 @@ from .routes.strategy_trade import router as strategy_trade_router
 from .routes.system import router as system_router
 from .routes.ticker_detail import router as ticker_detail_router
 from .routes.us_market_stocks import router as us_market_stocks_router
+from .routes.watchlists import router as watchlists_router
 from .routes.weekly import router as weekly_router
 from .routes.yearly import router as yearly_router
 
@@ -144,6 +145,7 @@ async def catch_mongodb_errors(request: Request, call_next):
 app.include_router(system_router)
 app.include_router(ticker_detail_router)
 app.include_router(us_market_stocks_router)
+app.include_router(watchlists_router)
 app.include_router(weekly_router)
 app.include_router(monthly_router)
 app.include_router(yearly_router)

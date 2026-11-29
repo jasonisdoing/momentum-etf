@@ -144,6 +144,7 @@ _CONFIG_TABLES: tuple[TableSpec, ...] = (
     ),
     TableSpec("portfolio_master", "config", "계좌 원장 — 보유 수량·평단·현금"),
     TableSpec("system_config", "config", "전략 설정·알림 상태·토큰 등 시스템 키/값"),
+    TableSpec("watchlists", "personal", "미국 관심목록·소그룹·종목 및 동시 편집 버전"),
     TableSpec("leverage_config", "config", "레버리지 추천 설정"),
 )
 
