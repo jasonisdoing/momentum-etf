@@ -38,6 +38,18 @@ METRIC_WINDOW_MONTHS = 12
 # 캐시·신선도 값을 호출부에 중복 선언하지 않고 이 설정을 공유한다.
 CACHE_TTL_LIVE = 60  # 실시간성 필요 — 시세·설정·목록
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
+# 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
+WATCHLIST_REFERENCE_ITEMS = (
+    {"symbol": "USDKRW", "name": "달러/원 환율", "price_unit": "KRW_RATE", "currency": "USD", "source_symbol": "KRW=X"},
+    {
+        "symbol": "AUDKRW",
+        "name": "호주달러/원 환율",
+        "price_unit": "KRW_RATE",
+        "currency": "AUD",
+    },
+    {"symbol": "NQ_FUT", "name": "나스닥100 선물", "price_unit": "POINT", "currency": None, "source_symbol": "NQ=F"},
+)
+
 CACHE_TTL_COMPUTE = 300  # 무거운 계산·집계 결과 — 랭킹·전략 현재 상태·외부 집계
 CACHE_TTL_SLOW = 3600  # 느리게 변하는 외부 값 — 환율·심볼 해석
 

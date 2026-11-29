@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from config import WATCHLIST_QUOTE_REFRESH_SECONDS
+from config import WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
 from fastapi_app.dependencies import require_internal_token
 
 router = APIRouter(prefix="/internal/quotes", tags=["quotes"])
@@ -25,17 +25,27 @@ def get_quotes(
     _: None = Depends(require_internal_token),
 ) -> dict:
     """티커별 현재가와 등락률을 돌려준다 — `{ticker: {price, change_pct}}`."""
-    from services.price_service import get_realtime_snapshot, get_realtime_snapshot_with_max_age
+    from services.price_service import (
+        get_realtime_snapshot,
+        get_realtime_snapshot_with_max_age,
+        get_reference_quote_snapshot,
+    )
 
     codes = [code.strip() for code in tickers.split(",") if code.strip()]
     if not codes:
         return {"quotes": {}}
 
-    snapshot = (
-        get_realtime_snapshot_with_max_age(country, codes, WATCHLIST_QUOTE_REFRESH_SECONDS)
-        if profile == "watchlist"
-        else get_realtime_snapshot(country, codes)
-    )
+    reference_codes = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS} if profile == "watchlist" else set()
+    stocks = [code for code in codes if code not in reference_codes]
+    references = [code for code in codes if code in reference_codes]
+    if not stocks:
+        snapshot = {}
+    elif profile == "watchlist":
+        snapshot = get_realtime_snapshot_with_max_age(country, stocks, WATCHLIST_QUOTE_REFRESH_SECONDS)
+    else:
+        snapshot = get_realtime_snapshot(country, stocks)
+    if references:
+        snapshot = {**snapshot, **get_reference_quote_snapshot(references)}
     quotes: dict[str, dict[str, float | None]] = {}
     for ticker, entry in (snapshot or {}).items():
         price = (entry or {}).get("nowVal")

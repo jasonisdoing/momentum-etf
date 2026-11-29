@@ -1,11 +1,11 @@
-"""관심목록 저장과 미국 종목 검증. 시세는 공통 quotes 경로가 담당한다."""
+"""관심목록 저장과 미국 종목·고정 참고 항목 검증. 시세는 공통 quotes 경로가 담당한다."""
 
 from datetime import UTC, datetime
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from config import WATCHLIST_QUOTE_REFRESH_SECONDS
+from config import WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
 
@@ -31,7 +31,14 @@ def _public(document: dict | None) -> dict:
         if document is None
         else {"lists": document["lists"], "revision": document["revision"]}
     )
-    return {**state, "country": COUNTRY, "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS}
+    return {
+        **state,
+        "country": COUNTRY,
+        "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
+        "reference_options": [
+            {key: item[key] for key in ("symbol", "name", "price_unit")} for item in WATCHLIST_REFERENCE_ITEMS
+        ],
+    }
 
 
 def load_watchlists() -> dict:
@@ -56,6 +63,7 @@ def _validate_lists(raw: object, previous: list) -> list:
         for item in previous
         for stock in [*item["stocks"], *(stock for group in item["groups"] for stock in group["stocks"])]
     }
+    reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
     used_ids: set[str] = set()
 
     def identity(row: dict) -> str:
@@ -73,7 +81,7 @@ def _validate_lists(raw: object, previous: list) -> list:
             if symbol in symbols:
                 raise ValueError(f"{symbol}은 같은 관심목록에 이미 있습니다.")
             symbols.add(symbol)
-            if symbol not in known:
+            if symbol not in known and symbol not in reference_symbols:
                 if resolve_toss_us_ticker(symbol) != symbol:
                     raise ValueError("미국 티커를 확인하지 못했습니다.")
                 known.add(symbol)

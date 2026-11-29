@@ -247,6 +247,28 @@ def get_yahoo_symbol_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, flo
     return {**cached_result, **fetched_filtered}
 
 
+def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, float | None]]:
+    """관심목록 참고 항목도 기존 공통 환율·지연 선물 시세로 확정한다."""
+    from config import WATCHLIST_REFERENCE_ITEMS
+
+    selected = [item for item in WATCHLIST_REFERENCE_ITEMS if item["symbol"] in symbols]
+    currencies = [item["currency"] for item in selected if item["currency"] is not None]
+    yahoo_symbols = [item["source_symbol"] for item in selected if item["currency"] is None]
+    rates = get_exchange_rates(currencies) if currencies else {}
+    futures = get_yahoo_symbol_snapshot(yahoo_symbols) if yahoo_symbols else {}
+    result = {}
+    for item in selected:
+        if item["currency"] is not None:
+            row = rates.get(item["currency"])
+            if row is not None:
+                result[item["symbol"]] = {"nowVal": row.get("rate"), "changeRate": row.get("change_pct")}
+        else:
+            row = futures.get(item["source_symbol"])
+            if row is not None:
+                result[item["symbol"]] = {"nowVal": row.get("nowVal"), "changeRate": row.get("changeRate")}
+    return result
+
+
 def get_exchange_rates(currencies: Sequence[str] | None = None) -> dict[str, Any]:
     """원화 환율을 반환한다 — ``currencies`` 를 주면 **그 통화만** 조회한다.
 

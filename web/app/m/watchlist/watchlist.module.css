@@ -75,7 +75,7 @@
 .editing .stockRow, .editing .columnHeader { grid-template-columns: minmax(0, 1fr) 90px 68px 108px; }
 .stockIdentity { min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stockIdentity { min-height: 44px; cursor: pointer; }
-.stockIdentity strong { font-size: var(--fs-base); font-weight: 700; }
+.stockIdentity strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }
 .price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .price { color: var(--text); }
 .groupHeader { display: flex; align-items: center; gap: 2px; min-height: 40px; padding-top: 5px; }

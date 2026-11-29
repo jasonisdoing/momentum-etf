@@ -105,3 +105,10 @@ export function formatCurrencyPrice(value: number | null | undefined, countryOrC
     maximumFractionDigits: 0,
   }).format(value)}원`;
 }
+
+/** 참고 항목은 통화 환율(원/외화)과 선물 포인트를 구분한다. */
+export function formatReferencePrice(value: number | null | undefined, unit: "KRW_RATE" | "POINT"): string {
+  if (value == null || !Number.isFinite(value)) return "N/A";
+  const number = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  return unit === "KRW_RATE" ? `${number}원` : `${number}pt`;
+}

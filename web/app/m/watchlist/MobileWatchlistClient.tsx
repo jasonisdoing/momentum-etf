@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { EmojiNameInput } from "./EmojiNameInput";
 import { AppModal } from "../../components/AppModal";
-import { formatCurrencyPrice } from "@/lib/price-format";
+import { formatCurrencyPrice, formatReferencePrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
 import { useWatchlistQuotes } from "./useWatchlistQuotes";
 import { MobileFrame } from "../MobileFrame";
@@ -12,7 +12,7 @@ import { moveItem, updateStocks, useWatchlists, type Watchlist, type WatchStock 
 import styles from "./watchlist.module.css";
 
 type NameDraft = { kind: "list" | "group"; id: string | null; name: string };
-type StockDraft = { stock: WatchStock; originalGroupId: string | null; groupId: string | null; existing: boolean };
+type StockDraft = { kind: "stock" | "reference"; stock: WatchStock; originalGroupId: string | null; groupId: string | null; existing: boolean };
 type Removal = { title: string; description: string; remove: () => Promise<boolean> };
 
 /** 새로 만드는 모바일 편집 컨트롤은 목록·그룹·종목에서 같은 모양과 순서를 쓴다. */
@@ -27,7 +27,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState<NameDraft | null>(null);
   const [stockDraft, setStockDraft] = useState<StockDraft | null>(null);
@@ -50,7 +50,7 @@ export function MobileWatchlistClient() {
   const close = () => { if (saving) return; resolveRequest.current?.abort(); resolveRequest.current = null; setResolving(false); setNameDraft(null); setStockDraft(null); setFormError(null); };
   const addStock = (groupId: string | null) => {
     setFormError(null);
-    setStockDraft({ stock: { id: crypto.randomUUID(), symbol: "" }, groupId, originalGroupId: groupId, existing: false });
+    setStockDraft({ kind: "stock", stock: { id: crypto.randomUUID(), symbol: "" }, groupId, originalGroupId: groupId, existing: false });
   };
   const saveName = async (event: FormEvent) => {
     event.preventDefault();
@@ -90,18 +90,22 @@ export function MobileWatchlistClient() {
     if (!stock.symbol || !country || resolving) return;
     const allStocks = [...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)];
     if (allStocks.some((item) => item.id !== stock.id && item.symbol === stock.symbol)) {
-      setFormError("이 관심목록에 이미 등록된 종목입니다."); return;
+      setFormError("이 관심목록에 이미 등록된 항목입니다."); return;
     }
     const controller = new AbortController();
     resolveRequest.current = controller;
     const timeout = setTimeout(() => controller.abort(), 15000);
     setResolving(true); setFormError(null);
     try {
+      if (stockDraft.kind === "stock") {
       const query = new URLSearchParams({ ticker: stock.symbol });
       const response = await fetch(`/api/watchlists/resolve?${query}`, { signal: controller.signal, cache: "no-store" });
       const meta = await response.json();
       if (!response.ok) throw new Error(meta.error ?? "미국 티커를 확인하지 못했습니다.");
       if (meta.country_code !== country || meta.ticker !== stock.symbol) throw new Error("미국 종목만 등록할 수 있습니다.");
+      } else if (!referenceOptions.some((item) => item.symbol === stock.symbol)) {
+        throw new Error("지원하지 않는 고정 항목입니다.");
+      }
       if (resolveRequest.current !== controller) return;
     clearTimeout(timeout);
     const committed = await updateList((list) => {
@@ -133,21 +137,26 @@ export function MobileWatchlistClient() {
     } });
   };
 
-  const renderStocks = (stocks: WatchStock[], groupId: string | null) => stocks.map((stock, index) => (
+  const renderStocks = (stocks: WatchStock[], groupId: string | null) => stocks.map((stock, index) => {
+    const reference = referenceOptions.find((item) => item.symbol === stock.symbol);
+    const label = reference?.name ?? stock.symbol;
+    return (
     <div key={stock.id} className={styles.stockRow}>
-      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${stock.symbol} 수정`} title={stock.symbol} onClick={() => {
-        setFormError(null); setStockDraft({ stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
-      }}><strong>{stock.symbol}</strong></button>
-        : <div className={styles.stockIdentity} title={stock.symbol}><strong>{stock.symbol}</strong></div>}
-      <span className={styles.price}>{formatCurrencyPrice(quotes[stock.symbol]?.price, "USD")}</span>
+      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={label} onClick={() => {
+        setFormError(null); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
+      }}><strong>{label}</strong></button>
+        : <div className={styles.stockIdentity} title={label}><strong>{label}</strong></div>}
+      <span className={styles.price}>{reference
+        ? formatReferencePrice(quotes[stock.symbol]?.price, reference.price_unit)
+        : formatCurrencyPrice(quotes[stock.symbol]?.price, "USD")}</span>
       <span className={styles.change} style={{ color: signColor(quotes[stock.symbol]?.change_pct) }}>{formatSignedPct(quotes[stock.symbol]?.change_pct)}</span>
-      {editing ? <OrderControls label={stock.symbol} index={index} count={stocks.length}
+      {editing ? <OrderControls label={label} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
-        onDelete={() => setRemoval({ title: "종목 삭제", description: `${stock.symbol}을 관심목록에서 삭제합니다.`, remove: () => {
+        onDelete={() => setRemoval({ title: "항목 삭제", description: `${label}을 관심목록에서 삭제합니다.`, remove: () => {
           return updateList((list) => updateStocks(list, groupId, (items) => items.filter((item) => item.id !== stock.id)));
         } })} /> : null}
     </div>
-  ));
+  ); });
 
   return <MobileFrame title="종목" showHeader={false} showMaskToggle={false}>
     {saving ? <p role="status" className={styles.notice}>저장 중…</p> : null}
@@ -169,7 +178,7 @@ export function MobileWatchlistClient() {
         <button type="button" className="btn btn-primary" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}>관심목록 추가</button>
       </div> : <>
         {editing || stockCount === 0 ? <div className={styles.actions}>
-          <button type="button" onClick={() => addStock(null)}><IconPlus size={16} /> 종목</button>
+          <button type="button" onClick={() => addStock(null)}><IconPlus size={16} /> 항목</button>
           <button type="button" onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: null, name: "" }); }}><IconPlus size={16} /> 소그룹</button>
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
@@ -203,11 +212,17 @@ export function MobileWatchlistClient() {
         {error ? <button type="button" className="btn btn-outline-secondary" onClick={() => void reload()}>최신 목록 불러오기</button> : null}
       </form>
     </AppModal>
-    <AppModal open={stockDraft !== null} title={`종목 ${stockDraft?.existing ? "수정" : "추가"}`} onClose={close}
+    <AppModal open={stockDraft !== null} title={`항목 ${stockDraft?.existing ? "수정" : "추가"}`} onClose={close}
       footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-stock-form" className="btn btn-primary" disabled={!stockDraft?.stock.symbol.trim() || resolving}>{saving ? "저장 중…" : resolving ? "확인 중…" : "저장"}</button></>}>
       <form id="watchlist-stock-form" onSubmit={(event) => void saveStock(event)} className={styles.form}>
-        <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label>
+        <label className={styles.field}>등록 항목<select disabled={resolving} className="form-select" value={stockDraft?.kind === "reference" ? stockDraft.stock.symbol : "stock"} onChange={(event) => {
+          if (!stockDraft) return;
+          setStockDraft({ ...stockDraft, kind: event.target.value === "stock" ? "stock" : "reference", stock: { ...stockDraft.stock, symbol: event.target.value === "stock" ? "" : event.target.value } });
+          setFormError(null);
+        }}><option value="stock">미국 티커</option>{referenceOptions.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>)}</select></label>
+        {stockDraft?.kind === "stock" ? <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label> : null}
 
+        {stockDraft?.kind === "reference" ? <p className={styles.notice}>환율은 원화 기준이며 나스닥100 선물은 시스템 공통 지연 시세를 사용합니다.</p> : null}
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>
           <option value="">그룹 없음</option>{selected?.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label>
