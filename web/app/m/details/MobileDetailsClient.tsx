@@ -67,6 +67,7 @@ export function MobileDetailsClient() {
   return (
     <MobileFrame
       title="상세"
+      showHeader={true}
       showMaskToggle={true}
       loadedAt={loadedAt}
       onRefresh={() => void load()}

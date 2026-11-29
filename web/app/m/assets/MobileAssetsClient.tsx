@@ -76,6 +76,7 @@ export function MobileAssetsClient() {
   return (
     <MobileFrame
       title="자산"
+      showHeader={true}
       showMaskToggle={true}
       loadedAt={loadedAt}
       onRefresh={() => void load()}

@@ -47,6 +47,7 @@ export function MobileMaskProvider({ children }: { children: ReactNode }) {
 
 type Props = {
   title: string;
+  showHeader: boolean;
   showMaskToggle: boolean;
   /** 기준 시각 — 이 화면 데이터를 받아온 시점. */
   loadedAt?: Date | null;
@@ -71,6 +72,7 @@ const MINIAPP_TABS = [
 /** 미니앱 공용 틀 — 헤더·본문·갱신 정보·하단 고정 탐색. */
 export function MobileFrame({
   title,
+  showHeader,
   showMaskToggle,
   loadedAt,
   onRefresh,
@@ -81,8 +83,8 @@ export function MobileFrame({
   const pathname = usePathname();
 
   return (
-    <div className={styles.frame}>
-      <header className={styles.header}>
+    <div className={`${styles.frame} ${showHeader ? "" : styles.withoutHeader}`}>
+      {showHeader ? <header className={styles.header}>
         <span className={styles.headerLeft}>
           <span className={styles.headerTitle}>{title}</span>
         </span>
@@ -94,7 +96,7 @@ export function MobileFrame({
         >
           {hidden ? "🙈" : "👁"}
         </button> : null}
-      </header>
+      </header> : null}
 
       <main className={styles.page}>{children}</main>
 

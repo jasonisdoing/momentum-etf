@@ -9,6 +9,11 @@
   width: 100%;
 }
 
+/* 헤더가 없는 종목 화면도 아이폰 상태바 영역은 비워 둔다. */
+.withoutHeader {
+  padding-top: env(safe-area-inset-top);
+}
+
 .page {
   display: flex;
   flex-direction: column;
