@@ -191,7 +191,7 @@ export function MobileWatchlistClient() {
     <AppModal open={stockDraft !== null} title={`종목 ${stockDraft?.existing ? "수정" : "추가"}`} onClose={close}
       footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-stock-form" className="btn btn-primary" disabled={!stockDraft?.stock.symbol.trim() || resolving}>{resolving ? "확인 중…" : "적용"}</button></>}>
       <form id="watchlist-stock-form" onSubmit={(event) => void saveStock(event)} className={styles.form}>
-        <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="LITE / QQQM" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label>
+        <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label>
 
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>
           <option value="">그룹 없음</option>{selected?.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
