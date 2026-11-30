@@ -31,7 +31,6 @@ SystemAction = Literal[
     "asset_summary",
     "us_market_stocks",
     "us_market_etfs",
-    "aus_market_stocks",
     "kor_market_stocks",
     "kor_dividend_stocks",
     "market_breadth",
@@ -301,16 +300,6 @@ SCHEDULE_ROWS = [
     },
     {
         "no": 19,
-        "key": "aus_market_stocks",
-        "group": "개장 전 준비",
-        "job": "호주 개별주 업데이트",
-        "target": "S&P/ASX 200",
-        "cadence": "평일 02:00 KST",
-        "command": "python scripts/update_aus_market_stocks.py",
-        "schedule": {"minutes": [0], "hours": [2], "weekdays": _WEEKDAYS_MON_FRI},
-    },
-    {
-        "no": 20,
         "key": "kor_market_stocks",
         "group": "개장 전 준비",
         "job": "한국 지수 구성종목",
@@ -320,7 +309,7 @@ SCHEDULE_ROWS = [
         "schedule": {"minutes": [30], "hours": [2], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
-        "no": 21,
+        "no": 20,
         "key": "kor_dividend_stocks",
         "group": "개장 전 준비",
         "job": "한국 배당주 지표",
@@ -331,7 +320,7 @@ SCHEDULE_ROWS = [
         "schedule": {"minutes": [0], "hours": [3], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
-        "no": 22,
+        "no": 21,
         "key": "us_market_etfs",
         "group": "개장 전 준비",
         "job": "미국 ETF 업데이트",
@@ -342,7 +331,7 @@ SCHEDULE_ROWS = [
         "schedule": {"minutes": [20], "hours": [7], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
-        "no": 23,
+        "no": 22,
         "key": "market_trend_notify",
         "group": "개장 전 준비",
         "job": "시장 추세 알림",
@@ -356,7 +345,7 @@ SCHEDULE_ROWS = [
     },
     # ⑥ 상시 운영 — 자동으로 돌고 손댈 일이 거의 없다.
     {
-        "no": 24,
+        "no": 23,
         "key": "live_24h_slack",
         "group": "상시 운영",
         "job": "24H 시세 알림",
@@ -366,7 +355,7 @@ SCHEDULE_ROWS = [
         "schedule": {"minutes": [0], "hours": list(range(24)), "weekdays": _WEEKDAYS_ALL},
     },
     {
-        "no": 25,
+        "no": 24,
         "key": "db_backup",
         "group": "상시 운영",
         "job": "DB 백업",
@@ -394,7 +383,6 @@ _SCRIPT_BY_ACTION: dict[str, str] = {
     "asset_summary": "scripts/slack_asset_summary.py",
     "us_market_stocks": "scripts/update_us_market_stocks.py",
     "us_market_etfs": "scripts/update_us_market_etfs.py",
-    "aus_market_stocks": "scripts/update_aus_market_stocks.py",
     "kor_market_stocks": "scripts/update_kor_market_stocks.py",
     "kor_dividend_stocks": "scripts/update_kor_dividend_stocks.py",
     "market_breadth": "scripts/collect_market_breadth.py",

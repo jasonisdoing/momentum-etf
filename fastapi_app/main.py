@@ -8,7 +8,6 @@ from utils.env import load_env_if_present
 from .routes.account_settings import router as account_settings_router
 from .routes.alarms import router as alarms_router
 from .routes.assets import router as assets_router
-from .routes.aus_market_stocks import router as aus_market_stocks_router
 from .routes.broker_api import router as broker_api_router
 from .routes.broker_mock_orders import router as broker_mock_orders_router
 from .routes.daily import router as daily_router
@@ -82,7 +81,6 @@ async def generic_exception_handler(_request: Request, exc: Exception) -> JSONRe
 
 app.include_router(alarms_router)
 app.include_router(assets_router)
-app.include_router(aus_market_stocks_router)
 app.include_router(holdings_router)
 app.include_router(leverage_router)
 app.include_router(live_24h_router)

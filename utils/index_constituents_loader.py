@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 COLLECTION = "index_constituents"
-SUPPORTED_INDICES = {"SP500", "NDX100", "ASX200", "KOSPI200", "KOSDAQ150"}
+SUPPORTED_INDICES = {"SP500", "NDX100", "KOSPI200", "KOSDAQ150"}
 
 
 # 한국 지수는 공식 구성종목 API 가 없어 **추종 ETF 의 보유종목**을 명단으로 쓴다.
@@ -29,7 +29,6 @@ KOR_INDEX_SOURCES: dict[str, dict[str, Any]] = {
 _REFRESH_SCRIPT_BY_INDEX: dict[str, str] = {
     "SP500": "scripts/update_us_market_stocks.py",
     "NDX100": "scripts/update_us_market_stocks.py",
-    "ASX200": "scripts/update_aus_market_stocks.py",
     "KOSPI200": "scripts/update_kor_market_stocks.py",
     "KOSDAQ150": "scripts/update_kor_market_stocks.py",
 }

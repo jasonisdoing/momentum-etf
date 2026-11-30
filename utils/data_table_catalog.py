@@ -150,7 +150,7 @@ _CONFIG_TABLES: tuple[TableSpec, ...] = (
 
 # ── 참조 — 배치가 외부에서 받아 채운다. 지워도 다음 배치가 복구한다 ────────
 _REFERENCE_TABLES: tuple[TableSpec, ...] = (
-    TableSpec("index_constituents", "reference", "지수 구성종목(KOSPI200·KOSDAQ150·SP500·NDX100·ASX200)"),
+    TableSpec("index_constituents", "reference", "지수 구성종목(KOSPI200·KOSDAQ150·SP500·NDX100)"),
     TableSpec("etf_market_master", "reference", "KIS 국내 ETF 마스터 캐시"),
     TableSpec("kor_dividend_stocks", "reference", "한국 배당주 화면의 종목별 재무·배당 지표"),
     TableSpec("yahoo_baseline_prices", "reference", "yfinance 기준가 캐시(전일 종가 대조용)"),
