@@ -842,6 +842,13 @@ function AccountSettingsCard({
   const [checkedKeys, setCheckedKeys] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<{ accountId: string; ticker: string } | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailMode, setDetailMode] = useState<"summary" | "detail">("summary");
+  const openDetails = (ticker: string) => {
+    setSelection({ accountId, ticker });
+    setDetailMode("summary");
+    setDetailOpen(true);
+  };
   const [slack, setSlack] = useState(view.slack_enabled);
   const [slackTesting, setSlackTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1476,35 +1483,49 @@ function AccountSettingsCard({
                     if (memo !== (data.memo ?? "")) void saveMemo(data.ticker, memo);
                   }
                 },
-                onRowClicked: ({ data, node }) => {
-                  if (data && !node.rowPinned && !data.is_group) setSelection({ accountId, ticker: data.ticker });
+                onCellClicked: ({ data, node, event, column }) => {
+                  if (column.isCellEditable(node)) return;
+                  const target = event?.target;
+                  if (target instanceof Element && target.closest("button, a, input, select, textarea, [role='button'], .ag-row-drag")) return;
+                  if (data && !node.rowPinned && !data.is_group) openDetails(data.ticker);
                 },
-                onCellKeyDown: ({ data, event, node }) => {
+                onCellKeyDown: (cellEvent) => {
+                  const { data, event, node } = cellEvent;
+                  if (!("column" in cellEvent) || cellEvent.column.isCellEditable(node)) return;
                   if (data && !node.rowPinned && !data.is_group && event instanceof KeyboardEvent && event.key === "Enter") {
-                    setSelection({ accountId, ticker: data.ticker });
+                    openDetails(data.ticker);
                   }
                 },
               }}
             />
           </div>
         </aside>
-        <div aria-label="선택 종목 상세">
-          {details ? (
-            <StrategySection
-              key={details.strategy_id}
-              view={details}
-              poolLabel={poolLabel(details.pool)}
-              krwRate={view.krw_rate}
-              onOpenSignal={onOpenSignal}
-              onSignalSent={onSignalSent}
-            />
-          ) : (
-            <div className="card appCard"><div className="card-body appCardBodyTight tableMuted">
-              {selectedRow ? "전략을 저장하면 운용 상세가 표시됩니다." : "헤더에서 종목을 추가하세요."}
-            </div></div>
-          )}
-        </div>
+
       </section>
+
+      <AppModal
+        open={detailOpen && selection?.accountId === accountId}
+        title={selectedRow ? `${selectedRow.name || selectedRow.ticker} · 매매 이력` : "매매 이력"}
+        size="full"
+        onClose={() => setDetailOpen(false)}
+      >
+        <div className="strategyTradeDetailToolbar">
+          <div className="appSegmentedToggle" role="group" aria-label="매매 이력 보기">
+            {([["summary", "요약"], ["detail", "상세"]] as const).map(([mode, label]) => (
+              <button key={mode} type="button" aria-pressed={detailMode === mode}
+                className={`appSegmentedToggleButton${detailMode === mode ? " is-active" : ""}`}
+                onClick={() => setDetailMode(mode)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {details ? (
+          <StrategySection key={details.strategy_id} view={details} mode={detailMode}
+            poolLabel={poolLabel(details.pool)} krwRate={view.krw_rate}
+            onOpenSignal={onOpenSignal} onSignalSent={onSignalSent} />
+        ) : (
+          <div className="tableMuted">전략을 저장하면 운용 상세가 표시됩니다.</div>
+        )}
+      </AppModal>
 
       <HoldingsGroupDialog
         draft={groupDraft}
@@ -1651,14 +1672,68 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
 }
 
 /** 선택한 전략의 운용 현황과 회차 표. */
+type HistorySlot = {
+  position: number;
+  row: RoundRow | null;
+  trades: Record<string, TradeBadge[]>;
+};
+
+/** 요약과 상세는 동일한 회차 위치를 쓰고, 요약에서는 하루 매매 방향만 압축한다. */
+function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
+  slots: HistorySlot[];
+  tradeDays: string[];
+  prices: StrategyView["position_prices"];
+  dayChangePcts: StrategyView["trade_day_change_pcts"];
+}) {
+  const currency = useTradeCurrency();
+  return (
+    <div className="strategyTradeHistoryScroll">
+      <table className="strategyTradeSummaryTable">
+        <thead><tr>
+          <th>회차</th><th>가격</th>
+          {tradeDays.map((day) => (
+            <th key={day} title={day}>
+              <div>{day.slice(5).replace("-", "/")}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
+              <div style={{ color: signColor(dayChangePcts[day]), fontWeight: 700 }}>
+                {formatSigned(dayChangePcts[day])}
+              </div>
+            </th>
+          ))}
+        </tr></thead>
+        <tbody>
+          {slots.map(({ position, row, trades }) => (
+            <tr key={position}>
+              <th scope="row">{row ? `${row.round}호` : "—"}</th>
+              <td>{formatPrice(prices[String(position)], currency)}</td>
+              {tradeDays.map((day) => {
+                const directions = new Set((trades[day] ?? []).map((badge) => badge.side.endsWith("buy") ? "buy" : "sell"));
+                return <td key={day}>
+                  {(["buy", "sell"] as const).filter((side) => directions.has(side)).map((side) => (
+                    <span key={side} className="strategyTradeSummaryMark" style={{ color: FILL_COLORS[side] }}>
+                      {side === "buy" ? "매수" : "매도"}
+                    </span>
+                  ))}
+                </td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {tradeDays.length === 0 ? <p className="tableMuted">표시할 체결 이력이 없습니다.</p> : null}
+    </div>
+  );
+}
+
 function StrategySection({
   view,
+  mode,
   poolLabel,
   krwRate,
   onOpenSignal,
   onSignalSent,
 }: {
   view: StrategyView | FailedStrategy;
+  mode: "summary" | "detail";
   /** 전략의 가격 출처 표기. */
   poolLabel: string;
   krwRate: number | null;
@@ -1714,6 +1789,9 @@ function StrategySection({
     row: view.rounds.find((item) => item.position === firstPosition + idx) ?? null,
     trades: view.trades_by_position[String(firstPosition + idx)] ?? {},
   }));
+  if (mode === "summary") {
+    return <TradeHistorySummary slots={slots} tradeDays={tradeDays} prices={view.position_prices} dayChangePcts={view.trade_day_change_pcts} />;
+  }
   // 최근 저점 선 — 행 가격이 저점 아래로 처음 내려가는 행 앞에 긋는다(모든 행이 저점 이상이면 맨 아래).
   // 행 가격은 표에 보이는 위치 가격이다 — 체결 뱃지도 이 칸에 놓이므로, 저점 날 산 체결이 선 위에 보인다.
   // 위치 가격이 없는 표(보유가 없어 기준이 없음)는 회차 매수선으로 판정한다.
@@ -1738,7 +1816,7 @@ function StrategySection({
       : null;
 
   return (
-    <div className="card appCard" style={cardStyle}>
+    <div className="card appCard strategyTradeDetailContent" style={cardStyle}>
       <div style={{ display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-sm)" }}>
         <span style={{ fontWeight: 800, fontSize: "var(--fs-base)" }}>{view.label}</span>
         <span>
@@ -1779,7 +1857,7 @@ function StrategySection({
       ))}
 
       {/* 회차 표 */}
-      <div style={{ overflowX: "auto" }}>
+      <div className="strategyTradeHistoryScroll">
         <table style={{ width: "auto", borderCollapse: "collapse", fontSize: "var(--fs-sm)", lineHeight: 1.25 }}>
           <colgroup>
             {ROUND_TABLE_FIXED_WIDTHS.map((width, idx) => (

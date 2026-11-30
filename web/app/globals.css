@@ -5686,3 +5686,76 @@ a {
   background: var(--tblr-green, #2fb344);
   color: #fff;
 }
+
+.strategyTradeDetailToolbar {
+  display: flex;
+  flex-shrink: 0;
+  margin-bottom: 0.5rem;
+}
+
+.strategyTradeDetailContent {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.strategyTradeHistoryScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.strategyTradeHistoryScroll thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel);
+}
+
+.strategyTradeSummaryTable {
+  width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.strategyTradeSummaryTable th,
+.strategyTradeSummaryTable td {
+  height: 30px;
+  padding: 3px 6px;
+  min-width: 64px;
+  white-space: nowrap;
+  text-align: center;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.strategyTradeSummaryTable tr > :first-child,
+.strategyTradeSummaryTable tr > :nth-child(2) {
+  position: sticky;
+  z-index: 1;
+  background: var(--panel);
+  box-sizing: border-box;
+}
+
+.strategyTradeSummaryTable tr > :first-child {
+  left: 0;
+  width: 64px;
+  min-width: 64px;
+  max-width: 64px;
+}
+
+.strategyTradeSummaryTable tr > :nth-child(2) {
+  left: 64px;
+  min-width: 100px;
+  text-align: right;
+  box-shadow: inset -2px 0 0 rgba(148, 163, 184, 0.35);
+}
+
+.strategyTradeSummaryMark {
+  display: inline-block;
+  font-weight: 700;
+}
+
+.strategyTradeSummaryMark + .strategyTradeSummaryMark {
+  margin-left: 4px;
+}
