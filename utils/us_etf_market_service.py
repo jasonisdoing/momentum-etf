@@ -206,6 +206,8 @@ def refresh_us_etf_market_cache() -> int:
     )
     top = [(t, dv) for t, dv in ranked if dv is not None][:US_ETF_MARKET_TOP_COUNT]
     logger.info("[미국 ETF] 유니버스 %d → 시세 수신 %d → 상위 %d", len(by_ticker), len(frames), len(top))
+    if not top:
+        raise RuntimeError("미국 ETF 1차 시세(거래대금 상위)를 한 건도 조회하지 못했습니다 — 기존 캐시를 유지합니다.")
 
     # 2차: 상위 N 만 5년 일봉을 받아 기준종가(1주~3년 전)와 일간 변동을 계산한다.
     top_tickers = [t for t, _ in top]
@@ -241,6 +243,9 @@ def refresh_us_etf_market_cache() -> int:
                 "is_ptp": _is_ptp(ticker, by_ticker[ticker].get("legal_name", "")),
             }
         )
+
+    if not rows:
+        raise RuntimeError("미국 ETF 기준종가 데이터를 한 건도 만들지 못했습니다 — 기존 캐시를 유지합니다.")
 
     rows.sort(key=lambda row: row["dollar_volume_musd"], reverse=True)
     db[_COLLECTION_NAME].update_one(
