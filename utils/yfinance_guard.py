@@ -107,6 +107,28 @@ def _rate_limited_tickers(yf_mod: Any, tickers: list[str]) -> list[str]:
     return limited
 
 
+def _get_yf_singleton() -> Any:
+    """이미 초기화된 `yfinance.data.YfData` 싱글톤 인스턴스를 돌려준다. 아직 없으면 None."""
+    from yfinance.data import YfData
+
+    instances = getattr(type(YfData), "_instances", None)
+    return instances.get(YfData) if isinstance(instances, dict) else None
+
+
+def _restore_yf_singleton_session(closing_session: Any, fallback_session: Any = None) -> None:
+    """닫을 세션이 `YfData` 전역 싱글톤에 물려 있으면 닫기 전에 열린 세션으로 교체한다."""
+    from curl_cffi import requests as ccr
+
+    with yfinance_lock():
+        yf_data = _get_yf_singleton()
+        if yf_data is None or getattr(yf_data, "_session", None) is not closing_session:
+            return
+        replacement = fallback_session
+        if replacement is None or getattr(replacement, "_closed", False):
+            replacement = ccr.Session(impersonate="chrome")
+        yf_data._set_session(replacement)
+
+
 def download_daily_batched(
     tickers: list[str],
     period: str,
@@ -122,6 +144,8 @@ def download_daily_batched(
     if not tickers:
         return {}
     ensure_nofile_limit()
+    yf_singleton = _get_yf_singleton() if session is None else None
+    prev_session = getattr(yf_singleton, "_session", None) if yf_singleton is not None else None
     owned_session = ccr.Session(impersonate="chrome") if session is None else None
     active_session = session if session is not None else owned_session
 
@@ -159,9 +183,12 @@ def download_daily_batched(
                 )
                 time.sleep(BATCH_RATE_LIMIT_WAIT)
                 if owned_session is not None:
-                    owned_session.close()
+                    old_session = owned_session
                     owned_session = ccr.Session(impersonate="chrome")
                     active_session = owned_session
+                    # 전역 싱글톤이 이전 세션을 물고 있으면 닫기 전에 새 세션으로 먼저 바꾼다.
+                    _restore_yf_singleton_session(old_session, owned_session)
+                    old_session.close()
                 retry_frames, limited = _fetch(limited)
                 result.update(retry_frames)
             logger.info(
@@ -176,4 +203,6 @@ def download_daily_batched(
         return result
     finally:
         if owned_session is not None:
+            # 후속 yf.Tickers / fast_info 호출이 SessionClosed 로 깨지지 않게 전역 세션을 복원한다.
+            _restore_yf_singleton_session(owned_session, prev_session)
             owned_session.close()

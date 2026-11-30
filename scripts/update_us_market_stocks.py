@@ -65,6 +65,7 @@ _EXPECTED_COUNTS = {
     "S&P500": (490, 510),
     "NASDAQ100": (95, 110),
 }
+_MIN_VALID_METRIC_RATIO = 0.5
 
 
 def _check_count(label: str, items: list[dict[str, Any]]) -> None:
@@ -255,6 +256,8 @@ def _fetch_stock_meta(tickers: list[str]) -> dict[str, dict[str, Any]]:
 
     result: dict[str, dict[str, Any]] = {}
     batches = [tickers[i : i + _YFINANCE_BATCH_SIZE] for i in range(0, len(tickers), _YFINANCE_BATCH_SIZE)]
+    fast_info_errors = 0
+    first_fast_info_error: Exception | None = None
 
     for batch_idx, batch in enumerate(batches):
         print(f"  데이터 조회 중... {batch_idx * _YFINANCE_BATCH_SIZE + len(batch)}/{len(tickers)}", end="\r")
@@ -272,9 +275,15 @@ def _fetch_stock_meta(tickers: list[str]) -> dict[str, dict[str, Any]]:
                         "market_cap": int(cap) if cap and cap > 0 else None,
                         "volume": int(vol) if vol and vol > 0 else None,
                     }
-                except Exception:
+                except Exception as exc:
+                    fast_info_errors += 1
+                    if first_fast_info_error is None:
+                        first_fast_info_error = exc
                     result[ticker] = {"market_cap": None, "volume": None}
         except Exception as exc:
+            fast_info_errors += len(batch)
+            if first_fast_info_error is None:
+                first_fast_info_error = exc
             print(f"\n  fast_info 배치 조회 실패: {exc}")
             for ticker in batch:
                 result[ticker] = {"market_cap": None, "volume": None}
@@ -288,7 +297,29 @@ def _fetch_stock_meta(tickers: list[str]) -> dict[str, dict[str, Any]]:
             time.sleep(_YFINANCE_BATCH_DELAY)
 
     print()
+    if fast_info_errors:
+        print(
+            f"  fast_info 실패 {fast_info_errors}/{len(tickers)}건 "
+            f"(예: {type(first_fast_info_error).__name__}: {first_fast_info_error})"
+        )
     return result
+
+
+def _check_enriched_metrics(label: str, items: list[dict[str, Any]]) -> None:
+    """시총·수익률 유효 건수가 기준 미만이면 DB 덮어쓰기를 막고 실패 처리한다."""
+    min_valid = max(1, int(len(items) * _MIN_VALID_METRIC_RATIO))
+    cap_count = sum(1 for item in items if (item.get("market_cap") or 0) > 0)
+    ret_count = sum(1 for item in items if item.get("return_3m_pct") is not None)
+    if cap_count < min_valid:
+        raise RuntimeError(
+            f"{label} 시가총액 유효 종목이 부족합니다: {cap_count}/{len(items)}건 "
+            f"(최소 {min_valid}건 기대). 기존 DB 보존을 위해 저장하지 않습니다."
+        )
+    if ret_count < min_valid:
+        raise RuntimeError(
+            f"{label} 기간 수익률 유효 종목이 부족합니다: {ret_count}/{len(items)}건 "
+            f"(최소 {min_valid}건 기대). 기존 DB 보존을 위해 저장하지 않습니다."
+        )
 
 
 def _save(index: str, tickers: list[dict[str, Any]], source_url: str) -> None:
@@ -410,6 +441,7 @@ def main() -> None:
             _check_count(label, items)
             print(f"  {len(items)}개 종목 확인. 시가총액/기간 수익률 조회 시작...")
             items = _enrich_constituents(items, args.refresh_classification)
+            _check_enriched_metrics(label, items)
             _save(index, items, source)
             alert_items[index] = items
         except Exception as exc:
