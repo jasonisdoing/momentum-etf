@@ -48,6 +48,16 @@ WATCHLIST_REFERENCE_ITEMS = (
         "currency": "AUD",
     },
     {"symbol": "NQ_FUT", "name": "나스닥100 선물", "price_unit": "POINT", "currency": None, "source_symbol": "NQ=F"},
+    {"symbol": "VIX", "name": "VIX 변동성지수", "price_unit": "POINT", "currency": None, "source_symbol": "^VIX"},
+    {"symbol": "USOIL", "name": "WTI 원유선물", "price_unit": "USD", "currency": None, "source_symbol": "CL=F"},
+    {"symbol": "GOLD", "name": "금선물", "price_unit": "USD", "currency": None, "source_symbol": "GC=F"},
+    {
+        "symbol": "DXY",
+        "name": "미국 달러 인덱스(DXY)",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "DX-Y.NYB",
+    },
 )
 
 CACHE_TTL_COMPUTE = 300  # 무거운 계산·집계 결과 — 랭킹·전략 현재 상태·외부 집계

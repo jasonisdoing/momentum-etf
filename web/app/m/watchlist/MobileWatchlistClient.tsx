@@ -232,7 +232,7 @@ export function MobileWatchlistClient() {
         }}><option value="stock">미국 티커</option>{referenceOptions.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>)}</select></label>
         {stockDraft?.kind === "stock" ? <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label> : null}
 
-        {stockDraft?.kind === "reference" ? <p className={styles.notice}>환율은 원화 기준이며 나스닥100 선물은 시스템 공통 지연 시세를 사용합니다.</p> : null}
+        {stockDraft?.kind === "reference" ? <p className={styles.notice}>환율은 원화 기준이며 원유·금은 선물 가격입니다. 시세는 지연될 수 있습니다.</p> : null}
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>
           <option value="">그룹 없음</option>{selected?.groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
         </select></label>

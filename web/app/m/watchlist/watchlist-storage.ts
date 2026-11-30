@@ -1,7 +1,9 @@
+import type { ReferencePriceUnit } from "@/lib/price-format";
+
 export type WatchStock = { id: string; symbol: string };
 export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
 export type Watchlist = { id: string; name: string; stocks: WatchStock[]; groups: WatchGroup[] };
-export type ReferenceItem = { symbol: string; name: string; price_unit: "KRW_RATE" | "POINT" };
+export type ReferenceItem = { symbol: string; name: string; price_unit: ReferencePriceUnit };
 export type StoredWatchlists = { lists: Watchlist[]; revision: number; country: string; quote_refresh_seconds: number; reference_options: ReferenceItem[] };
 type Payload = { lists: Watchlist[]; revision: number } | null;
 export type WatchlistRequest = (method: "GET" | "PUT", payload: Payload) => Promise<StoredWatchlists>;
