@@ -38,10 +38,12 @@ import os
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -158,22 +160,54 @@ def _enqueue_from_schedule(job_name: str, script_path: str, arguments: list[str]
 _RUNNING: dict[Any, dict[str, Any]] = {}
 _RUNNING_LOCK = threading.Lock()
 _shutting_down = False
+_WORKER_INSTANCE = uuid.uuid4().hex
 #: 종료 때 중단하고 다시 실행하는 레인 — 수집·캐시처럼 다시 돌리면 끝까지 채워지는 배치다.
 _REQUEUE_ON_SHUTDOWN_LANES = frozenset({"data"})
 
 
-def _interrupt_for_shutdown() -> None:
+def _worker_identity() -> dict[str, Any]:
+    """실행 인스턴스와 OS 부팅을 구분할 식별값. 조회 실패도 진단값으로 남긴다."""
+    from utils.logger import APP_VERSION
+
+    identity = {
+        "worker_host": socket.gethostname(),
+        "worker_pid": os.getpid(),
+        "worker_parent_pid": os.getppid(),
+        "worker_instance": _WORKER_INSTANCE,
+        "app_version": APP_VERSION,
+    }
+    try:
+        identity["boot_session"] = (
+            subprocess.check_output(["sysctl", "-n", "kern.bootsessionuuid"], text=True, timeout=2).strip()
+            if sys.platform == "darwin"
+            else Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        identity["boot_session_error"] = str(exc)
+    return identity
+
+
+def _interrupt_for_shutdown(signum: int) -> None:
     """워커 종료 — data 레인 배치를 대기열로 되돌리고 중단한다(light 레인은 끝까지 둔다)."""
     global _shutting_down
-    from utils.batch_queue import requeue_interrupted
+    from utils.batch_queue import record_run_event, requeue_interrupted
 
     with _RUNNING_LOCK:
         _shutting_down = True
         targets = [
             (item_id, entry) for item_id, entry in _RUNNING.items() if entry["lane"] in _REQUEUE_ON_SHUTDOWN_LANES
         ]
+        running = list(_RUNNING.items())
         for _, entry in targets:
             entry["requeued"] = True
+    for item_id, entry in running:
+        log.warning("워커 종료 신호 batch=%s item=%s signal=%s pid=%s", entry["job_name"], item_id, signum, os.getpid())
+        record_run_event(
+            item_id,
+            "worker_shutdown_requested",
+            shutdown_signal=signal.Signals(signum).name,
+            shutdown_worker_pid=os.getpid(),
+        )
     for item_id, entry in targets:
         # 상태를 먼저 되돌린다 — 자식이 끝난 뒤 done/failed 로 마킹하지 않는다(`_execute_queue_item`).
         requeue_interrupted(item_id)
@@ -194,7 +228,7 @@ def _run_subprocess(
     if item_id is not None:
         env["BATCH_QUEUE_ITEM_ID"] = str(item_id)
     sys.path.insert(0, str(ROOT_DIR))
-    from utils.batch_queue import is_cancel_requested
+    from utils.batch_queue import is_cancel_requested, record_run_event
 
     cmd = [str(PYTHON_BIN), str(RUN_BATCH), job_name, str(PYTHON_BIN), script_path]
     if arguments:
@@ -222,15 +256,23 @@ def _run_subprocess(
         log.info("종료 중이라 실행하지 않고 대기열로 되돌림: %s", job_name)
         return None
 
+    record_run_event(item_id, "wrapper_started", wrapper_pid=proc.pid)
     # 자식 프로세스가 끝날 때까지 wait — 단 5초마다 batch_queue 의 cancel 플래그를 확인한다.
     # cancel 요청이 들어오면 SIGTERM, 5초 뒤에도 안 죽으면 SIGKILL 로 강제 종료.
     while True:
         try:
             exit_code = proc.wait(timeout=5)
             log.info("배치 종료: %s (exit=%d)", job_name, exit_code)
+            record_run_event(
+                item_id,
+                "wrapper_exited",
+                wrapper_exit_code=exit_code,
+                wrapper_exit_signal=signal.Signals(-exit_code).name if exit_code < 0 else None,
+            )
             return exit_code
         except subprocess.TimeoutExpired:
             if item_id is not None and is_cancel_requested(item_id):
+                record_run_event(item_id, "cancel_requested", wrapper_pid=proc.pid)
                 log.warning("배치 취소 요청 수신 → SIGTERM: %s", job_name)
                 proc.terminate()
                 try:
@@ -246,21 +288,28 @@ def _run_subprocess(
 
 def _execute_queue_item(item: dict[str, Any]) -> None:
     """claim 한 큐 항목 1건을 실행하고 done/failed 로 마킹한다 — 잡별 스레드에서 돈다."""
-    from utils.batch_queue import mark_done, mark_failed, update_heartbeat
+    from utils.batch_queue import mark_done, mark_failed, record_run_event, update_heartbeat
 
     item_id = item["_id"]
     job_name = item["job_name"]
     log.info("큐 → 실행: %s (id=%s, args=%s)", job_name, item_id, item.get("arguments"))
 
+    record_run_event(item_id, "worker_started", **_worker_identity())
     # heartbeat 갱신 스레드 — 30초마다
     hb_stop = threading.Event()
 
     def _heartbeat() -> None:
+        failures = 0
         while not hb_stop.is_set():
             try:
                 update_heartbeat(item_id)
-            except Exception:
-                pass
+                if failures:
+                    record_run_event(item_id, "heartbeat_recovered", heartbeat_failures=failures)
+                    failures = 0
+            except Exception as exc:
+                failures += 1
+                log.exception("heartbeat 갱신 실패 job=%s item=%s failures=%d", job_name, item_id, failures)
+                record_run_event(item_id, "heartbeat_failed", heartbeat_failures=failures, heartbeat_error=str(exc))
             hb_stop.wait(30.0)
 
     hb_thread = threading.Thread(target=_heartbeat, daemon=True)
@@ -434,7 +483,7 @@ def main() -> int:
         log.info("신호 %s 수신 — 스케줄러/워커 종료", signum)
         stop_event.set()
         try:
-            _interrupt_for_shutdown()
+            _interrupt_for_shutdown(signum)
         except Exception:
             # 되돌리지 못한 배치는 새 워커의 stale 정리(heartbeat 5분)가 failed 로 알린다.
             log.exception("종료 시 data 배치 되돌리기 실패")

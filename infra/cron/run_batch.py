@@ -129,6 +129,15 @@ def _persist_and_upload_failure(
         _notify(summary_text)
 
 
+def _record_event(event: str, **details: object) -> None:
+    """실행 큐 ID가 있는 경우에만 공통 진단 기록을 남긴다."""
+    item_id = os.environ.get("BATCH_QUEUE_ITEM_ID")
+    if item_id:
+        from utils.batch_queue import record_run_event
+
+        record_run_event(item_id, event, **details)
+
+
 def _run_and_stream(
     job_name: str,
     command: list[str],
@@ -153,12 +162,16 @@ def _run_and_stream(
         bufsize=1,
     )
 
+    _record_event("script_started", script_pid=proc.pid, wrapper_pid=os.getpid(), timeout_seconds=timeout_sec)
+    last_progress = time.monotonic()
+
     def _on_timeout() -> None:
         timed_out.set()
         try:
             proc.kill()
         except OSError:
             pass
+        _record_event("script_timeout", script_pid=proc.pid, timeout_seconds=timeout_sec)
 
     timer = threading.Timer(timeout_sec, _on_timeout)
     timer.start()
@@ -170,7 +183,16 @@ def _run_and_stream(
                     handle.write(line)
                     handle.flush()
                     collected.append(line)
+                    if time.monotonic() - last_progress >= 30:
+                        _record_event("script_output", last_output=line.strip()[-1000:])
+                        last_progress = time.monotonic()
         exit_code = proc.wait()
+        _record_event(
+            "script_exited",
+            script_exit_code=exit_code,
+            script_exit_signal=signal.Signals(-exit_code).name if exit_code < 0 else None,
+            last_output=collected[-1].strip()[-1000:] if collected else None,
+        )
     finally:
         timer.cancel()
 
@@ -294,6 +316,7 @@ def _exit_on_sigterm(signum: int, _frame: object) -> None:
 
     기본 처리는 finally 없이 즉사해 batch_locks 기록이 남고 화면이 계속 실행 중으로 보인다.
     """
+    _record_event("wrapper_signal_received", wrapper_signal=signal.Signals(signum).name)
     raise SystemExit(128 + signum)
 
 
@@ -328,6 +351,7 @@ def main(argv: list[str]) -> int:
 
     env = os.environ.copy()
     env.setdefault("PYTHONUNBUFFERED", "1")
+    env["PYTHONFAULTHANDLER"] = "1"
 
     start_line = f"[run_batch] START job={job_name} cmd={' '.join(command)} at={started_at}"
     print(start_line)

@@ -132,6 +132,20 @@ jobs:
           if [ "$PREV_SHA" = "$NEW_SHA" ] || git diff --name-only "$PREV_SHA" "$NEW_SHA" | grep -qvE '^(web/|docs/|\.github/|README\.md$|utils/logger\.py$)'; then
             # 실행 중 배치는 scheduler 가 종료 신호를 받아 처리한다 — data 레인은 중단 후 대기열 맨 앞으로 되돌려
             # 새 scheduler 가 먼저 다시 실행하고, light 레인(수 초~1분)은 끝날 때까지 기다린다(`infra/server_scheduler.py`).
+            .venv/bin/python - <<'PY'
+          import os
+          from utils.batch_queue import BATCH_QUEUE_COLLECTION, STATUS_RUNNING, record_run_event
+          from utils.db_manager import get_db_connection
+          try:
+              db = get_db_connection()
+              if db is None:
+                  raise RuntimeError("DB 연결 없음")
+              for item in db[BATCH_QUEUE_COLLECTION].find({"status": STATUS_RUNNING, "app_type": "Server"}, {"_id": 1}):
+                  record_run_event(item["_id"], "deployment_restart_requested",
+                                   deployment_sha=os.environ["GITHUB_SHA"], deployment_run_id=os.environ["GITHUB_RUN_ID"])
+          except Exception as exc:
+              print(f"스케줄러 재시작 진단 저장 실패: {exc}", flush=True)
+          PY
             launchctl kickstart -k "gui/$UID_NUM/com.momentum-etf.scheduler"
           else
             echo ">>> Python/배치 변경 없음 — scheduler 재시작 생략"

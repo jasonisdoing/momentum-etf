@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import faulthandler
 import sys
 from pathlib import Path
 
@@ -34,4 +35,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # 통상 수십 초인 주문 배치가 멈추면 모든 스레드의 대기 위치를 중단 전 로그에 남긴다.
+    faulthandler.enable()
+    faulthandler.dump_traceback_later(60, repeat=True)
+    try:
+        raise SystemExit(main())
+    finally:
+        faulthandler.cancel_dump_traceback_later()

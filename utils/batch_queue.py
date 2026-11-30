@@ -268,11 +268,44 @@ def requeue_interrupted(item_id: Any) -> None:
     )
 
 
+def record_run_event(item_id: Any, event: str, **details: Any) -> None:
+    """실행 진단을 큐에 남긴다. 진단 저장 실패로 주문·배치의 실행 결과를 바꾸지 않는다."""
+    logger.info("[배치진단] item=%s event=%s details=%s", item_id, event, details)
+    if item_id is None:
+        return
+    try:
+        from bson import ObjectId
+
+        if isinstance(item_id, str):
+            item_id = ObjectId(item_id)
+        db = get_db_connection()
+        if db is None:
+            raise RuntimeError("DB 연결 실패")
+        at = _now_utc()
+        values = {"last_event": event, "last_event_at": at, **details}
+        updates = (
+            {"diagnostics": values}
+            if event == "worker_started"
+            else {f"diagnostics.{key}": value for key, value in values.items()}
+        )
+        result = db[BATCH_QUEUE_COLLECTION].update_one(
+            {"_id": item_id},
+            {
+                "$set": updates,
+                "$push": {"diagnostic_events": {"$each": [{"event": event, "at": at, **details}], "$slice": -30}},
+            },
+        )
+        if result.matched_count != 1:
+            raise RuntimeError("배치 큐 항목이 없습니다")
+    except Exception as exc:
+        logger.warning("[배치진단] 저장 실패 item=%s event=%s error=%s", item_id, event, exc)
+
+
 def update_heartbeat(item_id: Any) -> None:
-    """실행 중 워커가 주기적으로 호출. heartbeat 시각 갱신."""
+    """실행 중 워커가 주기적으로 호출. 연결 실패는 호출자가 진단 로그에 남긴다."""
     db = get_db_connection()
     if db is None:
-        return
+        raise RuntimeError("heartbeat 갱신 실패 — DB 연결 없음")
     db[BATCH_QUEUE_COLLECTION].update_one(
         {"_id": item_id, "status": STATUS_RUNNING},
         {"$set": {"last_heartbeat": _now_utc()}},
@@ -370,9 +403,28 @@ def _notify_stale_interrupted(doc: dict[str, Any], my_app_type: str | None) -> N
         else "-"
     )
 
+    import json
+
+    diagnostic_text = json.dumps(
+        {
+            "last_heartbeat": doc.get("last_heartbeat"),
+            "diagnostics": doc.get("diagnostics"),
+            "events": doc.get("diagnostic_events", []),
+        },
+        ensure_ascii=False,
+        default=str,
+        indent=2,
+    )
+    summary = (
+        f"• 마지막 heartbeat: {doc.get('last_heartbeat')} UTC\n"
+        f"• 워커: {(doc.get('diagnostics') or {}).get('worker_host', '기록 없음')} / "
+        f"PID {(doc.get('diagnostics') or {}).get('worker_pid', '기록 없음')}\n"
+        f"• 마지막 단계: {(doc.get('diagnostics') or {}).get('last_event', '기록 없음')}\n"
+    )
     same_machine = not my_app_type or app_label.lower() == my_app_type.lower()
     log_text = _read_unclosed_cron_log(job_name) if same_machine else None
     if log_text:
+        log_text += f"\n[배치 실행 진단]\n{diagnostic_text}\n"
         stamp = datetime.now(timezone(timedelta(hours=9))).strftime("%Y%m%d_%H%M%S")
         slack_url = upload_slack_file(
             log_text,
@@ -380,8 +432,9 @@ def _notify_stale_interrupted(doc: dict[str, Any], my_app_type: str | None) -> N
             title=f"[{app_label}] {job_name} 중단 로그",
             initial_comment=(
                 f"<!channel>\n"
-                f"⚠️ *[{app_label}] 배치 중단 (재부팅·워커 종료 추정)*: `{job_name}`\n"
+                f"⚠️ *[{app_label}] 배치 응답 끊김 (원인 미확정)*: `{job_name}`\n"
                 f"• 시작: {started_str}\n"
+                f"{summary}"
                 f"• 중단 전까지 기록된 로그를 첨부합니다."
             ),
         )
@@ -391,8 +444,9 @@ def _notify_stale_interrupted(doc: dict[str, Any], my_app_type: str | None) -> N
 
     send_slack_message_v2(
         f"<!channel>\n"
-        f"⚠️ *[{app_label}] 배치 중단 (재부팅·워커 종료 추정)*: `{job_name}`\n"
+        f"⚠️ *[{app_label}] 배치 응답 끊김 (원인 미확정)*: `{job_name}`\n"
         f"• 시작: {started_str}\n"
+        f"{summary}"
         f"• 사유: heartbeat 5분 이상 끊김"
     )
 
@@ -419,12 +473,12 @@ def reap_stale_running(my_app_type: str | None = None) -> int:
     reaped_count = 0
     for item in candidates:
         claimed = coll.find_one_and_update(
-            {"_id": item["_id"], "status": STATUS_RUNNING},
+            {**stale_query, "_id": item["_id"]},
             {
                 "$set": {
                     "status": STATUS_FAILED,
                     "ended_at": now,
-                    "error": "워커가 끊긴 것으로 추정 (heartbeat 5분 이상 없음)",
+                    "error": "heartbeat 5분 이상 없음 — 프로세스 종료·DB 연결 실패 여부는 실행 진단 확인",
                     "expires_at": now + timedelta(days=RUN_HISTORY_DAYS),
                 }
             },
