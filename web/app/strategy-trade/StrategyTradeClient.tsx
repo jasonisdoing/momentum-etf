@@ -1505,7 +1505,7 @@ function AccountSettingsCard({
 
       <AppModal
         open={detailOpen && selection?.accountId === accountId}
-        title={selectedRow ? `${selectedRow.name || selectedRow.ticker} · 매매 이력` : "매매 이력"}
+        title={selectedRow ? `${selectedRow.name} (${selectedRow.ticker}) · 매매 이력` : "매매 이력"}
         size="full"
         onClose={() => setDetailOpen(false)}
       >
