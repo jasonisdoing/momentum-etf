@@ -9,7 +9,7 @@
   align-items: center;
   gap: 4px;
   position: sticky;
-  top: env(safe-area-inset-top);
+  top: 0;
   z-index: 11;
   background: var(--bg);
   border-bottom: 1px solid var(--border-color, #e9ecef);
@@ -73,14 +73,14 @@
   border-bottom: 1px solid var(--border-color, #e9ecef);
   padding: 2px;
 }
-.stockRow { min-height: 32px; }
-.columnHeader { min-height: 26px; color: var(--text-muted); font-size: var(--fs-sm); }
+.stockRow { min-height: 28px; line-height: 1.25; }
+.columnHeader { min-height: 24px; color: var(--text-muted); font-size: var(--fs-sm); }
 .columnHeader span:not(:first-child) { text-align: right; }
 .editing .stockRow, .editing .columnHeader { grid-template-columns: var(--quote-columns) 108px; }
 .stockIdentity { display: flex; align-items: baseline; gap: 3px; min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stockIdentity { min-height: 44px; cursor: pointer; }
-.stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }
-.price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 700; }
+.price, .change { text-align: right; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .price { color: var(--text); }
 .groupHeader { display: flex; align-items: center; gap: 2px; min-height: 40px; padding-top: 5px; }
 .groupHeader h2, .renameButton {

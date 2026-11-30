@@ -1,11 +1,12 @@
 /* 모바일 전용(`/m`) 스타일 — 폰 폭 기준. 데스크톱 화면 CSS 와 섞이지 않게 모듈로 둔다. */
 
-/* 미니앱 공통 틀 — 하단 메뉴와 아이폰 홈 표시줄만큼 본문 공간을 확보한다. */
+/* 미니앱은 본문만 스크롤하고 하단 메뉴는 레이아웃 안에서 항상 자리를 차지한다. */
 .frame {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
-  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   width: 100%;
 }
 
@@ -17,15 +18,21 @@
 .page {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   gap: 8px;
   padding: 8px calc(6px + env(safe-area-inset-left)) 16px calc(6px + env(safe-area-inset-right));
   width: 100%;
 }
 
+.page > * { flex-shrink: 0; }
+
 /* 헤더 — 홈 화면에 추가한 앱(standalone)에서는 화면이 상태바 아래까지 올라온다.
    safe-area 만큼 위를 띄우지 않으면 제목이 시계·배터리와 겹친다. */
 .header {
+  flex-shrink: 0;
   position: sticky;
   top: 0;
   z-index: 10;
@@ -46,8 +53,9 @@
   min-width: 0;
 }
 
-/* 갱신 정보 — 고정 메뉴 위에서 본문과 함께 스크롤한다. */
+/* 갱신 정보 — 스크롤 본문 아래, 하단 메뉴 위의 별도 영역이다. */
 .footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -204,10 +212,8 @@
 }
 
 .bottomNav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
