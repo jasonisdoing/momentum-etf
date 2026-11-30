@@ -20,6 +20,8 @@ type WatchlistState = {
   reload: () => Promise<void>;
 };
 
+const SELECTED_LIST_STORAGE_KEY = "momentum-etf:miniapp:selected-watchlist";
+
 const WatchlistContext = createContext<WatchlistState | null>(null);
 
 /** 모든 변경을 DB에 확정한 뒤 반영한다. 화면 메모리를 저장본으로 취급하지 않는다. */
@@ -44,12 +46,26 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       if (sequence !== loadSequence.current) return;
       stored.current = data;
       setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setReferenceOptions(data.reference_options);
-      setSelectedId((current) => current === null ? (data.lists[0]?.id ?? null) : data.lists.some((list) => list.id === current) ? current : null);
+      let savedId: string | null = null;
+      try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
+      catch { setError("이 브라우저에서 마지막 선택 목록을 불러올 수 없습니다."); }
+      // 현재 선택을 우선하고, 재접속 때는 저장된 선택을 복원한다. 삭제된 목록은 첫 목록으로 이동한다.
+      setSelectedId((current) => {
+        const candidate = current ?? savedId;
+        return data.lists.some((list) => list.id === candidate) ? candidate : (data.lists[0]?.id ?? null);
+      });
       setReady(true);
     } catch (error) { if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "관심목록 조회 실패"); }
     finally { if (sequence === loadSequence.current) setLoading(false); }
   }, []);
   useEffect(() => { void reload(); return () => { loadSequence.current += 1; }; }, [reload]);
+  useEffect(() => {
+    if (!ready || loading || (selectedId !== null && !lists.some((list) => list.id === selectedId))) return;
+    try {
+      if (selectedId === null) window.localStorage.removeItem(SELECTED_LIST_STORAGE_KEY);
+      else window.localStorage.setItem(SELECTED_LIST_STORAGE_KEY, selectedId);
+    } catch { setError("이 브라우저에서 마지막 선택 목록을 저장할 수 없습니다."); }
+  }, [selectedId, lists, ready, loading]);
   const changeLists = async (update: (lists: Watchlist[]) => Watchlist[]): Promise<boolean> => {
     if (stored.current === null || savingRef.current) {
       setError("목록을 읽거나 저장 중입니다. 잠시 후 다시 시도하세요.");
