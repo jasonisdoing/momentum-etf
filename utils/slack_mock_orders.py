@@ -6,7 +6,8 @@
 끝난 주문의 알림은 배치(`notify_finished_orders`, 1분 간격)가 맡는다 — 서버 프로세스가 재시작돼도 끊기지 않는다.
 
 주문 요청은 슬랙 버튼의 value 에 담아 보내고, 서버는 따로 저장하지 않는다. 가격·수량은 모달 표시용 사본일 뿐이고,
-실제 주문은 제출 시점에 `strategy_trade_orders.place_order` 가 상대 1호가(매수는 매도 1호가, 매도는 매수 1호가)로 다시 정한다.
+실제 주문은 제출 시점에 `strategy_trade_orders.place_order` 가 같은 쪽 1호가(매수는 매수 1호가, 매도는 매도 1호가)로 다시 정한다.
+자동 주문의 미체결 잔량은 배치(`follow_auto_orders`)가 같은 쪽 1호가를 회수 기준가까지 따라 정정한다.
 슬랙은 응답을 3초 안에 받아야 하므로 모달 열기까지만 요청 안에서 하고, 주문·취소는 응답 뒤에 처리해 결과를 스레드로 알린다.
 """
 
@@ -42,12 +43,14 @@ from utils.strategy_trade_orders import (
     OrderPrecheckError,
     RoundNotOrderableError,
     _orders,
+    auto_follow_orders,
     cancel_record,
     close_warning_slack_orders,
     close_warning_text,
     find_duplicate_order,
     find_signal_thread,
     finished_slack_orders,
+    follow_record,
     forget_signal_thread,
     mark_slack_close_warned,
     mark_slack_notified,
@@ -70,7 +73,7 @@ from utils.strategy_trade_orders import (
     signal_thread_state,
     signal_threads,
 )
-from utils.strategy_trade_signal_lock import signal_lock, signal_thread_lock
+from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock, signal_lock, signal_thread_lock
 from utils.strategy_trade_threads import (
     can_withdraw_signal,
     finish_order_reservation,
@@ -911,10 +914,39 @@ def _modify(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] 
         if reraise:
             raise
         return None
-    text = f"✏️ {side} 호가 정정 요청: {format_money(modified['price'], modified['country'])}"
+    _announce_modify(target, modified, "호가 정정 요청")
+    return modified
+
+
+def _announce_modify(target: dict[str, Any], modified: dict[str, Any], action: str) -> None:
+    """정정한 가격을 스레드로 알리고 메시지 버튼을 정정된 주문 기준으로 되살린다."""
+    request = target["request"]
+    side = f"{_auto_tag(request)}{_env_word(request['env'])} {_SIDE_LABELS[request['side']]}"
+    text = f"✏️ {side} {action}: {format_money(modified['price'], modified['country'])}"
     send_thread_message(text, thread_ts=target["thread_ts"])
     _restore_order_buttons(target, modified, text)
-    return modified
+
+
+def follow_auto_orders(excluded_accounts: set[str]) -> int:
+    """자동 주문의 미체결 잔량을 같은 쪽 1호가로 따라 정정한다 — 정정한 건수.
+
+    버튼 처리와 같은 계좌·종목 예약을 쓰되, 예약 중인 종목은 기다리지 않고 다음 실행으로 미룬다.
+    """
+    count = 0
+    for record in auto_follow_orders():
+        if record["account_id"] in excluded_accounts:
+            continue
+        try:
+            with batch_signal_lock(record["account_id"], record["ticker"]):
+                modified = follow_record(record["_id"])
+                if modified is not None:
+                    _announce_modify(_target_of(record), modified, "호가 따라가기 정정")
+                    count += 1
+        except SignalBusyError:
+            continue
+        except Exception:
+            logger.exception("자동 주문 호가 따라가기 실패: account=%s record=%s", record["account_id"], record["_id"])
+    return count
 
 
 def _cancel(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] | None:

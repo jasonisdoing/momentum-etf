@@ -11,11 +11,14 @@
 
 from __future__ import annotations
 
-from math import isfinite, log
+from math import ceil, floor, isfinite, log
 from typing import Literal
 
 InstrumentKind = Literal["stock", "etf"]
 Country = Literal["kor", "us"]
+
+#: 신호가에서 간격의 이 비율만큼만 남기고 되돌아오면 신호를 회수한다(자동 주문 따라가기 한계도 같은 지점).
+WITHDRAWAL_GAP_FRACTION = 0.20
 
 # KRX 유가증권·코스닥 주권의 가격대별 호가 단위 (상한 미포함).
 _STOCK_TICK_BANDS = ((2_000, 1), (5_000, 5), (20_000, 10), (50_000, 50), (200_000, 100), (500_000, 500))
@@ -57,6 +60,22 @@ def round_to_tick(price: float, *, kind: InstrumentKind, country: Country) -> in
     unit = tick_size(price, kind=kind, country=country)
     ticks = max(1, round(price / unit))
     return ticks * unit if country == "kor" else round(ticks * unit, _US_PRICE_DIGITS)
+
+
+def tick_within(limit: float, *, buy: bool, kind: InstrumentKind, country: Country) -> int | float:
+    """한계 안쪽의 유효 호가 — 매수는 한계 이하에서 가장 높은 호가, 매도는 한계 이상에서 가장 낮은 호가."""
+    unit = tick_size(limit, kind=kind, country=country)
+    ticks = max(1, floor(limit / unit + 1e-9) if buy else ceil(limit / unit - 1e-9))
+    return ticks * unit if country == "kor" else round(ticks * unit, _US_PRICE_DIGITS)
+
+
+def withdrawal_price(base: float, trigger_pct: float, *, buy: bool) -> float:
+    """신호 회수 기준가 — 기준 체결가에서 간격의 (1 − ``WITHDRAWAL_GAP_FRACTION``)만큼 떨어진 지점(매수는 아래, 매도는 위).
+
+    신호가까지 간격의 20%를 남기고 되돌아온 가격이다. 자동 주문이 같은 쪽 1호가를 따라가는 한계로도 쓴다.
+    """
+    distance = base * float(trigger_pct) / 100 * (1 - WITHDRAWAL_GAP_FRACTION)
+    return round(base - distance if buy else base + distance, 6)
 
 
 def is_valid_quote(price: int | float, *, kind: InstrumentKind, country: Country) -> bool:

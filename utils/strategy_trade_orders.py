@@ -1,7 +1,7 @@
 """사고팔기 주문 기록 — 우리가 증권사에 보낸 주문과 그 상태(API 주문).
 
-시험 주문은 회차 사다리와 무관하다. 전략의 종목을 **지금 상대 1호가를 지정가로** 사고판다(매수는 매도 1호가, 매도는
-매수 1호가 — 마지막 체결가로 내면 체결이 안 되는 일이 잦다) — 거래 경로만 시험한다.
+주문은 사다리 지정가를 미리 걸지 않고 **그 순간의 같은 쪽 1호가를 지정가로** 낸다(매수는 매수 1호가, 매도는 매도
+1호가). 자동 주문의 잔량은 배치가 같은 쪽 1호가를 회수 기준가까지 따라 정정한다(`follow_record`).
 기록은 **무엇을 보냈는지**(전략·방향·가격·수량)를 남기고, 상태(대기중·부분체결·완료·취소·거부)는
 **증권사 체결 조회가 진실**이라 조회할 때마다 거기서 갱신한다. 우리가 상태를 추측하지 않는다.
 
@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 
-from core.strategy.trade.rules import is_valid_quote
+from core.strategy.trade.rules import is_valid_quote, tick_within
 from services.broker_api_service import BrokerApiError, OrderUncertainError
 from services.broker_trade_service import (
     account_country,
@@ -60,7 +60,7 @@ from utils.strategy_trade_market import (
     order_venue,
     session_trade_date,
 )
-from utils.strategy_trade_service import load_strategy_view
+from utils.strategy_trade_service import load_strategy_view, withdrawal_level
 from utils.strategy_trade_signal_lock import order_limit_lock
 from utils.strategy_trade_threads import SIGNAL_RETENTION_DAYS
 
@@ -320,10 +320,9 @@ def resolve_order(
     fresh: bool,
     arbitrary_id: str | None = None,
 ) -> dict[str, Any]:
-    """주문 내용 — 가격은 **그 순간의 상대 1호가 지정가**(매수는 매도 1호가, 매도는 매수 1호가), 매수 수량은 회차 금액과 지정가로, 매도 수량은 해당 회차의 실제 잔여 주수로 정한다.
+    """주문 내용 — 가격은 **그 순간의 같은 쪽 1호가 지정가**(매수는 매수 1호가, 매도는 매도 1호가), 매수 수량은 회차 금액과 지정가로, 매도 수량은 해당 회차의 실제 잔여 주수로 정한다.
 
-    마지막 체결가로 내면 호가에 닿지 않아 체결이 안 되는 일이 잦다 — 상대 1호가는 바로 체결되는 가장 좋은 가격이다.
-    사다리 지정가를 미리 걸지 않는다 — 사람이 버튼을 누르는 순간의 시장 호가로만 낸다.
+    스프레드를 내지 않는 지정가 중 가장 앞 가격이다. 사다리 지정가를 미리 걸지 않는다 — 주문하는 순간의 시장 호가로만 낸다.
     `round_no` 가 있으면(신호 주문) 그 회차가 지금도 주문 대상인지 확인하고, 비교용 `signal_price`(매도 목표·매수선,
     정해진 시각에 사는 1호는 None)를 함께 준다. `quote_label` 은 가격으로 쓴 호가의 이름이다.
 
@@ -487,7 +486,7 @@ def place_order(
     *,
     arbitrary_id: str | None = None,
 ) -> dict[str, Any]:
-    """전략 종목을 상대 1호가 지정가로 계좌에 주문하고 기록한다.
+    """전략 종목을 같은 쪽 1호가 지정가로 계좌에 주문하고 기록한다.
 
     `round_no` 는 신호 주문(신호 메시지의 회차 버튼)만 넘긴다 — 회차 보유 상태와 중복을 확인하고 기록에 남긴다.
     `slack`(채널·메시지 ts)은 슬랙 메시지로 낸 주문만 넘긴다 — 있으면 끝난 뒤 그 스레드로 알린다. 없으면(모달의
@@ -737,25 +736,73 @@ def preview_modify_record(order_id: str) -> dict[str, Any]:
 
 def modify_record(order_id: str) -> dict[str, Any]:
     """대기중·부분체결 주문을 현재 상대 1호가로 정정하고 상태를 다시 읽는다."""
-    orders = _orders()
     preview = preview_modify_record(order_id)
-    record = orders.find_one({"_id": ObjectId(order_id)})
+    record = _orders().find_one({"_id": ObjectId(order_id)})
     if record is None:
         raise BrokerApiError("주문 기록을 찾을 수 없습니다.")
+    return _modify_remaining(record, preview["remaining_quantity"], preview["target_price"])
+
+
+def _modify_remaining(record: dict[str, Any], quantity: int, price: int | float) -> dict[str, Any]:
+    """미체결 잔량을 새 지정가로 정정하고 상태를 다시 읽는다."""
+    orders = _orders()
     modified = broker_modify_order(
-        record["account_id"],
-        _current_order_no(record),
-        record["ticker"],
-        preview["remaining_quantity"],
-        preview["target_price"],
-        record["venue"],
+        record["account_id"], _current_order_no(record), record["ticker"], quantity, price, record["venue"]
     )
     orders.update_one(
         {"_id": record["_id"]},
-        {"$set": {"price": preview["target_price"], "message": modified["message"], "updated_at": _now().isoformat()}},
+        {"$set": {"price": price, "message": modified["message"], "updated_at": _now().isoformat()}},
     )
     refresh_account_orders(record["account_id"])
     return serialize_order(orders.find_one({"_id": record["_id"]}))
+
+
+def auto_follow_orders() -> list[dict[str, Any]]:
+    """같은 쪽 1호가를 따라 정정할 대상 — 증권사가 접수한 자동 신호 주문 중 대기·부분체결 건."""
+    return list(
+        _orders().find(
+            {
+                "slack.auto": True,
+                "status": {"$in": ["pending", "partial"]},
+                "order_no": {"$ne": None},
+                "$or": [{"round": {"$ne": None}}, {"arbitrary_id": {"$ne": None}}],
+            }
+        )
+    )
+
+
+def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float | None:
+    """따라가기 한계(신호 회수 기준가) — 앞 회차가 없는 1호 매수만 한계 없이 None."""
+    if record["side"] == "buy" and record["round"] == 1 and record.get("arbitrary_id") is None:
+        return None
+    limit = withdrawal_level(strategy, record["side"], record["round"], record.get("arbitrary_id"))
+    if limit is None:
+        raise BrokerApiError(f"{record['strategy_label']}: 따라가기 한계의 기준 회차를 찾지 못했습니다.")
+    return limit
+
+
+def follow_record(order_id: Any) -> dict[str, Any] | None:
+    """자동 주문의 잔량을 같은 쪽 1호가로 정정한다 — 회수 기준가를 넘어서는 따라가지 않는다.
+
+    시장 쪽으로 움직일 때만 정정한다(같은 가격 정정은 대기 순서만 잃는다). 정정하지 않았으면 None.
+    """
+    record = _orders().find_one({"_id": order_id})
+    if record is None or record["status"] not in ("pending", "partial"):
+        return None
+    strategy = _order_strategy(record["account_id"], record["pool"], record["strategy_id"], fresh=False)
+    require_order_session(strategy, now=_now())
+    buy = record["side"] == "buy"
+    quote = fetch_best_quote(record["account_id"], record["ticker"], record["venue"])
+    label, price = ("매수 1호가", quote["bid"]) if buy else ("매도 1호가", quote["ask"])
+    _require_valid_quote(strategy, label, price)
+    limit = _follow_limit(strategy, record)
+    if limit is not None:
+        bound = tick_within(limit, buy=buy, kind=record["instrument_kind"], country=record["country"])
+        price = min(price, bound) if buy else max(price, bound)
+    if not (price > record["price"] if buy else price < record["price"]):
+        return None
+    remaining = int(record["quantity"]) - int(record.get("filled_quantity") or 0)
+    return _modify_remaining(record, remaining, price)
 
 
 def partial_fill_cancel_message(order: dict[str, Any]) -> str | None:

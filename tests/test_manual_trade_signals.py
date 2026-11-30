@@ -806,6 +806,65 @@ class ManualOrdersTest(TestCase):
         with self.assertRaises(orders.RoundNotOrderableError):
             notify.preview_manual_order(self.payload)
 
+    def test_auto_order_follows_same_side_quote_within_withdrawal_level(self):
+        # 1호 100·2호 92 보유, 간격 8% → 2호 매수 한계 93.6(93), 2호 매도 한계 97.888(98)
+        self.strategy["status"]["held_count"] = 2
+        self.strategy["rounds"] = [
+            {"round": 1, "held": True, "fill_price": 100},
+            {"round": 2, "held": True, "fill_price": 92},
+        ]
+
+        def record(side, round_no, price):
+            inserted = self.orders.insert_one(
+                {
+                    "account_id": "a1",
+                    "pool": "test",
+                    "strategy_id": "s1",
+                    "strategy_label": "종목",
+                    "env": "live",
+                    "ticker": "ETF",
+                    "country": "kor",
+                    "instrument_kind": "etf",
+                    "venue": "KRX",
+                    "side": side,
+                    "round": round_no,
+                    "price": price,
+                    "quantity": 10,
+                    "filled_quantity": 4,
+                    "average_fill_price": price,
+                    "status": "partial",
+                    "order_no": "1",
+                    "created_at": orders._now().isoformat(),
+                    "slack": {"auto": True},
+                }
+            )
+            return inserted.inserted_id
+
+        def follow(order_id, bid, ask):
+            with (
+                patch.object(orders, "fetch_best_quote", return_value={"bid": bid, "ask": ask, "depth": None}),
+                patch.object(orders, "_current_order_no", return_value="1"),
+                patch.object(orders, "refresh_account_orders"),
+                patch.object(orders, "broker_modify_order", return_value={"message": ""}) as modify,
+            ):
+                result = orders.follow_record(order_id)
+            return result, modify
+
+        buy = record("buy", 2, 91)
+        result, modify = follow(buy, 95, 96)
+        self.assertEqual(result["price"], 93)
+        self.assertEqual(modify.call_args.args[3:5], (6, 93))
+        result, modify = follow(buy, 93, 94)
+        self.assertIsNone(result)
+        modify.assert_not_called()
+
+        sell = record("sell", 2, 110)
+        self.assertEqual(follow(sell, 103, 104)[0]["price"], 104)
+        self.assertEqual(follow(sell, 96, 97)[0]["price"], 98)
+
+        first = record("buy", 1, 100)
+        self.assertEqual(follow(first, 130, 131)[0]["price"], 130)
+
     def test_different_account_or_side_can_have_separate_signal(self):
         self.manual()
         entry = self.sent["s1:1-buy"]

@@ -18,7 +18,7 @@ from utils.logger import get_app_logger
 from utils.market_session import is_instrument_trading_time
 from utils.order_confirm import build_confirm_line, pop_filled
 from utils.strategy_trade_market import format_level, format_money
-from utils.strategy_trade_service import load_settings, load_views_where, refresh_all_ledgers
+from utils.strategy_trade_service import load_settings, load_views_where, refresh_all_ledgers, withdrawal_level
 from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock, signal_lock
 
 KST = ZoneInfo("Asia/Seoul")
@@ -65,14 +65,6 @@ def _save_sent_log(sent_log: _SentLog) -> None:
         update["$unset"] = removed
     db[_CONFIG_COLLECTION].update_one({"_id": _SETTINGS_KEY}, update, upsert=True)
     sent_log.saved = deepcopy(dict(sent_log))
-
-
-_WITHDRAWAL_GAP_FRACTION = 0.20
-
-
-def _withdrawal_price(base: float, gap_pct: float, *, buy: bool) -> float:
-    distance = base * gap_pct / 100 * (1 - _WITHDRAWAL_GAP_FRACTION)
-    return round(base - distance if buy else base + distance, 6)
 
 
 def _trigger_key(trigger: dict[str, Any]) -> str:
@@ -625,24 +617,21 @@ def _send_confirms(
 
 def _entry_withdrawal_bounds(entry: dict[str, Any], strategy: dict[str, Any]) -> tuple[float, float] | None:
     """현재 전략 설정(`trigger_pct`)과 회차 현황 기준으로 (회수 기준가, 신호 기준가)를 실시간 계산한다."""
-    gap_pct = float(strategy["config"]["trigger_pct"])
+    threshold = withdrawal_level(strategy, entry["action"], entry["round"], entry.get("arbitrary_id"))
+    if threshold is None:
+        return None
     if entry.get("arbitrary_id") is not None:
-        lot = next((item for item in strategy["arbitrary_lots"] if item["id"] == entry["arbitrary_id"]), None)
-        if lot is None:
-            return None
-        return _withdrawal_price(lot["fill_price"], gap_pct, buy=False), lot["sell_limit"]
+        lot = next(item for item in strategy["arbitrary_lots"] if item["id"] == entry["arbitrary_id"])
+        return threshold, lot["sell_limit"]
     if entry["action"] == "buy":
         row = next((r for r in strategy["rounds"] if r["round"] == entry["round"]), None)
         if row is None or row["close_entry"] or row["buy_limit"] is None:
             return None
-        prev = next((r for r in strategy["rounds"] if r["round"] == entry["round"] - 1 and r["held"]), None)
-        if prev is None:
-            return None
-        return _withdrawal_price(prev["fill_price"], gap_pct, buy=True), row["buy_limit"]
-    row = next((r for r in strategy["rounds"] if r["round"] == entry["round"] and r["held"]), None)
-    if row is None or row["sell_limit"] is None:
+        return threshold, row["buy_limit"]
+    row = next(r for r in strategy["rounds"] if r["round"] == entry["round"] and r["held"])
+    if row["sell_limit"] is None:
         return None
-    return _withdrawal_price(row["fill_price"], gap_pct, buy=False), row["sell_limit"]
+    return threshold, row["sell_limit"]
 
 
 def _price_returned(entries: list[dict[str, Any]], strategy: dict[str, Any]) -> str | None:

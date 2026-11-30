@@ -1309,6 +1309,22 @@ def load_views_where(keep: Callable[[dict[str, Any]], bool], *, fresh: bool) -> 
     }
 
 
+def withdrawal_level(
+    strategy: dict[str, Any], side: str, round_no: int | None, arbitrary_id: str | None
+) -> float | None:
+    """회차(임의 건)의 신호 회수 기준가 — 매수는 앞 보유 회차, 매도는 그 보유 회차(임의 건)의 체결가가 기준이다.
+
+    기준 체결가가 없으면(앞 회차가 없는 1호 매수, 이미 정리된 회차) None.
+    """
+    gap_pct = strategy["config"]["trigger_pct"]
+    if arbitrary_id is not None:
+        lot = next((item for item in strategy["arbitrary_lots"] if item["id"] == arbitrary_id), None)
+        return None if lot is None else ladder.withdrawal_price(lot["fill_price"], gap_pct, buy=False)
+    base_round = round_no - 1 if side == "buy" else round_no
+    row = next((r for r in strategy["rounds"] if r["round"] == base_round and r["held"]), None)
+    return None if row is None else ladder.withdrawal_price(row["fill_price"], gap_pct, buy=side == "buy")
+
+
 def load_strategy_view(strategy_id: str, *, fresh: bool) -> dict[str, Any] | None:
     """단일 전략(``strategy_id``)의 운용 현황만 계산한다 — 확인창·단건 주문 시 다른 종목 조회를 건너뛴다."""
     entry = load_settings()["strategies"].get(strategy_id)
