@@ -511,25 +511,27 @@ const FILL_SOURCES: Record<FillSource, { label: string; short: string; descripti
   hts: { label: "HTS", short: "H", description: "증권사에서 직접 거래" },
 };
 
+/** 요약·상세 공용 거래 표시 — 매매 연결 번호와 출처를 생략하지 않는다. */
 function DailyTradeBadges({ badges }: { badges: TradeBadge[] }) {
   const currency = useTradeCurrency();
   return (
-    <span style={{ display: "inline-flex", gap: 4, whiteSpace: "nowrap" }}>
-      {badges.map((badge, idx) => (
-        <span
-          key={idx}
-          title={
-            badge.price != null && badge.shares != null
-              ? `${formatPrice(badge.price, currency)} · ${badge.shares.toLocaleString()}주`
-              : undefined
-          }
-        >
-          <StatusBadge color={FILL_COLORS[badge.side.endsWith("buy") ? "buy" : "sell"]}>
-            {FILL_LABELS[badge.side]}
-            {badge.pairs.join("·")} · {FILL_SOURCES[badge.source].label}
-          </StatusBadge>
-        </span>
-      ))}
+    <span className="strategyTradeHistoryMarks">
+      {badges.map((badge, idx) => {
+        const source = FILL_SOURCES[badge.source];
+        const label = `${FILL_LABELS[badge.side]}${badge.pairs.join("·")}`;
+        const description = [
+          label,
+          `${source.label} · ${source.description}`,
+          badge.price != null ? `체결가 ${formatPrice(badge.price, currency)}` : null,
+          badge.shares != null ? `${badge.shares.toLocaleString()}주` : null,
+        ].filter((value) => value !== null).join("\n");
+        return (
+          <span key={idx} className="strategyTradeHistoryMark" title={description}
+            style={{ color: FILL_COLORS[badge.side.endsWith("buy") ? "buy" : "sell"] }}>
+            {label}·{source.short}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -1727,25 +1729,9 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
               <td style={{ ...stickyCell(3), color: row?.held ? signColor(row.profit_pct) : undefined, fontWeight: 700 }}>
                 {row?.held ? formatSigned(row.profit_pct) : "—"}
               </td>
-              {tradeDays.map((day) => {
-                const badges = trades[day] ?? [];
-                // 같은 날 방향·출처가 같은 체결은 하나로 압축하되 서로 다른 출처는 남긴다.
-                const marks = [...new Map(badges.map((badge) => {
-                  const side = badge.side.endsWith("buy") ? "buy" : "sell";
-                  const source = FILL_SOURCES[badge.source];
-                  return [`${side}:${source.short}`, { side, source }] as const;
-                })).values()];
-                return <td key={day}>
-                  <div className="strategyTradeSummaryMarks">
-                  {marks.map(({ side, source }) => (
-                    <span key={`${side}:${source.short}`} className="strategyTradeSummaryMark"
-                      title={`${source.label} · ${source.description}`} style={{ color: FILL_COLORS[side] }}>
-                      {side === "buy" ? "매수" : "매도"}·{source.short}
-                    </span>
-                  ))}
-                  </div>
-                </td>;
-              })}
+              {tradeDays.map((day) => (
+                <td key={day}><DailyTradeBadges badges={trades[day] ?? []} /></td>
+              ))}
             </tr>
           ))}
         </tbody>

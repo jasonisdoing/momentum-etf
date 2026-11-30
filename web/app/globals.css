@@ -5760,17 +5760,26 @@ a {
   text-align: right;
 }
 
-.strategyTradeSummaryMarks {
+.strategyTradeHistoryMarks {
+  display: inline-flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.strategyTradeSummaryTable .strategyTradeHistoryMarks {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 2px var(--summary-cell-padding);
   width: max-content;
+  min-width: min-content;
   max-width: var(--summary-marks-width);
   margin-inline: auto;
 }
 
-.strategyTradeSummaryMark {
+.strategyTradeHistoryMark {
   display: inline-block;
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-weight: 700;
 }
