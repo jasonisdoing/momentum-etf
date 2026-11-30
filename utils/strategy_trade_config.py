@@ -24,12 +24,12 @@ def is_eligible_pool(pool_config: dict[str, Any], countries: tuple[str, ...]) ->
     ).strip().lower() in {"stock", "etf"}
 
 
-#: 1호 매수 시각 — 본장 개장 뒤·마감 전 이 시간(분). 국장·미장, 개별주·ETF 모두 같다.
-FIRST_ENTRY_OFFSET_MINUTES = 20
+#: 미장 1호 매수 시각 — 본장 개장 뒤·마감 전 이 시간(분).
+US_FIRST_ENTRY_OFFSET_MINUTES = 20
 
 
 def _first_entry_windows(country: str) -> tuple[tuple[time, time], ...]:
-    """그 시장 본장 기준 1호 매수 구간(현지 시각) — 개장 20분 뒤부터 20분, 마감 20분 전부터 마감까지.
+    """1호 매수 구간(현지 시각) — 국장은 오전·오후 각 10분, 미장은 본장 개장·마감 기준.
 
     미장 본장은 서머타임에 따라 한국시간이 바뀌어 현지 시각으로 두고, 화면·슬랙에는 한국시간으로 바꿔 보인다
     (미장은 한국시간 겨울 23:50·05:40, 서머타임 22:50·04:40). 그 시각에 실제로 거래 중인지는
@@ -37,8 +37,10 @@ def _first_entry_windows(country: str) -> tuple[tuple[time, time], ...]:
     """
     from config import MARKET_SCHEDULES
 
+    if country == "kor":
+        return ((time(9, 20), time(9, 30)), (time(15, 0), time(15, 10)))
     day = datetime(2000, 1, 1)
-    offset = timedelta(minutes=FIRST_ENTRY_OFFSET_MINUTES)
+    offset = timedelta(minutes=US_FIRST_ENTRY_OFFSET_MINUTES)
     session_open = datetime.combine(day, MARKET_SCHEDULES[country]["open"])
     session_close = datetime.combine(day, MARKET_SCHEDULES[country]["close"])
     return (

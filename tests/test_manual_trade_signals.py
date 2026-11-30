@@ -906,6 +906,30 @@ class ManualOrdersTest(TestCase):
         self.assertTrue(threads.reserve_signal_for_order("1", "two"))
         self.assertNotIn("signal_completed", root)
 
+    def test_korean_first_entry_windows_and_next_entry_time(self):
+        cases = (
+            (9, 19, 59, False, "09:20"),
+            (9, 20, 0, True, "09:20"),
+            (9, 29, 59, True, "09:20"),
+            (9, 30, 0, False, "15:00"),
+            (14, 59, 59, False, "15:00"),
+            (15, 0, 0, True, "15:00"),
+            (15, 9, 59, True, "15:00"),
+            (15, 10, 0, False, "09:20"),
+        )
+        with patch("utils.market_session.is_instrument_trading_time", return_value=True):
+            for hour, minute, second, allowed, next_time in cases:
+                now = datetime(2026, 11, 30, hour, minute, second, tzinfo=trade_service.KST)
+                with self.subTest(now=now):
+                    self.assertEqual(trade_service._first_entry_close_window("etf", "kor", now), allowed)
+                    self.assertEqual(trade_service._next_first_entry_time("kor", now), next_time)
+        with patch("utils.market_session.is_instrument_trading_time", return_value=False):
+            self.assertFalse(
+                trade_service._first_entry_close_window(
+                    "etf", "kor", datetime(2026, 11, 30, 15, 0, tzinfo=trade_service.KST)
+                )
+            )
+
     def test_fill_sources_distinguish_manual_order(self):
         rows = [
             {
