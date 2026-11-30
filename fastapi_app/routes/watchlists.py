@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from fastapi_app.dependencies import require_internal_token
-from utils.watchlist_service import WatchlistConflictError, load_watchlists, save_watchlists
+from utils.watchlist_service import WatchlistConflictError, load_watchlists, resolve_watchlist_stock, save_watchlists
 
 router = APIRouter(prefix="/internal/watchlists", tags=["watchlists"])
 
@@ -22,8 +22,7 @@ def put_watchlists(payload: dict = Body(...), _: None = Depends(require_internal
 
 
 @router.get("/resolve")
-def resolve_watchlist_ticker(ticker: str = Query(...), _: None = Depends(require_internal_token)) -> dict:
-    from utils.realtime_quotes import resolve_toss_us_ticker
-    from utils.watchlist_service import COUNTRY
-
-    return {"ticker": resolve_toss_us_ticker(ticker), "country_code": COUNTRY}
+def resolve_watchlist_ticker(
+    ticker: str = Query(...), country: str = Query(...), _: None = Depends(require_internal_token)
+) -> dict:
+    return resolve_watchlist_stock(ticker, country)

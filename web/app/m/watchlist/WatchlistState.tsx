@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
-import { commitWatchlistChange, requestWatchlists, type ReferenceItem, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
+import { commitWatchlistChange, requestWatchlists, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
 export type { WatchStock, WatchGroup, Watchlist } from "./watchlist-storage";
 
 type WatchlistState = {
@@ -10,7 +10,7 @@ type WatchlistState = {
   changeLists: (update: (lists: Watchlist[]) => Watchlist[]) => Promise<boolean>;
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
-  country: string | null;
+  countryOptions: WatchlistCountry[];
   refreshSeconds: number | null;
   referenceOptions: ReferenceItem[];
   loading: boolean;
@@ -26,7 +26,7 @@ const WatchlistContext = createContext<WatchlistState | null>(null);
 export function WatchlistProvider({ children }: { children: ReactNode }) {
   const [lists, setLists] = useState<Watchlist[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [country, setCountry] = useState<string | null>(null);
+  const [countryOptions, setCountryOptions] = useState<WatchlistCountry[]>([]);
   const [referenceOptions, setReferenceOptions] = useState<ReferenceItem[]>([]);
   const [refreshSeconds, setRefreshSeconds] = useState<number | null>(null);
   const stored = useRef<StoredWatchlists | null>(null);
@@ -43,7 +43,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       const data = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
       stored.current = data;
-      setLists(data.lists); setCountry(data.country); setRefreshSeconds(data.quote_refresh_seconds); setReferenceOptions(data.reference_options);
+      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setReferenceOptions(data.reference_options);
       setSelectedId((current) => current === null ? (data.lists[0]?.id ?? null) : data.lists.some((list) => list.id === current) ? current : null);
       setReady(true);
     } catch (error) { if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "관심목록 조회 실패"); }
@@ -72,7 +72,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, referenceOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
+  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, referenceOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
 }
 
 export function useWatchlists() {

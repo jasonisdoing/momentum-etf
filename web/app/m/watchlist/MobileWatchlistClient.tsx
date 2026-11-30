@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
-import { EmojiNameInput } from "./EmojiNameInput";
+import { EmojiNameInput, splitName } from "./EmojiNameInput";
 import { AppModal } from "../../components/AppModal";
 import { AppLoadingState } from "../../components/AppLoadingState";
 import { formatCurrencyPrice, formatReferencePrice } from "@/lib/price-format";
@@ -13,7 +13,7 @@ import { MobileFrame } from "../MobileFrame";
 import { moveItem, updateStocks, useWatchlists, type Watchlist, type WatchStock } from "./WatchlistState";
 import styles from "./watchlist.module.css";
 
-type NameDraft = { kind: "list" | "group"; id: string | null; name: string };
+type NameDraft = { id: string | null; name: string } & ({ kind: "list"; country: string } | { kind: "group" });
 type StockDraft = { kind: "stock" | "reference"; stock: WatchStock; originalGroupId: string | null; groupId: string | null; existing: boolean };
 type Removal = { title: string; description: string; remove: () => Promise<boolean> };
 
@@ -29,7 +29,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, country, refreshSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState<NameDraft | null>(null);
   const [stockDraft, setStockDraft] = useState<StockDraft | null>(null);
@@ -38,6 +38,14 @@ export function MobileWatchlistClient() {
   const [resolving, setResolving] = useState(false);
   const resolveRequest = useRef<AbortController | null>(null);
   const selected = lists.find((list) => list.id === selectedId) ?? null;
+
+  const country = selected?.country ?? null;
+  const countryOption = countryOptions.find((option) => option.value === country);
+  const listLabel = (list: Watchlist) => {
+    const { emoji, text } = splitName(list.name);
+    const option = countryOptions.find((item) => item.value === list.country);
+    return <><span>{emoji || option?.emoji}</span><span>{text}</span></>;
+  };
 
   const stockCount = selected ? selected.stocks.length + selected.groups.reduce((sum, group) => sum + group.stocks.length, 0) : 0;
   const symbols = selected ? [...new Set([...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)].map((stock) => stock.symbol))].sort().join(",") : "";
@@ -56,7 +64,7 @@ export function MobileWatchlistClient() {
   };
   const saveName = async (event: FormEvent) => {
     event.preventDefault();
-    if (!nameDraft || !nameDraft.name.trim()) return;
+    if (!nameDraft || !nameDraft.name.trim() || (nameDraft.kind === "list" && !nameDraft.country)) return;
     const name = nameDraft.name.trim();
     const peers = nameDraft.kind === "list" ? lists : selected?.groups;
     if (peers?.some((item) => item.id !== nameDraft.id && item.name === name)) {
@@ -66,12 +74,12 @@ export function MobileWatchlistClient() {
     if (nameDraft.kind === "list") {
       if (nameDraft.id === null) {
         const id = crypto.randomUUID();
-        committed = await changeLists((current) => [...current, { id, name, stocks: [], groups: [] }]);
+        committed = await changeLists((current) => [...current, { id, name, country: nameDraft.country, stocks: [], groups: [] }]);
         if (committed) setSelectedId(id);
       } else {
         committed = await changeLists((current) => {
           if (!current.some((list) => list.id === nameDraft.id)) throw new Error("수정할 관심목록이 없습니다.");
-          return current.map((list) => list.id === nameDraft.id ? { ...list, name } : list);
+          return current.map((list) => list.id === nameDraft.id ? { ...list, name, country: nameDraft.country } : list);
         });
       }
     } else {
@@ -100,11 +108,11 @@ export function MobileWatchlistClient() {
     setResolving(true); setFormError(null);
     try {
       if (stockDraft.kind === "stock") {
-      const query = new URLSearchParams({ ticker: stock.symbol });
+      const query = new URLSearchParams({ ticker: stock.symbol, country });
       const response = await fetch(`/api/watchlists/resolve?${query}`, { signal: controller.signal, cache: "no-store" });
       const meta = await response.json();
-      if (!response.ok) throw new Error(meta.error ?? "미국 티커를 확인하지 못했습니다.");
-      if (meta.country_code !== country || meta.ticker !== stock.symbol) throw new Error("미국 종목만 등록할 수 있습니다.");
+      if (!response.ok) throw new Error(meta.error ?? "종목코드를 확인하지 못했습니다.");
+      if (meta.country_code !== country || meta.ticker !== stock.symbol) throw new Error("선택한 국가의 종목만 등록할 수 있습니다.");
       } else if (!referenceOptions.some((item) => item.symbol === stock.symbol)) {
         throw new Error("지원하지 않는 고정 항목입니다.");
       }
@@ -141,19 +149,19 @@ export function MobileWatchlistClient() {
 
   const renderStocks = (stocks: WatchStock[], groupId: string | null) => stocks.map((stock, index) => {
     const reference = referenceOptions.find((item) => item.symbol === stock.symbol);
-    const label = reference?.name ?? stock.symbol;
+    const label = reference ? reference.name : country === "kor" ? (stock.name ?? "종목명 확인 불가") : stock.symbol;
     const quote = quotes[stock.symbol];
     const change = reference ? quote?.change_pct : quote?.regular_change_pct;
     const identity = <><strong>{label}</strong>{quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}</>;
     return (
     <div key={stock.id} className={styles.stockRow}>
-      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={label} onClick={() => {
+      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={`${label} (${stock.symbol})`} onClick={() => {
         setFormError(null); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
       }}>{identity}</button>
-        : <div className={styles.stockIdentity} title={label}>{identity}</div>}
+        : <div className={styles.stockIdentity} title={`${label} (${stock.symbol})`}>{identity}</div>}
       <span className={styles.price}>{reference
         ? formatReferencePrice(quotes[stock.symbol]?.price, reference.price_unit)
-        : formatCurrencyPrice(quotes[stock.symbol]?.price, "USD")}</span>
+        : formatCurrencyPrice(quotes[stock.symbol]?.price, selected!.country)}</span>
       <span className={styles.change} style={{ color: signColor(change) }}
         title={!reference && quote?.regular_change_pending ? "정규장 등락률 확인 중" : undefined}>
         {!reference && quote?.regular_change_pending ? "…" : formatSignedPct(change)}
@@ -179,15 +187,15 @@ export function MobileWatchlistClient() {
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
-            onClick={() => setSelectedId(list.id)}>{list.name}</button>)}
+            onClick={() => setSelectedId(list.id)}>{listLabel(list)}</button>)}
         </nav>
         <PwaInstallButton />
-        {editing ? <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}><IconPlus size={21} /></button> : null}
+        {editing ? <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}><IconPlus size={21} /></button> : null}
         {selected ? <button type="button" className={styles.editButton} aria-pressed={editing} onClick={() => setEditing((current) => !current)}>{editing ? "완료" : "편집"}</button> : null}
       </div>
       {!selected ? <div className={styles.emptyState}>
         <p>자주 보는 종목을 관심목록으로 모아보세요.</p>
-        <button type="button" className="btn btn-primary" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}>관심목록 추가</button>
+        <button type="button" className="btn btn-primary" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}>관심목록 추가</button>
       </div> : <>
         {editing ? <div className={styles.actions}>
           <button type="button" onClick={() => addStock(null)}><IconPlus size={16} /> 항목</button>
@@ -200,9 +208,9 @@ export function MobileWatchlistClient() {
             <button type="button" className="btn btn-primary" onClick={retryQuotes}>다시 시도</button>
           </div> : <>
         {updatedAt ? <span className={styles.updatedAt}>{updatedAt.toLocaleTimeString("ko-KR")} 기준</span> : null}
-        <div className={styles.columnHeader}><span>티커</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editing ? <span>순서·삭제</span> : null}</div>
+        <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editing ? <span>순서·삭제</span> : null}</div>
         {editing ? <div className={styles.groupHeader}>
-          <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name }); }}><IconPencil size={15} /> {selected.name}</button>
+          <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name, country: selected.country }); }}><IconPencil size={15} /> {selected.name}</button>
           <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
         </div> : null}
         {renderStocks(selected.stocks, null)}
@@ -223,8 +231,12 @@ export function MobileWatchlistClient() {
       </>}
     </div>
     <AppModal open={nameDraft !== null} title={`${nameDraft?.kind === "group" ? "소그룹" : "관심목록"} ${nameDraft?.id ? "이름 수정" : "추가"}`} onClose={close}
-      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-name-form" className="btn btn-primary" disabled={!nameDraft?.name.trim() || saving}>{saving ? "저장 중…" : "저장"}</button></>}>
-      <form id="watchlist-name-form" onSubmit={(event) => void saveName(event)}>
+      footer={<><button type="button" className="btn btn-outline-secondary" onClick={close}>취소</button><button type="submit" form="watchlist-name-form" className="btn btn-primary" disabled={!nameDraft?.name.trim() || (nameDraft.kind === "list" && !nameDraft.country) || saving}>{saving ? "저장 중…" : "저장"}</button></>}>
+      <form id="watchlist-name-form" className={styles.form} onSubmit={(event) => void saveName(event)}>
+        {nameDraft?.kind === "list" ? <label className={styles.field}>국가<select required className="form-select" value={nameDraft.country}
+          disabled={nameDraft.id !== null && stockCount > 0} onChange={(event) => setNameDraft({ ...nameDraft, country: event.target.value })}>
+          <option value="" disabled>국가 선택</option>{countryOptions.map((option) => <option key={option.value} value={option.value}>{option.emoji} {option.label}</option>)}
+        </select>{nameDraft.id !== null && stockCount > 0 ? <small>종목이 있는 목록은 국가를 변경할 수 없습니다.</small> : null}</label> : null}
         <EmojiNameInput value={nameDraft?.name ?? ""} onChange={(name) => { if (nameDraft) setNameDraft({ ...nameDraft, name }); setFormError(null); }} />
         {formError || error ? <p role="alert" className={styles.formError}>{formError || error}</p> : null}
         {error ? <button type="button" className="btn btn-outline-secondary" onClick={() => void reload()}>최신 목록 불러오기</button> : null}
@@ -237,8 +249,8 @@ export function MobileWatchlistClient() {
           if (!stockDraft) return;
           setStockDraft({ ...stockDraft, kind: event.target.value === "stock" ? "stock" : "reference", stock: { ...stockDraft.stock, symbol: event.target.value === "stock" ? "" : event.target.value } });
           setFormError(null);
-        }}><option value="stock">미국 티커</option>{referenceOptions.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>)}</select></label>
-        {stockDraft?.kind === "stock" ? <label className={styles.field}>미국 티커<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="VOO / QQQ" value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label> : null}
+        }}><option value="stock">{countryOption?.input_label}</option>{referenceOptions.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>)}</select></label>
+        {stockDraft?.kind === "stock" ? <label className={styles.field}>{countryOption?.input_label}<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder={countryOption?.placeholder} value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label> : null}
 
         {stockDraft?.kind === "reference" ? <p className={styles.notice}>환율은 원화 기준이며 원유·금은 선물 가격입니다. 시세는 지연될 수 있습니다.</p> : null}
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>

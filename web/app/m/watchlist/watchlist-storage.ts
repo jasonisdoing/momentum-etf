@@ -1,10 +1,11 @@
 import type { ReferencePriceUnit } from "@/lib/price-format";
 
-export type WatchStock = { id: string; symbol: string };
+export type WatchStock = { id: string; symbol: string; name?: string | null };
 export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
-export type Watchlist = { id: string; name: string; stocks: WatchStock[]; groups: WatchGroup[] };
+export type Watchlist = { id: string; name: string; country: string; stocks: WatchStock[]; groups: WatchGroup[] };
 export type ReferenceItem = { symbol: string; name: string; price_unit: ReferencePriceUnit };
-export type StoredWatchlists = { lists: Watchlist[]; revision: number; country: string; quote_refresh_seconds: number; reference_options: ReferenceItem[] };
+export type WatchlistCountry = { value: string; label: string; emoji: string; input_label: string; placeholder: string };
+export type StoredWatchlists = { lists: Watchlist[]; revision: number; country_options: WatchlistCountry[]; quote_refresh_seconds: number; reference_options: ReferenceItem[] };
 type Payload = { lists: Watchlist[]; revision: number } | null;
 export type WatchlistRequest = (method: "GET" | "PUT", payload: Payload) => Promise<StoredWatchlists>;
 
@@ -18,7 +19,7 @@ export async function requestWatchlists(method: "GET" | "PUT", payload: Payload)
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "관심목록 요청에 실패했습니다.");
-    if (!Array.isArray(result.reference_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || typeof result.country !== "string" || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
+    if (!Array.isArray(result.reference_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || !Array.isArray(result.country_options) || result.country_options.length === 0 || result.lists.some((list: Watchlist) => !result.country_options.some((option: WatchlistCountry) => option.value === list.country)) || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
       throw new Error("관심목록 응답 형식이 올바르지 않습니다.");
     }
     return result;
@@ -29,7 +30,7 @@ export async function requestWatchlists(method: "GET" | "PUT", payload: Payload)
 }
 
 function signature(lists: Watchlist[]): string {
-  return JSON.stringify(lists.map((list) => [list.id, list.name, list.stocks.map((stock) => [stock.id, stock.symbol]),
+  return JSON.stringify(lists.map((list) => [list.id, list.name, list.country, list.stocks.map((stock) => [stock.id, stock.symbol]),
     list.groups.map((group) => [group.id, group.name, group.stocks.map((stock) => [stock.id, stock.symbol])])]));
 }
 

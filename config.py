@@ -37,6 +37,11 @@ METRIC_WINDOW_MONTHS = 12
 # 메모리 캐시 기본 TTL(초). 별도 시세 신선도는 공통 가격 경로에 명시한다.
 # 캐시·신선도 값을 호출부에 중복 선언하지 않고 이 설정을 공유한다.
 CACHE_TTL_LIVE = 60  # 실시간성 필요 — 시세·설정·목록
+# 관심목록 국가 선택지는 저장 검증과 화면이 공유한다.
+WATCHLIST_COUNTRIES = (
+    {"value": "us", "label": "미국", "emoji": "🇺🇸", "input_label": "미국 티커", "placeholder": "VOO / QQQ"},
+    {"value": "kor", "label": "한국", "emoji": "🇰🇷", "input_label": "한국 종목코드", "placeholder": "005930 / 0234N0"},
+)
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
 # 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
 # 지연 표기는 Yahoo 제공처 안내 기준이다. 폰의 짧은 행에는 지연 여부만 표시한다.

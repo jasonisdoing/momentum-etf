@@ -1,17 +1,18 @@
-"""관심목록 저장과 미국 종목·고정 참고 항목 검증. 시세는 공통 quotes 경로가 담당한다."""
+"""관심목록별 국가·종목·고정 참고 항목 저장 검증. 시세는 공통 quotes 경로가 담당한다."""
 
+import re
+from copy import deepcopy
 from datetime import UTC, datetime
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from config import WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
+from config import WATCHLIST_COUNTRIES, WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
 
 COLLECTION = "watchlists"
 _DOCUMENT_ID = "default"
-COUNTRY = "us"
 
 
 class WatchlistConflictError(ValueError):
@@ -29,11 +30,26 @@ def _public(document: dict | None) -> dict:
     state = (
         {"lists": [], "revision": 0}
         if document is None
-        else {"lists": document["lists"], "revision": document["revision"]}
+        else {"lists": deepcopy(document["lists"]), "revision": document["revision"]}
     )
+    reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
+    names: dict[str, str | None] = {}
+    for item in state["lists"]:
+        country = _country(item.get("country"))
+        if country != "kor":
+            continue
+        from utils.data_loader import resolve_security_name
+
+        for stock in _stocks_in_list(item):
+            symbol = stock["symbol"]
+            if symbol in reference_symbols:
+                continue
+            if symbol not in names:
+                names[symbol] = resolve_security_name(country, symbol) or None
+            stock["name"] = names[symbol]
     return {
         **state,
-        "country": COUNTRY,
+        "country_options": list(WATCHLIST_COUNTRIES),
         "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
         "reference_options": [
             {key: item[key] for key in ("symbol", "name", "price_unit")} for item in WATCHLIST_REFERENCE_ITEMS
@@ -57,12 +73,34 @@ def _array(value: object, label: str) -> list:
     return value
 
 
+def _country(value: object) -> str:
+    country = _text(value, "국가")
+    if country not in {item["value"] for item in WATCHLIST_COUNTRIES}:
+        raise ValueError("지원하지 않는 관심목록 국가입니다.")
+    return country
+
+
+def resolve_watchlist_stock(ticker: str, country: str) -> dict:
+    country = _country(country)
+    symbol = _text(ticker, "종목코드").upper()
+    if country == "us":
+        return {"ticker": resolve_toss_us_ticker(symbol), "country_code": country}
+    if not re.fullmatch(r"[0-9A-Z]{6}", symbol):
+        raise ValueError("한국 종목코드는 영문·숫자 6자리로 입력하세요.")
+    from utils.stock_meta_updater import fetch_stock_info
+
+    info = fetch_stock_info(symbol, country)
+    if not info or not info.get("name"):
+        raise ValueError(f"{symbol}을 한국 종목으로 확인하지 못했습니다.")
+    return {"ticker": symbol, "name": info["name"], "country_code": country}
+
+
+def _stocks_in_list(item: dict) -> list:
+    return [*item["stocks"], *(stock for group in item["groups"] for stock in group["stocks"])]
+
+
 def _validate_lists(raw: object, previous: list) -> list:
-    known = {
-        stock["symbol"]
-        for item in previous
-        for stock in [*item["stocks"], *(stock for group in item["groups"] for stock in group["stocks"])]
-    }
+    known = {(item["country"], stock["symbol"]) for item in previous for stock in _stocks_in_list(item)}
     reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
     used_ids: set[str] = set()
 
@@ -73,18 +111,17 @@ def _validate_lists(raw: object, previous: list) -> list:
         used_ids.add(key)
         return key
 
-    def stocks(rows: object, symbols: set[str]) -> list:
+    def stocks(rows: object, symbols: set[str], country: str) -> list:
         result = []
         for row in _array(rows, "종목 목록"):
             key = identity(row)
-            symbol = _text(row.get("symbol"), "미국 티커").upper()
+            symbol = _text(row.get("symbol"), "종목코드").upper()
             if symbol in symbols:
                 raise ValueError(f"{symbol}은 같은 관심목록에 이미 있습니다.")
             symbols.add(symbol)
-            if symbol not in known and symbol not in reference_symbols:
-                if resolve_toss_us_ticker(symbol) != symbol:
-                    raise ValueError("미국 티커를 확인하지 못했습니다.")
-                known.add(symbol)
+            if (country, symbol) not in known and symbol not in reference_symbols:
+                resolve_watchlist_stock(symbol, country)
+                known.add((country, symbol))
             result.append({"id": key, "symbol": symbol})
         return result
 
@@ -96,14 +133,26 @@ def _validate_lists(raw: object, previous: list) -> list:
             raise ValueError("관심목록 이름이 중복됐습니다.")
         names.add(name)
         symbols: set[str] = set()
-        item = {"id": key, "name": name, "stocks": stocks(row.get("stocks"), symbols), "groups": []}
+        country = _country(row.get("country"))
+        old = next((item for item in previous if item["id"] == key), None)
+        if old and old["country"] != country and _stocks_in_list(old):
+            raise ValueError("종목이 있는 관심목록의 국가는 변경할 수 없습니다.")
+        item = {
+            "id": key,
+            "name": name,
+            "country": country,
+            "stocks": stocks(row.get("stocks"), symbols, country),
+            "groups": [],
+        }
         group_names: set[str] = set()
         for group in _array(row.get("groups"), "소그룹"):
             group_id, group_name = identity(group), _text(group.get("name"), "소그룹 이름")
             if group_name in group_names:
                 raise ValueError("같은 목록 안의 소그룹 이름이 중복됐습니다.")
             group_names.add(group_name)
-            item["groups"].append({"id": group_id, "name": group_name, "stocks": stocks(group.get("stocks"), symbols)})
+            item["groups"].append(
+                {"id": group_id, "name": group_name, "stocks": stocks(group.get("stocks"), symbols, country)}
+            )
         result.append(item)
     return result
 

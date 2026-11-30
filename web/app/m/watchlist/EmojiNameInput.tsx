@@ -14,7 +14,7 @@ const EMOJI_GROUPS = [
 ];
 
 /** 국기·피부색·결합 이모지도 한 글자로 취급하고 기존 이름의 접두사를 분리한다. */
-function splitName(value: string): { emoji: string; text: string } {
+export function splitName(value: string): { emoji: string; text: string } {
   const first = new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(value)[Symbol.iterator]().next().value?.segment ?? "";
   if (first && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(first)) {
     return { emoji: first, text: value.slice(first.length).trimStart() };

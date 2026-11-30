@@ -25,7 +25,11 @@
 }
 .listSelector::-webkit-scrollbar { display: none; }
 .listChip {
-  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  width: max-content;
   border: 1px solid var(--border-color, #e9ecef);
   border-radius: 22px;
   padding: 7px 12px;
@@ -37,9 +41,10 @@
   white-space: nowrap;
 }
 .listChip[aria-pressed="true"] {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
   font-weight: 700;
 }
 .iconButton, .editButton, .actions button, .renameButton {

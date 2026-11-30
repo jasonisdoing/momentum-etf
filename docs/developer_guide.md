@@ -49,7 +49,7 @@ python infra/server_scheduler.py   # 배치 스케줄러 (crontab 파싱 → APS
 | `/ticker`, `/compare` | 개별 종목 상세·비교 | `services/etf_holdings_service.py` |
 | `/batch`, `/system` | 배치 수동 실행·상태 | `utils/system_service.py`, `utils/batch_queue.py` |
 | `/data-tables` | DB 컬렉션 카탈로그 — 분류·크기·고아 데이터 | `utils/data_table_catalog.py` |
-| `/m`, `/m/assets`, `/m/details` | 미니앱. 화면·공통 틀·스타일·데이터 연결은 `web/app/m/`에 모으고, `MobileFrame`이 하단 탐색을 공유하며 `watchlist/`가 관심목록 편집을 담당하며 공용 `/internal/watchlists` API가 MongoDB `watchlists`에 저장한다. 수정 버전으로 동시 덮어쓰기를 차단한다. 미국 종목 검증은 공통 상품 식별 경로, 고정 참고 항목은 `config.WATCHLIST_REFERENCE_ITEMS`, 가격은 기존 `/internal/quotes`를 사용하며 관심목록 프로필도 공통 캐시·가격 판정을 공유한다. 목록·소그룹의 이모지는 이름의 접두사로 보존한다. 참고 항목은 기존 공통 환율·지연 선물 시세와 캐시를 사용하며 목록의 종목과 같은 저장 구조를 쓴다. 모바일 전용 API는 만들지 않으며 `mobile-data.ts`가 기존 API를 합성한다. 가격 판정은 데스크톱과 같은 공통 경로를 사용한다. | `web/app/m/` |
+| `/m`, `/m/assets`, `/m/details` | 미니앱. 화면·공통 틀·스타일·데이터 연결은 `web/app/m/`에 모으고, `MobileFrame`이 하단 탐색을 공유하며 `watchlist/`가 관심목록 편집을 담당하며 공용 `/internal/watchlists` API가 MongoDB `watchlists`에 저장한다. 수정 버전으로 동시 덮어쓰기를 차단한다. 국가는 관심목록별 필수 값이며 선택지는 `config.WATCHLIST_COUNTRIES`가 관리한다. 종목이 있는 목록의 국가 변경은 서버에서 차단한다. 미국 종목 검증은 공통 상품 식별 경로, 한국은 공통 종목 메타 조회, 고정 참고 항목은 `config.WATCHLIST_REFERENCE_ITEMS`, 가격은 기존 `/internal/quotes`를 사용하며 관심목록 프로필도 공통 캐시·가격 판정을 공유한다. 목록·소그룹의 이모지는 이름의 접두사로 보존한다. 참고 항목은 기존 공통 환율·지연 선물 시세와 캐시를 사용하며 목록의 종목과 같은 저장 구조를 쓴다. 모바일 전용 API는 만들지 않으며 `mobile-data.ts`가 기존 API를 합성한다. 가격 판정은 데스크톱과 같은 공통 경로를 사용한다. | `web/app/m/` |
 
 미니앱의 설치 정체성과 시작 주소는 `/m/manifest.webmanifest`가 정하며, 데스크톱 설치와 구분한다. 설치 자산은 `web/lib/pwa.ts`, 등록은 `ServiceWorkerRegistrar`, 네트워크 실패 안내는 `public/sw.js`가 담당한다. 서비스워커는 API·자산·시세·인증 응답과 앱 코드를 저장하지 않으며 페이지 이동의 네트워크 실패만 처리한다. 설치에는 HTTPS가 필요하다(로컬 개발의 localhost 예외).
 
