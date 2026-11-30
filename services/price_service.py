@@ -43,6 +43,7 @@ _WORLDSTOCK_TTL_SECONDS = CACHE_TTL_COMPUTE
 _YAHOO_SYMBOL_TTL_SECONDS = CACHE_TTL_COMPUTE
 _IDLE_TTL_SECONDS = CACHE_TTL_LIVE
 _FX_TTL_SECONDS = CACHE_TTL_COMPUTE
+_FX_STALE_MAX_AGE_SECONDS = 24 * 60 * 60
 # 환율은 유효기간 내 값을 DB로 공유해 별도 배치 프로세스의 중복 조회를 줄인다.
 _FX_FETCH_MAX_ATTEMPTS = 3
 _FX_RETRY_BASE_SECONDS = 3.0
@@ -331,7 +332,7 @@ def get_exchange_rates(currencies: Sequence[str] | None = None) -> dict[str, Any
         fetched = _fetch_exchange_rates(missing)
     except Exception as exc:
         for currency in missing:
-            stale = _reuse_stale_fx_cache(f"fx:{currency}", exc)
+            stale = _reuse_stale_fx_cache(f"fx:{currency}", exc, collection=collection, currency=currency)
             if stale is not None:
                 rates[currency] = dict(stale)
         if len(rates) == len(wanted):
@@ -822,14 +823,32 @@ def _reuse_stale_ticker_cache(
     return result
 
 
-def _reuse_stale_fx_cache(cache_key: str, exc: Exception) -> dict[str, Any] | None:
+def _reuse_stale_fx_cache(
+    cache_key: str,
+    exc: Exception,
+    *,
+    collection: Any = None,
+    currency: str | None = None,
+) -> dict[str, Any] | None:
     cached_entry = _FX_CACHE.get(cache_key)
-    if not cached_entry or "data" not in cached_entry:
-        return None
+    if cached_entry and "data" in cached_entry:
+        cached_entry["is_stale"] = True
+        logger.warning("환율 조회 실패로 메모리 stale 캐시를 재사용합니다. key=%s error=%s", cache_key, exc)
+        return dict(cached_entry["data"])
 
-    cached_entry["is_stale"] = True
-    logger.warning("환율 조회 실패로 stale 캐시를 재사용합니다. key=%s error=%s", cache_key, exc)
-    return dict(cached_entry["data"])
+    if collection is None or not currency:
+        return None
+    cutoff = datetime.utcnow() - timedelta(seconds=_FX_STALE_MAX_AGE_SECONDS)
+    doc = collection.find_one({"_id": currency, "fetched_at": {"$gte": cutoff}})
+    if not doc or not isinstance(doc.get("data"), dict):
+        return None
+    logger.warning(
+        "환율 조회 실패로 DB stale 캐시를 재사용합니다. key=%s fetched_at=%s error=%s",
+        cache_key,
+        doc.get("fetched_at"),
+        exc,
+    )
+    return dict(doc["data"])
 
 
 def _get_realtime_ttl_seconds(country: str) -> int:
