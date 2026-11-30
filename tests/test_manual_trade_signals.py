@@ -921,14 +921,89 @@ class ManualOrdersTest(TestCase):
             for hour, minute, second, allowed, next_time in cases:
                 now = datetime(2026, 11, 30, hour, minute, second, tzinfo=trade_service.KST)
                 with self.subTest(now=now):
-                    self.assertEqual(trade_service._first_entry_close_window("etf", "kor", now), allowed)
-                    self.assertEqual(trade_service._next_first_entry_time("kor", now), next_time)
+                    self.assertEqual(
+                        trade_service._first_entry_schedule(
+                            "etf", "kor", SimpleNamespace(quantity=0, trades=()), now=now
+                        ),
+                        (allowed, next_time),
+                    )
         with patch("utils.market_session.is_instrument_trading_time", return_value=False):
             self.assertFalse(
-                trade_service._first_entry_close_window(
-                    "etf", "kor", datetime(2026, 11, 30, 15, 0, tzinfo=trade_service.KST)
-                )
+                trade_service._first_entry_schedule(
+                    "etf",
+                    "kor",
+                    SimpleNamespace(quantity=0, trades=()),
+                    now=datetime(2026, 11, 30, 15, 0, tzinfo=trade_service.KST),
+                )[0]
             )
+
+    def test_first_entry_skips_after_same_market_day_full_sale(self):
+        cases = (
+            ("kor", datetime(2026, 11, 30, 9, 10, tzinfo=trade_service.KST), False, "15:00"),
+            ("kor", datetime(2026, 11, 30, 9, 25, tzinfo=trade_service.KST), False, "15:00"),
+            ("kor", datetime(2026, 11, 30, 15, 0, tzinfo=trade_service.KST), True, "15:00"),
+            ("kor", datetime(2026, 11, 30, 15, 10, tzinfo=trade_service.KST), False, "09:20"),
+            # 자정 이후 한국 날짜와 미국 거래일이 달라도 미국 당일 매도를 기준으로 막는다.
+            ("us", datetime(2026, 12, 1, 0, 0, tzinfo=trade_service.KST), False, "05:40"),
+            ("us", datetime(2026, 12, 1, 5, 40, tzinfo=trade_service.KST), True, "05:40"),
+            ("us", datetime(2026, 12, 1, 6, 0, tzinfo=trade_service.KST), False, "23:50"),
+            ("us", datetime(2026, 7, 2, 23, 0, tzinfo=trade_service.KST), False, "04:40"),
+        )
+        with patch("utils.market_session.is_instrument_trading_time", return_value=True):
+            for country, now, allowed, next_time in cases:
+                day = trade_service._market_now(country, now).date().isoformat()
+                sale = ledger.Trade(day, False, 3, 100, ledger.SOURCE_HTS, "1")
+                state = SimpleNamespace(quantity=0, trades=(sale,))
+                with self.subTest(country=country, now=now):
+                    self.assertEqual(
+                        trade_service._first_entry_schedule("etf", country, state, now=now), (allowed, next_time)
+                    )
+            now = datetime(2026, 11, 30, 9, 25, tzinfo=trade_service.KST)
+            previous_sale = ledger.Trade("2026-11-27", False, 3, 100, ledger.SOURCE_HTS, "old")
+            state = SimpleNamespace(quantity=0, trades=(previous_sale,))
+            self.assertEqual(trade_service._first_entry_schedule("etf", "kor", state, now=now), (True, "09:20"))
+            # 보유가 남은 일부 매도에는 전량 매도 제한을 적용하지 않는다.
+            state = SimpleNamespace(
+                quantity=2, trades=(ledger.Trade("2026-11-30", False, 1, 100, ledger.SOURCE_HTS, "partial"),)
+            )
+            self.assertEqual(trade_service._first_entry_schedule("etf", "kor", state, now=now), (True, "09:20"))
+
+    def test_full_sale_reentry_rule_reaches_shared_round_view(self):
+        setting = {
+            "pool": "test",
+            "ticker": "ETF",
+            "name": "종목",
+            "trigger_pct": 3,
+            "round_size": 100,
+            "rounds": 3,
+            "mode": "auto",
+            "exchange": None,
+        }
+        sale = ledger.Trade("2026-11-30", False, 3, 100, ledger.SOURCE_HTS, "1")
+        for hour, minute, allowed in ((9, 25, False), (15, 0, True)):
+            now = datetime(2026, 11, 30, hour, minute, tzinfo=trade_service.KST)
+            state = ledger.Ledger(0, (), (sale,), (), now.isoformat(), "kor", "2026-11-30", 0)
+            with (
+                self.subTest(now=now),
+                patch.object(trade_service, "datetime", wraps=datetime) as clock,
+                patch.object(trade_service, "krw_rate", return_value=1),
+                patch.object(trade_service, "_load_ticker_status", return_value={"close": 100, "name": "종목"}),
+                patch("utils.market_session.is_instrument_trading_time", return_value=True),
+            ):
+                clock.now.return_value = now
+                view = trade_service._build_strategy_view(
+                    "s1", setting, {"ETF": 100}, state, 10000000, kind="etf", country="kor"
+                )
+                self.assertEqual(view["rounds"][0]["buy_reached"], allowed)
+                self.assertEqual(view["rounds"][0]["close_entry"], allowed)
+                self.assertEqual(view["status"]["first_entry_time"], "15:00")
+
+    def test_manual_first_entry_allowed_when_automatic_entry_is_skipped(self):
+        self.strategy["rounds"][0].update(buy_reached=False, close_entry=False)
+        self.strategy["status"]["first_entry_time"] = "15:00"
+        preview = notify.preview_manual_order(self.payload)
+        self.assertEqual((preview["round"], preview["side"], preview["quantity"]), (1, "buy", 10))
+        orders.place_limit_order.assert_not_called()
 
     def test_fill_sources_distinguish_manual_order(self):
         rows = [

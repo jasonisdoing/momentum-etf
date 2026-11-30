@@ -566,31 +566,27 @@ def _load_ticker_status(
     }
 
 
-def _first_entry_close_window(
-    kind: ladder.InstrumentKind, country: ladder.Country, now: datetime | None = None
-) -> bool:
-    """지금이 1호 매수 시간인지 — 그 시장의 ``FIRST_ENTRY_WINDOWS`` 구간(현지 시각) 안이고 그 종목 종류가 거래 중일 때.
-
-    거래일·거래 시간 판정은 시장·종목 종류별 시간표가 한다.
-    """
+def _first_entry_schedule(
+    kind: ladder.InstrumentKind, country: ladder.Country, ledger: Ledger, *, now: datetime
+) -> tuple[bool, str]:
+    """자동 1호 진입 여부와 다음 시각. 당일 전량 매도 후에는 첫 구간을 제외한다."""
     from utils.market_session import is_instrument_trading_time
 
     now_local = _market_now(country, now)
-    in_window = any(start <= now_local.time() < end for start, end in FIRST_ENTRY_WINDOWS[country])
-    return in_window and is_instrument_trading_time(country, kind, now=now_local)
-
-
-def _next_first_entry_time(country: ladder.Country, now: datetime | None = None) -> str:
-    """다음 1호 매수 시각(**한국시간** ``HH:MM``) — 지금 들어 있거나 아직 안 온 첫 구간의 시작, 다 지났으면 다음 날 첫 구간.
-
-    구간은 현지 시각이라 그날의 서머타임을 반영해 한국시간으로 바꾼다.
-    """
-    now_local = _market_now(country, now)
     windows = FIRST_ENTRY_WINDOWS[country]
-    upcoming = next((start for start, end in windows if now_local.time() < end), None)
+    # 현재 보유가 없고 당일 매도 체결이 있으면 전량 매도한 상태다.
+    # 첫 구간 안에서 매도한 경우도 같은 구간의 재진입을 막는다. 원장의 day는 시장 거래일이다.
+    sold_today = ledger.quantity == 0 and any(
+        not trade.buy and trade.shares > 0 and trade.day == now_local.date().isoformat() for trade in ledger.trades
+    )
+    eligible = windows[1:] if sold_today else windows
+    in_window = any(start <= now_local.time() < end for start, end in eligible)
+    allowed = in_window and is_instrument_trading_time(country, kind, now=now_local)
+    upcoming = next((start for start, end in eligible if now_local.time() < end), None)
+    # 당일 제한은 다음 날로 이어지지 않는다. 다음 날은 원래 첫 구간으로 돌아간다.
     day = now_local.date() if upcoming is not None else now_local.date() + timedelta(days=1)
-    start = datetime.combine(day, upcoming or windows[0][0], tzinfo=now_local.tzinfo)
-    return f"{start.astimezone(ZoneInfo('Asia/Seoul')):%H:%M}"
+    start = datetime.combine(day, upcoming if upcoming is not None else windows[0][0], tzinfo=now_local.tzinfo)
+    return allowed, f"{start.astimezone(KST):%H:%M}"
 
 
 def _market_now(country: ladder.Country, now: datetime | None) -> datetime:
@@ -909,7 +905,8 @@ def _build_strategy_view(
     # 정정을 합친 원주문별 매수 로트가 한 회차다. 설정 회차 수를 넘긴 수동 체결도 모두 표시한다.
     held_rounds = len(regular_lots)
     last_fill = regular_lots[-1].price if regular_lots else None
-    close_entry = held_rounds == 0 and _first_entry_close_window(kind, country)
+    entry_allowed, first_entry_time = _first_entry_schedule(kind, country, ledger, now=datetime.now(KST))
+    close_entry = held_rounds == 0 and entry_allowed
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
     # 그 매도가 닿아 있으면 매수는 매도가 체결될 때까지 미룬다.
@@ -1080,7 +1077,7 @@ def _build_strategy_view(
             # 회차 수 0(대기) 전략은 1호도 사지 않는다.
             "waiting_first_entry": held_rounds == 0 and max_rounds > 0,
             # 보유가 없을 때 다음 1호 매수 시각(한국시간).
-            "first_entry_time": _next_first_entry_time(country),
+            "first_entry_time": first_entry_time,
             "next_round": (held_rounds + 1) if held_rounds < max_rounds else None,
             "next_ticker": ticker if held_rounds < max_rounds else None,
             "next_name": name if held_rounds < max_rounds else None,
