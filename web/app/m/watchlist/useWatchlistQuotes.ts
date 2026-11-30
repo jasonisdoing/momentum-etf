@@ -1,95 +1,89 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isQuoteStale, loadQuoteCache, mergeWatchQuote, saveQuoteCache, type SavedQuotes, type WatchQuote } from "./quote-cache";
 
-export type WatchQuote = {
-  price: number | null; change_pct: number | null;
-  regular_change_pct?: number | null; extended_change_pct?: number | null; regular_change_pending?: boolean;
-  delay_label?: string | null;
-};
+type QuoteState = { country: string; quotes: SavedQuotes; showExtended: boolean; errors: Record<string, string>; storageError: string | null };
+const MAX_CONCURRENT_REQUESTS = 4;
 
-type QuoteBatch = {
-  key: string; quotes: Record<string, WatchQuote>; showExtended: boolean;
-  updatedAt: Date | null; ready: boolean; error: string | null;
-};
-const PREPARE_TIMEOUT_MS = 60000;
-
-/** 첫 조회는 확인이 끝난 시세를 한 번에 공개하고, 정기 갱신 중에는 기존 표를 유지한다. */
-export function useWatchlistQuotes(country: string | null, symbols: string, refreshSeconds: number | null) {
-  const [batch, setBatch] = useState<QuoteBatch | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const key = JSON.stringify([country, symbols, refreshSeconds, attempt]);
-  const enabled = Boolean(country && symbols && refreshSeconds !== null);
+/** 저장 시세를 먼저 표시하고 종목별 응답을 즉시 반영한다. 실패한 값은 마지막 성공 시각을 유지한다. */
+export function useWatchlistQuotes(country: string | null, symbols: string, refreshSeconds: number | null, staleSeconds: number | null, initialShowExtended: boolean | null) {
+  const [state, setState] = useState<QuoteState | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!country || !symbols || refreshSeconds === null) return;
+    if (!country || !symbols || refreshSeconds === null || staleSeconds === null || initialShowExtended === null) return;
     let active = true;
-    let controller: AbortController | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pendingSince: number | null = null;
-    let published = false;
+    let entries: SavedQuotes = {};
+    let storageError: string | null = null;
+    try { entries = loadQuoteCache(country); }
+    catch { storageError = "저장된 시세를 불러오지 못했습니다. 새 시세를 조회합니다."; }
+    let showExtended = initialShowExtended;
+    const errors: Record<string, string> = {};
     const names = symbols.split(",");
-    const fail = (message: string) => {
-      if (!active) return;
-      setBatch((previous) => previous?.key === key ? { ...previous, error: message } : {
-        key, quotes: {}, showExtended: false, updatedAt: null, ready: false, error: message,
-      });
+    const queue: string[] = [];
+    const queued = new Set<string>();
+    const requests = new Map<string, AbortController>();
+    const publish = () => {
+      if (active) setState({ country, quotes: { ...entries }, showExtended, errors: { ...errors }, storageError });
     };
-    const load = async () => {
-      if (document.hidden || controller !== null) return;
-      controller = new AbortController();
-      const current = controller;
-      const timeout = setTimeout(() => current.abort(), 15000);
-      let preparing = false;
+    publish();
+    const load = async (symbol: string, controller: AbortController) => {
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
       try {
-        const query = new URLSearchParams({ country, tickers: symbols, profile: "watchlist" });
-        const response = await fetch(`/api/quotes?${query}`, { cache: "no-store", signal: current.signal });
+        const query = new URLSearchParams({ country, tickers: symbol, profile: "watchlist" });
+        const response = await fetch(`/api/quotes?${query}`, { cache: "no-store", signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? "시세 조회 실패");
-        if (!result.quotes || typeof result.quotes !== "object") throw new Error("시세 응답이 올바르지 않습니다.");
-        if (typeof result.show_extended !== "boolean") throw new Error("시세의 거래 세션 정보를 받지 못했습니다.");
-        const quotes = result.quotes as Record<string, WatchQuote>;
-        if (names.some((symbol) => !quotes[symbol] || quotes[symbol].price == null)) {
-          throw new Error("일부 종목의 시세를 받지 못했습니다. 잠시 후 다시 시도하세요.");
-        }
-        preparing = names.some((symbol) => quotes[symbol].regular_change_pending === true);
-        if (preparing) {
-          pendingSince ??= Date.now();
-          if (Date.now() - pendingSince >= PREPARE_TIMEOUT_MS) {
-            preparing = false;
-            throw new Error("시세 준비 시간이 초과됐습니다. 잠시 후 다시 시도하세요.");
-          }
-          return;
-        }
-        pendingSince = null;
-        if (active) {
-          published = true;
-          const missingRegular = names.some((symbol) => quotes[symbol].regular_change_pending === false && quotes[symbol].regular_change_pct == null);
-          setBatch({ key, quotes, showExtended: result.show_extended, updatedAt: new Date(), ready: true,
-            error: missingRegular ? "일부 종목의 정규장 등락률을 확인하지 못해 빈 값으로 표시합니다." : null });
-        }
+        if (typeof result.show_extended !== "boolean") throw new Error("거래 세션 정보 누락");
+        const quote = result.quotes?.[symbol] as WatchQuote | undefined;
+        if (!quote || typeof quote.price !== "number" || !Number.isFinite(quote.price) || typeof quote.refresh_ok !== "boolean") throw new Error("시세 응답 누락");
+        if (!active) return;
+        showExtended = result.show_extended;
+        entries[symbol] = mergeWatchQuote(entries[symbol], quote, Date.now());
+        delete errors[symbol];
+        try { saveQuoteCache(country, entries); storageError = null; }
+        catch { storageError = "이 브라우저에서 시세를 저장할 수 없습니다."; }
       } catch (error) {
-        fail(current.signal.aborted ? "시세 요청 시간이 초과됐습니다." : error instanceof Error ? error.message : "시세 조회 실패");
+        if (active) errors[symbol] = controller.signal.aborted ? "조회 시간 초과" : error instanceof Error ? error.message : "시세 조회 실패";
       } finally {
-        clearTimeout(timeout);
-        if (controller === current) controller = null;
-        // 초기 준비 상태만 자주 확인한다. 실제 시세 수집은 공통 10초 캐시를 재사용한다.
-        if (active && !document.hidden) timer = setTimeout(() => void load(), preparing && !published ? 1000 : refreshSeconds * 1000);
+        window.clearTimeout(timeout);
+        requests.delete(symbol);
+        publish();
+        pump();
       }
     };
-    void load();
-    const visible = () => {
-      if (timer !== null) { clearTimeout(timer); timer = null; }
-      if (!document.hidden) void load();
+    const pump = () => {
+      while (active && !document.hidden && queue.length > 0 && requests.size < MAX_CONCURRENT_REQUESTS) {
+        const symbol = queue.shift()!;
+        queued.delete(symbol);
+        const controller = new AbortController();
+        requests.set(symbol, controller);
+        void load(symbol, controller);
+      }
     };
+    const refresh = () => {
+      if (!active || document.hidden) return;
+      for (const symbol of names) {
+        if (!queued.has(symbol) && !requests.has(symbol)) { queue.push(symbol); queued.add(symbol); }
+      }
+      pump();
+    };
+    refresh();
+    const timer = window.setInterval(refresh, refreshSeconds * 1000);
+    const clock = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000);
+    const visible = () => { if (!document.hidden) { setNow(Date.now()); refresh(); } };
     document.addEventListener("visibilitychange", visible);
-    return () => { active = false; controller?.abort(); if (timer !== null) clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [country, symbols, refreshSeconds, key]);
-  const current = batch?.key === key ? batch : null;
-  return {
-    quotes: enabled ? current?.quotes ?? {} : {}, showExtended: enabled && current?.showExtended === true,
-    updatedAt: enabled ? current?.updatedAt ?? null : null, error: enabled ? current?.error ?? null : null,
-    loading: enabled && current?.ready !== true && !current?.error,
-    ready: !enabled || current?.ready === true,
-    retry: () => setAttempt((previous) => previous + 1),
-  };
+    return () => {
+      active = false;
+      window.clearInterval(timer); window.clearInterval(clock);
+      document.removeEventListener("visibilitychange", visible);
+      for (const controller of requests.values()) controller.abort();
+    };
+  }, [country, symbols, refreshSeconds, staleSeconds, initialShowExtended]);
+  const current = state?.country === country ? state : null;
+  const quotes = current?.quotes ?? {};
+  const staleSymbols = new Set(symbols.split(",").filter((symbol) => staleSeconds !== null && isQuoteStale(quotes[symbol], now, staleSeconds)));
+  const failed = Object.entries(current?.errors ?? {});
+  return { quotes, showExtended: current?.showExtended ?? initialShowExtended === true, staleSymbols,
+    error: [current?.storageError, failed.length ? `시세 갱신 실패: ${failed.map(([symbol, message]) => `${symbol} (${message})`).join(", ")}` : null].filter(Boolean).join(" ") || null };
 }

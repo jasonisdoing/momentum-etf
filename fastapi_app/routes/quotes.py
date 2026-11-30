@@ -26,6 +26,7 @@ def get_quotes(
 ) -> dict:
     """티커별 현재가와 등락률을 돌려준다 — `{ticker: {price, change_pct}}`."""
     from services.price_service import (
+        get_realtime_cache_meta,
         get_realtime_snapshot,
         get_realtime_snapshot_with_max_age,
         get_reference_quote_snapshot,
@@ -60,6 +61,11 @@ def get_quotes(
         }
         if profile == "watchlist":
             quotes[ticker]["delay_label"] = entry.get("delay_label")
+            if ticker in reference_codes:
+                quotes[ticker]["refresh_ok"] = entry["refresh_ok"]
+            else:
+                meta = get_realtime_cache_meta(f"{country}:{ticker}")
+                quotes[ticker]["refresh_ok"] = meta is not None and meta["is_stale"] is False
         if session_changes is not None and ticker in session_changes["changes"]:
             quotes[ticker].update(session_changes["changes"][ticker])
     result = {"quotes": quotes}

@@ -7,7 +7,12 @@ from datetime import UTC, datetime
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
-from config import WATCHLIST_COUNTRIES, WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
+from config import (
+    WATCHLIST_COUNTRIES,
+    WATCHLIST_QUOTE_REFRESH_SECONDS,
+    WATCHLIST_QUOTE_STALE_SECONDS,
+    WATCHLIST_REFERENCE_ITEMS,
+)
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
 
@@ -27,6 +32,8 @@ def _collection():
 
 
 def _public(document: dict | None) -> dict:
+    from services.price_service import quote_session_changes
+
     state = (
         {"lists": [], "revision": 0}
         if document is None
@@ -49,7 +56,11 @@ def _public(document: dict | None) -> dict:
             stock["name"] = names[symbol]
     return {
         **state,
-        "country_options": list(WATCHLIST_COUNTRIES),
+        "country_options": [
+            {**option, "show_extended": quote_session_changes(option["value"], [], {})["show_extended"]}
+            for option in WATCHLIST_COUNTRIES
+        ],
+        "quote_stale_seconds": WATCHLIST_QUOTE_STALE_SECONDS,
         "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
         "reference_options": [
             {key: item[key] for key in ("symbol", "name", "price_unit")} for item in WATCHLIST_REFERENCE_ITEMS

@@ -275,6 +275,9 @@ def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, 
                 result[item["symbol"]] = {"nowVal": row.get("nowVal"), "changeRate": row.get("changeRate")}
         if item["symbol"] in result:
             result[item["symbol"]]["delay_label"] = item["delay_label"]
+            cache_key = f"fx:{item['currency']}" if item["currency"] is not None else f"yahoo:{item['source_symbol']}"
+            meta = get_realtime_cache_meta(cache_key)
+            result[item["symbol"]]["refresh_ok"] = meta is not None and meta["is_stale"] is False
     return result
 
 

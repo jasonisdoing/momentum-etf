@@ -4,7 +4,6 @@ import { useRef, useState, type FormEvent } from "react";
 import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { EmojiNameInput, splitName } from "./EmojiNameInput";
 import { AppModal } from "../../components/AppModal";
-import { AppLoadingState } from "../../components/AppLoadingState";
 import { formatCurrencyPrice, formatReferencePrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
 import { useWatchlistQuotes } from "./useWatchlistQuotes";
@@ -29,7 +28,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState<NameDraft | null>(null);
   const [stockDraft, setStockDraft] = useState<StockDraft | null>(null);
@@ -49,7 +48,7 @@ export function MobileWatchlistClient() {
 
   const stockCount = selected ? selected.stocks.length + selected.groups.reduce((sum, group) => sum + group.stocks.length, 0) : 0;
   const symbols = selected ? [...new Set([...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)].map((stock) => stock.symbol))].sort().join(",") : "";
-  const { quotes, showExtended, updatedAt, error: quoteError, loading: quotesLoading, ready: quotesReady, retry: retryQuotes } = useWatchlistQuotes(country, symbols, refreshSeconds);
+  const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null);
 
   const updateList = (update: (list: Watchlist) => Watchlist) => {
     return changeLists((current) => {
@@ -152,6 +151,7 @@ export function MobileWatchlistClient() {
     const label = reference ? reference.name : country === "kor" ? (stock.name ?? "종목명 확인 불가") : stock.symbol;
     const quote = quotes[stock.symbol];
     const change = reference ? quote?.change_pct : quote?.regular_change_pct;
+    const refreshDelay = staleSymbols.has(stock.symbol) ? <span className={styles.refreshDelay} role="img" aria-label="시세 갱신 지연" title={`${staleSeconds}초 넘게 시세를 갱신하지 못했습니다.`}>❌</span> : null;
     const identity = <><strong>{label}</strong>{quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}</>;
     return (
     <div key={stock.id} className={styles.stockRow}>
@@ -159,15 +159,15 @@ export function MobileWatchlistClient() {
         setFormError(null); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
       }}>{identity}</button>
         : <div className={styles.stockIdentity} title={`${label} (${stock.symbol})`}>{identity}</div>}
-      <span className={styles.price}>{reference
-        ? formatReferencePrice(quotes[stock.symbol]?.price, reference.price_unit)
-        : formatCurrencyPrice(quotes[stock.symbol]?.price, selected!.country)}</span>
+      <span className={styles.price}>{quote?.price == null ? "—" : reference
+        ? formatReferencePrice(quote.price, reference.price_unit)
+        : formatCurrencyPrice(quote.price, selected!.country)}{refreshDelay}</span>
       <span className={styles.change} style={{ color: signColor(change) }}
         title={!reference && quote?.regular_change_pending ? "정규장 등락률 확인 중" : undefined}>
-        {!reference && quote?.regular_change_pending ? "…" : formatSignedPct(change)}
+        {change == null ? "—" : formatSignedPct(change)}{refreshDelay}
       </span>
       {showExtended ? <span className={styles.change} style={{ color: signColor(quote?.extended_change_pct) }}>
-        {reference ? "" : formatSignedPct(quote?.extended_change_pct)}
+        {reference ? "" : <>{formatSignedPct(quote?.extended_change_pct)}{refreshDelay}</>}
       </span> : null}
       {editing ? <OrderControls label={label} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
@@ -179,10 +179,10 @@ export function MobileWatchlistClient() {
 
   return <MobileFrame title="종목" showHeader={false} showMaskToggle={false}>
     {saving ? <p role="status" className={styles.notice}>저장 중…</p> : null}
-    {loading ? <div className={styles.loadingCenter}><AppLoadingState label="관심목록을 불러오는 중…" /></div> : null}
+    {loading && !ready ? <p className={styles.notice}>관심목록을 불러오는 중…</p> : null}
     {error ? <p role="alert" className={styles.formError}>{error} {!ready ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
-    {quoteError && quotesReady ? <p role="status" className={styles.notice}>{quoteError} {updatedAt ? "마지막 조회 가격을 표시합니다." : ""}</p> : null}
-    <fieldset hidden={loading} disabled={loading || saving || !ready} className={styles.editor}>
+    {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
+    <fieldset hidden={!ready} disabled={loading || saving || !ready} className={styles.editor}>
     <div className={`${styles.watchlist} ${country === "kor" ? styles.korean : ""} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
@@ -202,12 +202,6 @@ export function MobileWatchlistClient() {
           <button type="button" onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: null, name: "" }); }}><IconPlus size={16} /> 소그룹</button>
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
-        {quotesLoading ? <div className={styles.loadingCenter}><AppLoadingState label="시세를 준비하는 중…" /></div>
-          : !quotesReady ? <div className={styles.loadingCenter} role="alert">
-            <p className={styles.formError}>{quoteError}</p>
-            <button type="button" className="btn btn-primary" onClick={retryQuotes}>다시 시도</button>
-          </div> : <>
-        {updatedAt ? <span className={styles.updatedAt}>{updatedAt.toLocaleTimeString("ko-KR")} 기준</span> : null}
         <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editing ? <span>순서·삭제</span> : null}</div>
         {editing ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name, country: selected.country }); }}><IconPencil size={15} /> {selected.name}</button>
@@ -227,7 +221,6 @@ export function MobileWatchlistClient() {
           {group.stocks.length === 0 ? <p className={styles.groupEmpty}>종목을 추가하세요.</p> : null}
         </section>)}
         {selected.stocks.length === 0 && selected.groups.length === 0 ? <p className={styles.groupEmpty}>종목이나 소그룹을 추가하세요.</p> : null}
-        </>}
       </>}
     </div>
     <AppModal open={nameDraft !== null} title={`${nameDraft?.kind === "group" ? "소그룹" : "관심목록"} ${nameDraft?.id ? "이름 수정" : "추가"}`} onClose={close}
