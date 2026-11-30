@@ -226,15 +226,13 @@ def _today_api_orders(account_id: str) -> list[dict[str, Any]]:
 
 
 def _net_buy_amount(orders: list[dict[str, Any]]) -> int | float:
-    return max(
-        0, sum(record["price"] * record["quantity"] * (1 if record["side"] == "buy" else -1) for record in orders)
-    )
+    return sum(record["price"] * record["quantity"] * (1 if record["side"] == "buy" else -1) for record in orders)
 
 
 def _net_buy_krw(account_id: str, orders: list[dict[str, Any]]) -> int:
-    """주문들의 순매수(매수 − 매도, 0 미만은 0)를 원화로 — 금액 한도에 세는 사용량. 순매수가 없으면 환율을 읽지 않는다."""
+    """주문들의 순매수(매수 − 매도, 순매도면 음수)를 원화로 — 금액 한도에 세는 사용량. 0이면 환율을 읽지 않는다."""
     signed = _net_buy_amount(orders)
-    if signed <= 0:
+    if signed == 0:
         return 0
     return round(signed * krw_rate(account_country(account_id)))
 
@@ -259,7 +257,7 @@ def _require_order_allowed(account_id: str, env: str, amount: int, count: int) -
     """운영 계좌의 주문 안전 장치 — 계좌의 API 주문 스위치와 하루 주문 건수·금액 한도. 모의 계좌는 막지 않는다.
 
     ``count`` 는 이번에 낼 주문 건수(매도 후 재매수는 2건), ``amount`` 는 이번 주문의 순금액(종목 통화)이다 — 매수는 +, 매도는 −.
-    금액 한도는 원화로 입력하며, 오늘 API 로 낸 주문의 순매수(매수 − 매도, 0 미만은 0)를 원화로 환산해 비교한다.
+    금액 한도는 원화로 입력하며, 오늘 API 로 낸 주문의 순매수(매수 − 매도, 순매도면 음수)를 원화로 환산해 비교한다.
     매도는 한도를 쓰지 않고 오히려 되돌려 준다.
     """
     rate = _order_limit_rate(account_id, env, amount)

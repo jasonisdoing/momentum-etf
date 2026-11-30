@@ -518,6 +518,39 @@ class ManualOrdersTest(TestCase):
         self.assertFalse(failures)
         self.assertEqual(len(self.orders.docs), 1)
 
+    def test_order_limit_usage_keeps_negative_net_sell_and_allows_offsetting_buy(self):
+        self.orders.docs.append(
+            {
+                "_id": "s1",
+                "account_id": "a1",
+                "side": "sell",
+                "price": 300,
+                "quantity": 1,
+                "status": "filled",
+                "created_at": orders._now().isoformat(),
+            }
+        )
+        with (
+            patch.object(
+                orders,
+                "load_account_docs",
+                return_value=[
+                    {
+                        "account_id": "a1",
+                        "api_order_enabled": True,
+                        "api_order_max_count": 5,
+                        "api_order_max_amount": 1000,
+                    }
+                ],
+            ),
+            patch.object(orders, "account_country", return_value="kor"),
+            patch.object(orders, "krw_rate", return_value=1),
+        ):
+            self.assertEqual(orders.order_limit_usage("a1")["used_amount"], -300)
+            orders._require_order_allowed("a1", "live", 1300, 1)
+            with self.assertRaisesRegex(Exception, "주문 금액 한도"):
+                orders._require_order_allowed("a1", "live", 1301, 1)
+
     def test_live_reservation_renews_and_is_not_stolen_after_created_at_is_old(self):
         from datetime import UTC, timedelta
 
