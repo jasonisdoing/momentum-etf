@@ -49,7 +49,9 @@ _BASE_CLOSE_OFFSETS: tuple[tuple[str, pd.DateOffset], ...] = (*BASE_CLOSE_OFFSET
 _LONG_DOWNLOAD_PERIOD = "5y"
 _DOLLAR_VOLUME_DAYS = 20  # 거래대금 순위의 평균 일수
 _YF_CHUNK = 100
-_YF_THREADS = 8
+_YF_THREADS = 4
+_MIN_VALID_ROWS = US_ETF_MARKET_TOP_COUNT // 2
+_MIN_NOFILE_LIMIT = 4096
 
 # PTP(Publicly Traded Partnership) 판정 — 국내 투자자는 **매도 대금 총액의 10%** 가
 # 원천징수돼 사실상 거래 대상이 아니다. 그래서 화면에서 기본으로 뺀다.
@@ -198,10 +200,24 @@ def _avg_dollar_volume(frame: pd.DataFrame) -> float | None:
     return float(dollar.mean())
 
 
+def _ensure_nofile_limit() -> None:
+    """macOS launchd 기본 FD 한도(256)에서 curl/SQLite 가 막히지 않게 소프트 한도를 올린다."""
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft >= _MIN_NOFILE_LIMIT:
+        return
+    target = _MIN_NOFILE_LIMIT if hard == resource.RLIM_INFINITY else min(_MIN_NOFILE_LIMIT, hard)
+    if target > soft:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        logger.info("[미국 ETF] FD 한도 상향: %d → %d", soft, target)
+
+
 def refresh_us_etf_market_cache() -> int:
     """마스터 + yfinance 로 미국 ETF 목록 캐시를 다시 만든다. 반환: 저장 건수."""
     from curl_cffi import requests as ccr
 
+    _ensure_nofile_limit()
     db = get_db_connection()
     if db is None:
         raise RuntimeError("MongoDB 연결에 실패했습니다.")
@@ -219,9 +235,9 @@ def refresh_us_etf_market_cache() -> int:
         )
         top = [(t, dv) for t, dv in ranked if dv is not None][:US_ETF_MARKET_TOP_COUNT]
         logger.info("[미국 ETF] 유니버스 %d → 시세 수신 %d → 상위 %d", len(by_ticker), len(frames), len(top))
-        if not top:
+        if len(top) < _MIN_VALID_ROWS:
             raise RuntimeError(
-                "미국 ETF 1차 시세(거래대금 상위)를 한 건도 조회하지 못했습니다 — 기존 캐시를 유지합니다."
+                f"미국 ETF 1차 시세(거래대금 상위) 수신 건수가 너무 적습니다({len(top)}/{US_ETF_MARKET_TOP_COUNT}) — 기존 캐시를 유지합니다."
             )
 
         # 2차: 상위 N 만 5년 일봉을 받아 기준종가(1주~3년 전)와 일간 변동을 계산한다.
@@ -259,8 +275,10 @@ def refresh_us_etf_market_cache() -> int:
             }
         )
 
-    if not rows:
-        raise RuntimeError("미국 ETF 기준종가 데이터를 한 건도 만들지 못했습니다 — 기존 캐시를 유지합니다.")
+    if len(rows) < _MIN_VALID_ROWS:
+        raise RuntimeError(
+            f"미국 ETF 기준종가 데이터 건수가 너무 적습니다({len(rows)}/{US_ETF_MARKET_TOP_COUNT}) — 기존 캐시를 유지합니다."
+        )
 
     rows.sort(key=lambda row: row["dollar_volume_musd"], reverse=True)
     db[_COLLECTION_NAME].update_one(
