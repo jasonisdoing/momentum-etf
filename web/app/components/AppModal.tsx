@@ -1,4 +1,10 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+const ModalDepthContext = createContext(0);
+const MODAL_LAYER_STEP = 20;
 
 type AppModalProps = {
   open: boolean;
@@ -26,7 +32,10 @@ export function AppModal({
   badge,
   children,
 }: AppModalProps) {
-  if (!open) {
+  const depth = useContext(ModalDepthContext);
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
+  useEffect(() => { setPortalHost(document.body); }, []);
+  if (!open || !portalHost) {
     return null;
   }
 
@@ -37,9 +46,11 @@ export function AppModal({
         ? "modal-dialog modal-xl modal-dialog-centered"
         : "modal-dialog modal-dialog-centered";
 
-  return (
-    <>
-      <div className="modal modal-blur fade show d-block" role="dialog" aria-modal="true">
+  // 고정 셀·스크롤 영역의 쌓임 맥락을 벗어나며, 자식 모달은 부모의 배경보다 위에 둔다.
+  return createPortal(
+    <ModalDepthContext.Provider value={depth + 1}>
+      <div className="modal modal-blur fade show d-block" role="dialog" aria-modal="true"
+        style={{ zIndex: `calc(var(--tblr-modal-zindex) + ${depth * MODAL_LAYER_STEP})` }}>
         <div className={dialogClassName}>
           <div className={tone ? `modal-content appModalTone appModalTone-${tone}` : "modal-content"}>
             <div className="modal-header">
@@ -57,7 +68,9 @@ export function AppModal({
           </div>
         </div>
       </div>
-      <div className="modal-backdrop fade show" onClick={onClose} />
-    </>
+      <div className="modal-backdrop fade show" onClick={onClose}
+        style={{ zIndex: `calc(var(--tblr-backdrop-zindex) + ${depth * MODAL_LAYER_STEP})` }} />
+    </ModalDepthContext.Provider>,
+    portalHost,
   );
 }
