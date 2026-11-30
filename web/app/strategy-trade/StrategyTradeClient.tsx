@@ -952,6 +952,8 @@ function AccountSettingsCard({
   );
   const selectedStrategy = selectedRow?.strategy_id ? strategiesById.get(selectedRow.strategy_id) : undefined;
   const details = selectedStrategy?.ticker === selectedRow?.ticker ? selectedStrategy : undefined;
+  // 모달 제목의 간격%는 편집 중인 값이 아니라 저장된 설정을 보여 준다.
+  const selectedConfig = view.configs.find((config) => config.strategy_id === selectedRow?.strategy_id);
   const quotesByTicker = useMemo(() => new Map(view.configs.map((config) => [config.ticker, config])), [view.configs]);
   const { gridRows, pinnedRows, tradeValuationKrw, otherValuationKrw, realizedTodayKrw, realizedRecentKrw } = useMemo(() => {
     const stockRows = drafts.map((row): TradeListRow => {
@@ -1507,7 +1509,15 @@ function AccountSettingsCard({
 
       <AppModal
         open={detailOpen && selection?.accountId === accountId}
-        title={selectedRow ? `${selectedRow.name} (${selectedRow.ticker}) · 매매 이력` : "매매 이력"}
+        title={
+          selectedConfig ? (
+            <>
+              {selectedConfig.name} ({selectedConfig.ticker}) · <strong>{selectedConfig.trigger_pct}% 사고팔기</strong>
+            </>
+          ) : (
+            "매매 이력"
+          )
+        }
         size="full"
         onClose={() => setDetailOpen(false)}
       >

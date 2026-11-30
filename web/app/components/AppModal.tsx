@@ -8,7 +8,7 @@ const MODAL_LAYER_STEP = 20;
 
 type AppModalProps = {
   open: boolean;
-  title: string;
+  title: ReactNode;
   subtitle?: string;
   /** "full" 은 화면을 거의 채우는 최대창 — 자식 표처럼 내용 높이가 유동적인 화면용. */
   size?: "md" | "xl" | "full";
