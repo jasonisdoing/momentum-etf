@@ -5783,3 +5783,54 @@ a {
   white-space: nowrap;
   font-weight: 700;
 }
+
+.strategyTradeDetailedTable {
+  --trade-table-cell-padding: 8px;
+  --trade-table-slot-padding: 2px;
+  --trade-table-fixed-scale: 1;
+  --trade-table-day-width: 108px;
+  --trade-table-marks-width: 16ch;
+  width: max-content;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.strategyTradeDetailedTable[data-fit-density="compact"],
+.strategyTradeDetailedTable[data-fit-density="dense"] {
+  --trade-table-cell-padding: 3px;
+  --trade-table-slot-padding: 1px;
+  --trade-table-fixed-scale: 0.85;
+  --trade-table-day-width: 84px;
+  --trade-table-marks-width: 12ch;
+}
+
+.strategyTradeDetailedTable[data-fit-density="dense"] {
+  --trade-table-cell-padding: 2px;
+  --trade-table-fixed-scale: 0.72;
+  --trade-table-day-width: 64px;
+  --trade-table-marks-width: 10ch;
+  font-size: calc(var(--fs-sm) * 0.875);
+}
+
+.strategyTradeDetailedTable th {
+  white-space: nowrap;
+}
+
+.strategyTradeDetailedTable .strategyTradeHistoryMarks {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px var(--trade-table-slot-padding);
+  width: max-content;
+  min-width: min-content;
+  max-width: var(--trade-table-marks-width);
+}
+
+.strategyTradeFillPrice {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}

@@ -388,17 +388,16 @@ function actionBadgeStyle(color: string): React.CSSProperties {
 const BUY_BADGE_COLOR = "var(--down-color, #2f6fd0)";
 const SELL_BADGE_COLOR = "var(--up-color, #d64545)";
 
-const thStyle: React.CSSProperties = { padding: "4px 8px", textAlign: "right" };
+const thStyle: React.CSSProperties = { padding: "4px var(--trade-table-cell-padding, 8px)", textAlign: "right" };
 // 회차 표 고정 열(위치~손익)의 폭 — 날짜 열이 몇 개든 같은 폭이고, 날짜가 적으면 오른쪽이 비어 보인다.
 // 상태 열은 `도달 매수슬랙 매수주문` 세 뱃지가 한 줄에 들어가는 폭이다(뱃지는 줄바꿈하지 않는다).
 // 순서: 위치·회차·상태·위치 가격·체결가·수량·금액·평가손익·손익.
 const ROUND_TABLE_FIXED_WIDTHS = [56, 80, 210, 100, 150, 72, 110, 100, 84] as const;
 // 날짜 열의 최소 폭 — 그날 매매가 많으면 배지만큼 넓어진다.
-const ROUND_TABLE_DAY_MIN_WIDTH = 108;
 const WEEKDAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"] as const;
 // 오늘 날짜 열 강조색 — 날짜는 한국 시각 기준이다.
 const TODAY_COLOR = "var(--tblr-green, #16a34a)";
-const tdStyle: React.CSSProperties = { padding: "clamp(3px, calc(1dvh - 6px), 7px) 8px", textAlign: "right" };
+const tdStyle: React.CSSProperties = { padding: "clamp(3px, calc(1dvh - 6px), 7px) var(--trade-table-cell-padding, 8px)", textAlign: "right" };
 
 /** 계좌 국가별 거래 통화 — 가격 표기(원 0자리·달러 2자리)와 금액 단위를 한 곳에서 정한다. */
 export const CURRENCY_BY_COUNTRY: Record<string, string> = { kor: "KRW", us: "USD" };
@@ -1686,7 +1685,15 @@ type HistorySlot = {
   trades: Record<string, TradeBadge[]>;
 };
 
-const SUMMARY_DENSITIES = ["normal", "compact", "dense"] as const;
+/** 요약·상세의 날짜와 일별 등락률은 같은 형식으로 표시한다. */
+function TradeDayHeading({ day, changePct }: { day: string; changePct: number | null | undefined }) {
+  return <>
+    <div>{day.slice(5).replace("-", "/")}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
+    <div style={{ color: signColor(changePct), fontWeight: 700 }}>{formatSigned(changePct)}</div>
+  </>;
+}
+
+const HISTORY_DENSITIES = ["normal", "compact", "dense"] as const;
 
 /** 요약과 상세는 동일한 회차 위치를 쓰고, 요약에서는 하루 매매 방향만 압축한다. */
 function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
@@ -1699,7 +1706,7 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
   const { headRowRef, stickyCell } = useStickyLefts(4);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  useFitDensity(scrollRef, tableRef, SUMMARY_DENSITIES, [slots, tradeDays, prices, dayChangePcts, currency]);
+  useFitDensity(scrollRef, tableRef, HISTORY_DENSITIES, [slots, tradeDays, prices, dayChangePcts, currency]);
   return (
     <div ref={scrollRef} className="strategyTradeHistoryScroll">
       <table ref={tableRef} className="strategyTradeSummaryTable">
@@ -1710,10 +1717,7 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
           <th style={stickyCell(3)}>손익%</th>
           {tradeDays.map((day) => (
             <th key={day} title={day}>
-              <div>{day.slice(5).replace("-", "/")}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
-              <div style={{ color: signColor(dayChangePcts[day]), fontWeight: 700 }}>
-                {formatSigned(dayChangePcts[day])}
-              </div>
+              <TradeDayHeading day={day} changePct={dayChangePcts[day]} />
             </th>
           ))}
         </tr></thead>
@@ -1741,6 +1745,25 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
   );
 }
 
+/** 요약·상세가 공유하는 현재가와 보유 평균단가 표시. 상세의 나머지 정보는 뒤에 이어 붙인다. */
+function TradeMetricsLine({ view, children }: { view: StrategyView; children?: React.ReactNode }) {
+  const currency = useTradeCurrency();
+  return (
+    <div style={{ display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-sm)" }}>
+      <span>
+        현재가 <b style={{ fontSize: "var(--fs-lg)", fontWeight: 800 }}>{formatCurrencyPrice(view.index.close, currency)}</b>
+      </span>
+      {view.status.held_quantity > 0 ? (
+        <span>
+          평균단가 <b>{formatPrice(view.status.average_price, currency)}</b>{" "}
+          <b style={{ color: signColor(view.status.average_profit_pct) }}>{formatSigned(view.status.average_profit_pct)}</b>
+        </span>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
 function StrategySection({
   view,
   mode,
@@ -1760,6 +1783,9 @@ function StrategySection({
   const currency = useTradeCurrency();
   // 위치~손익 칸은 고정하고 날짜별 칸만 가로로 움직인다.
   const { headRowRef, stickyCell } = useStickyLefts(ROUND_TABLE_FIXED_WIDTHS.length);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  useFitDensity(scrollRef, tableRef, HISTORY_DENSITIES, [view, mode, currency]);
   if ("error" in view) {
     return (
       <div className="card appCard" style={cardStyle}>
@@ -1807,7 +1833,12 @@ function StrategySection({
     trades: view.trades_by_position[String(firstPosition + idx)] ?? {},
   }));
   if (mode === "summary") {
-    return <TradeHistorySummary slots={slots} tradeDays={tradeDays} prices={view.position_prices} dayChangePcts={view.trade_day_change_pcts} />;
+    return (
+      <div className="strategyTradeDetailContent" style={cardStyle}>
+        <TradeMetricsLine view={view} />
+        <TradeHistorySummary slots={slots} tradeDays={tradeDays} prices={view.position_prices} dayChangePcts={view.trade_day_change_pcts} />
+      </div>
+    );
   }
   // 최근 저점 선 — 행 가격이 저점 아래로 처음 내려가는 행 앞에 긋는다(모든 행이 저점 이상이면 맨 아래).
   // 행 가격은 표에 보이는 위치 가격이다 — 체결 뱃지도 이 칸에 놓이므로, 저점 날 산 체결이 선 위에 보인다.
@@ -1834,17 +1865,7 @@ function StrategySection({
 
   return (
     <div className="card appCard strategyTradeDetailContent" style={cardStyle}>
-      <div style={{ display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "baseline", fontSize: "var(--fs-sm)" }}>
-        <span style={{ fontWeight: 800, fontSize: "var(--fs-base)" }}>{view.label}</span>
-        <span>
-          현재가 <b style={{ fontSize: "var(--fs-lg)", fontWeight: 800 }}>{formatPrice(index.close, currency)}</b>
-        </span>
-        {status.held_quantity > 0 ? (
-          <span>
-            평균단가 <b>{formatPrice(status.average_price, currency)}</b>{" "}
-            <b style={{ color: signColor(status.average_profit_pct) }}>{formatSigned(status.average_profit_pct)}</b>
-          </span>
-        ) : null}
+      <TradeMetricsLine view={view}>
         <span style={{ color: "var(--text-muted)" }}>
           체결 이력 {view.ledger_at.slice(5, 16).replace("T", " ")} 기준
         </span>
@@ -1863,7 +1884,7 @@ function StrategySection({
           <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.first_entry_time} 매수!</span>
         ) : null}
         <HistorySummary summary={view.history_summary} krwRate={krwRate} />
-      </div>
+      </TradeMetricsLine>
 
       {view.arbitrary_lots.map((lot) => (
         <div key={lot.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: "var(--fs-sm)" }}>
@@ -1874,15 +1895,15 @@ function StrategySection({
       ))}
 
       {/* 회차 표 */}
-      <div className="strategyTradeHistoryScroll">
-        <table style={{ width: "auto", borderCollapse: "collapse", fontSize: "var(--fs-sm)", lineHeight: 1.25 }}>
+      <div ref={scrollRef} className="strategyTradeHistoryScroll">
+        <table ref={tableRef} className="strategyTradeDetailedTable">
           <colgroup>
             {ROUND_TABLE_FIXED_WIDTHS.map((width, idx) => (
-              <col key={idx} style={{ width, minWidth: width }} />
+              <col key={idx} style={{ width: `calc(${width}px * var(--trade-table-fixed-scale))` }} />
             ))}
-            {tradeDays.map((day) => (
-              <col key={day} style={{ minWidth: ROUND_TABLE_DAY_MIN_WIDTH }} />
-            ))}
+            {tradeDays.flatMap((day) => Array.from({ length: dayColSpan(day) }, (_, slot) => (
+              <col key={`${day}:${slot}`} style={{ width: "var(--trade-table-day-width)" }} />
+            )))}
           </colgroup>
           <thead>
             <tr ref={headRowRef} style={{ color: "var(--text-muted)" }}>
@@ -1904,15 +1925,12 @@ function StrategySection({
                     ...thStyle,
                     textAlign: "center",
                     whiteSpace: "nowrap",
-                    minWidth: ROUND_TABLE_DAY_MIN_WIDTH,
+                    minWidth: "var(--trade-table-day-width)",
                     ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
                     ...cycleEndStyle(day),
                   }}
                 >
-                  {Number(day.slice(5, 7))}월 {Number(day.slice(8, 10))}일({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]}){" "}
-                  <span style={{ color: signColor(view.trade_day_change_pcts[day]) }}>
-                    {formatSigned(view.trade_day_change_pcts[day])}
-                  </span>
+                  <TradeDayHeading day={day} changePct={view.trade_day_change_pcts[day]} />
                 </th>
               ))}
             </tr>
@@ -1940,8 +1958,8 @@ function StrategySection({
                       style={{
                         ...tdStyle,
                         textAlign: "center",
-                        paddingLeft: isFirst ? 8 : 2,
-                        paddingRight: isLast ? 8 : 2,
+                        paddingLeft: isFirst ? "var(--trade-table-cell-padding)" : "var(--trade-table-slot-padding)",
+                        paddingRight: isLast ? "var(--trade-table-cell-padding)" : "var(--trade-table-slot-padding)",
                         ...(isLast ? cycleEndStyle(day) : null),
                       }}
                     >
@@ -1992,10 +2010,10 @@ function StrategySection({
                     <td style={{ ...tdStyle, ...stickyCell(4) }}>
                       {row.held ? (
                         <>
-                          <span style={{ display: "inline-flex", alignItems: "baseline", gap: 6, whiteSpace: "nowrap" }}>
+                          <span className="strategyTradeFillPrice">
                             <b>{formatPrice(row.fill_price, currency)}</b>
                             {row.bought_on != null && row.source != null ? (
-                              <span style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
+                              <span style={{ color: "var(--text-muted)" }}>
                                 {row.bought_on.slice(5)} · {FILL_SOURCES[row.source].label}
                               </span>
                             ) : null}
