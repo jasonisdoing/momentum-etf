@@ -3,6 +3,8 @@
   --quote-columns: minmax(0, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr);
   width: 100%; min-width: 0;
 }
+/* 국장은 숫자 컬럼만 필요한 폭으로 두고 남는 공간을 종목명에 배분한다. */
+.korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-sm) * 6.5) calc(var(--fs-sm) * 4.5); }
 .hasExtended { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
 .toolbar {
   display: flex;
@@ -44,7 +46,6 @@
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-  font-weight: 700;
   font-weight: 700;
 }
 .iconButton, .editButton, .actions button, .renameButton {

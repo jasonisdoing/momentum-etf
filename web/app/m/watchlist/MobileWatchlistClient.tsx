@@ -183,7 +183,7 @@ export function MobileWatchlistClient() {
     {error ? <p role="alert" className={styles.formError}>{error} {!ready ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
     {quoteError && quotesReady ? <p role="status" className={styles.notice}>{quoteError} {updatedAt ? "마지막 조회 가격을 표시합니다." : ""}</p> : null}
     <fieldset hidden={loading} disabled={loading || saving || !ready} className={styles.editor}>
-    <div className={`${styles.watchlist} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
+    <div className={`${styles.watchlist} ${country === "kor" ? styles.korean : ""} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
