@@ -182,14 +182,14 @@ export function MobileWatchlistClient() {
             onClick={() => setSelectedId(list.id)}>{list.name}</button>)}
         </nav>
         <PwaInstallButton />
-        <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}><IconPlus size={21} /></button>
+        {editing ? <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}><IconPlus size={21} /></button> : null}
         {selected ? <button type="button" className={styles.editButton} aria-pressed={editing} onClick={() => setEditing((current) => !current)}>{editing ? "완료" : "편집"}</button> : null}
       </div>
       {!selected ? <div className={styles.emptyState}>
         <p>자주 보는 종목을 관심목록으로 모아보세요.</p>
         <button type="button" className="btn btn-primary" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "" }); }}>관심목록 추가</button>
       </div> : <>
-        {editing || stockCount === 0 ? <div className={styles.actions}>
+        {editing ? <div className={styles.actions}>
           <button type="button" onClick={() => addStock(null)}><IconPlus size={16} /> 항목</button>
           <button type="button" onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: null, name: "" }); }}><IconPlus size={16} /> 소그룹</button>
           <span className={styles.count}>{stockCount}종목</span>
@@ -213,7 +213,7 @@ export function MobileWatchlistClient() {
             {editing ? <OrderControls label={group.name} index={index} count={selected.groups.length}
               onMove={(direction) => updateList((list) => ({ ...list, groups: moveItem(list.groups, index, direction) }))}
               onDelete={() => setRemoval({ title: "소그룹 삭제", description: `${group.name} 그룹과 그 안의 종목 ${group.stocks.length}개를 삭제합니다.`, remove: () => updateList((list) => ({ ...list, groups: list.groups.filter((item) => item.id !== group.id) })) })} /> : null}
-            <button type="button" className={styles.iconButton} aria-label={`${group.name}에 종목 추가`} onClick={() => addStock(group.id)}><IconPlus size={18} /></button>
+            {editing ? <button type="button" className={styles.iconButton} aria-label={`${group.name}에 종목 추가`} onClick={() => addStock(group.id)}><IconPlus size={18} /></button> : null}
           </div>
           {renderStocks(group.stocks, group.id)}
           {group.stocks.length === 0 ? <p className={styles.groupEmpty}>종목을 추가하세요.</p> : null}
