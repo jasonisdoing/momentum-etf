@@ -671,10 +671,9 @@ def _read_queue_averages() -> dict[str, dict[str, float]]:
 
     # 서버 쪽에서 잡·지표별로 묶어 평균만 받는다 — 잡마다 따로 조회하면 왕복이 수십 번이다.
     is_local = {"$regexMatch": {"input": {"$ifNull": ["$app_type", ""]}, "regex": "^local$", "options": "i"}}
-    # 실패한 실행은 중간에 끊긴 시간이라 실행시간 평균에 넣지 않는다.
-    finished_ok = {"$and": [{"$ne": ["$ended_at", None]}, {"$in": [{"$ifNull": ["$exit_code", 0]}, [0]]}]}
+    # 성공(`status == "done"`, `exit_code == 0`)으로 끝난 실행만 대기시간·실행시간 통계에 넣는다.
     pipeline: list[dict[str, Any]] = [
-        {"$match": {"started_at": {"$ne": None}}},
+        {"$match": {"status": "done", "started_at": {"$ne": None}, "ended_at": {"$ne": None}, "exit_code": 0}},
         {
             "$project": {
                 "job": {"$arrayElemAt": [{"$split": ["$job_name", ":"]}, 0]},
@@ -693,13 +692,7 @@ def _read_queue_averages() -> dict[str, dict[str, float]]:
                             },
                             {
                                 "metric": {"$cond": [is_local, "elapsed_local", "elapsed_server"]},
-                                "seconds": {
-                                    "$cond": [
-                                        finished_ok,
-                                        {"$divide": [{"$subtract": ["$ended_at", "$started_at"]}, 1000]},
-                                        None,
-                                    ]
-                                },
+                                "seconds": {"$divide": [{"$subtract": ["$ended_at", "$started_at"]}, 1000]},
                             },
                         ],
                         "cond": {"$ne": ["$$this.seconds", None]},
@@ -730,7 +723,7 @@ def _job_estimate_for_owner(job_key: str, owner: str, averages: dict[str, dict[s
 
 
 def _read_average_job_elapsed_seconds(job_key: str, sample_size: int = AVERAGE_SAMPLE_SIZE) -> float | None:
-    """최근 성공 실행의 평균 소요시간(초)을 반환한다. 성공 로그가 없으면 최근 종료 로그를 사용한다."""
+    """최근 성공 실행의 평균 소요시간(초)을 반환한다. 성공 로그가 없으면 None."""
     log_path = _LOG_DIR / f"{job_key}.log"
     if not log_path.exists():
         return None
@@ -740,25 +733,23 @@ def _read_average_job_elapsed_seconds(job_key: str, sample_size: int = AVERAGE_S
         return None
 
     successful: list[float] = []
-    completed: list[float] = []
     for line in reversed(lines):
         end_match = _RUN_BATCH_END_PATTERN.match(line.strip())
         if not end_match or end_match.group("job") != job_key:
+            continue
+        if end_match.group("status") != "성공":
             continue
         try:
             elapsed = float(end_match.group("elapsed"))
         except (TypeError, ValueError):
             continue
-        completed.append(elapsed)
-        if end_match.group("status") == "성공":
-            successful.append(elapsed)
-            if len(successful) >= sample_size:
-                break
+        successful.append(elapsed)
+        if len(successful) >= sample_size:
+            break
 
-    samples = successful[:sample_size] or completed[:sample_size]
-    if not samples:
+    if not successful:
         return None
-    return sum(samples) / len(samples)
+    return sum(successful) / len(successful)
 
 
 def extract_job_logs_for_run(
