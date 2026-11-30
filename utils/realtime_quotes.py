@@ -855,6 +855,12 @@ def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in
             entry["changeRate"] = (price / base - 1.0) * 100.0
         elif session == AFTERMARKET:
             raise ValueError("토스 미국 애프터마켓 시세의 base(전일 종가)가 유효하지 않습니다.")
+    # 응답의 close가 확정 정규장 가격인 경우에만 정규장 등락률의 원본을 전달한다.
+    if regular_field == "close" and not in_daymarket_gap and local_stamp is not None:
+        previous = _safe_float(item.get("base"))
+        if regular_close is not None and previous is not None and isfinite(previous) and previous > 0:
+            entry["regularChangeRate"] = (regular_close / previous - 1.0) * 100.0
+            entry["regularTradeDate"] = local_stamp.date().isoformat()
     # 거래량·거래대금은 API의 누적값을 전달한다. 세션별 값으로 임의 분리하지 않는다.
     for key, field in (("tradeValue", "value"), ("tradeVolume", "volume"), ("volume", "volume")):
         parsed = _safe_float(item.get(field))

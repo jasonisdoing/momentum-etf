@@ -1,5 +1,9 @@
 /* 미니앱 시세 목록은 큰 제목 없이 짧은 행으로 채운다. */
-.watchlist { width: 100%; min-width: 0; }
+.watchlist {
+  --quote-columns: minmax(0, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr);
+  width: 100%; min-width: 0;
+}
+.hasExtended { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
 .toolbar {
   display: flex;
   align-items: center;
@@ -63,7 +67,7 @@
 .updatedAt { display: block; text-align: right; color: var(--text-muted); font-size: var(--fs-sm); }
 .stockRow, .columnHeader {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) minmax(70px, 0.8fr);
+  grid-template-columns: var(--quote-columns);
   align-items: center;
   gap: 6px;
   border-bottom: 1px solid var(--border-color, #e9ecef);
@@ -72,7 +76,7 @@
 .stockRow { min-height: 32px; }
 .columnHeader { min-height: 26px; color: var(--text-muted); font-size: var(--fs-sm); }
 .columnHeader span:not(:first-child) { text-align: right; }
-.editing .stockRow, .editing .columnHeader { grid-template-columns: minmax(0, 1fr) 90px 68px 108px; }
+.editing .stockRow, .editing .columnHeader { grid-template-columns: var(--quote-columns) 108px; }
 .stockIdentity { min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stockIdentity { min-height: 44px; cursor: pointer; }
 .stockIdentity strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }

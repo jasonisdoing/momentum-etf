@@ -29,6 +29,7 @@ def get_quotes(
         get_realtime_snapshot,
         get_realtime_snapshot_with_max_age,
         get_reference_quote_snapshot,
+        quote_session_changes,
     )
 
     codes = [code.strip() for code in tickers.split(",") if code.strip()]
@@ -44,9 +45,10 @@ def get_quotes(
         snapshot = get_realtime_snapshot_with_max_age(country, stocks, WATCHLIST_QUOTE_REFRESH_SECONDS)
     else:
         snapshot = get_realtime_snapshot(country, stocks)
+    session_changes = quote_session_changes(country, stocks, snapshot) if profile == "watchlist" else None
     if references:
         snapshot = {**snapshot, **get_reference_quote_snapshot(references)}
-    quotes: dict[str, dict[str, float | None]] = {}
+    quotes: dict[str, dict] = {}
     for ticker, entry in (snapshot or {}).items():
         price = (entry or {}).get("nowVal")
         if price is None:
@@ -56,4 +58,9 @@ def get_quotes(
             "price": float(price),
             "change_pct": float(change) if change is not None else None,
         }
-    return {"quotes": quotes}
+        if session_changes is not None and ticker in session_changes["changes"]:
+            quotes[ticker].update(session_changes["changes"][ticker])
+    result = {"quotes": quotes}
+    if session_changes is not None:
+        result.update(session=session_changes["session"], show_extended=session_changes["show_extended"])
+    return result

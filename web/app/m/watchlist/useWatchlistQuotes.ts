@@ -2,15 +2,19 @@
 
 import { useEffect, useState } from "react";
 
-export type WatchQuote = { price: number | null; change_pct: number | null };
+export type WatchQuote = {
+  price: number | null; change_pct: number | null;
+  regular_change_pct?: number | null; extended_change_pct?: number | null; regular_change_pending?: boolean;
+};
 
 /** 표시 가격은 기존 공통 시세 API만 사용하며, 보이는 화면만 갱신한다. */
 export function useWatchlistQuotes(country: string | null, symbols: string, refreshSeconds: number | null) {
   const [quotes, setQuotes] = useState<Record<string, WatchQuote>>({});
+  const [showExtended, setShowExtended] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!country || !symbols || refreshSeconds === null) { setQuotes({}); setUpdatedAt(null); setError(null); return; }
+    if (!country || !symbols || refreshSeconds === null) { setQuotes({}); setShowExtended(false); setUpdatedAt(null); setError(null); return; }
     let active = true;
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -25,7 +29,9 @@ export function useWatchlistQuotes(country: string | null, symbols: string, refr
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? "시세 조회 실패");
         if (!result.quotes || typeof result.quotes !== "object") throw new Error("시세 응답이 올바르지 않습니다.");
+        if (typeof result.show_extended !== "boolean") throw new Error("시세의 거래 세션 정보를 받지 못했습니다.");
         if (active) {
+          setShowExtended(result.show_extended);
           setQuotes(result.quotes); setUpdatedAt(new Date());
           setError(symbols.split(",").some((symbol) => !result.quotes[symbol]) ? "일부 종목의 시세를 받지 못했습니다." : null);
         }
@@ -46,5 +52,5 @@ export function useWatchlistQuotes(country: string | null, symbols: string, refr
     document.addEventListener("visibilitychange", visible);
     return () => { active = false; controller?.abort(); if (timer !== null) clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
   }, [country, symbols, refreshSeconds]);
-  return { quotes, updatedAt, error };
+  return { quotes, showExtended, updatedAt, error };
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from math import isfinite
 from threading import Lock
@@ -29,6 +30,11 @@ logger = get_app_logger()
 # key: "{country}:{ticker}" → {"data": {...}, "fetched_at": dt, "expires_at": dt, "source": str}
 _TICKER_PRICE_CACHE: dict[str, dict[str, Any]] = {}
 _CONFIRMED_CLOSE_CACHE: dict[tuple[str, str], tuple[str, tuple[float | None, float | None], float]] = {}
+# 확정 봉의 등락률은 거래일 단위로 공유하며, 최초 조회가 현재가 응답을 지연시키지 않게 한다.
+_REGULAR_CHANGE_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+_REGULAR_CHANGE_LOCK = Lock()
+_REGULAR_CHANGE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="regular-close")
+
 
 _KOR_ACTIVE_TTL_SECONDS = CACHE_TTL_LIVE
 _AU_ACTIVE_TTL_SECONDS = CACHE_TTL_LIVE
@@ -571,6 +577,111 @@ def quote_daily_change(country: str, ticker: str, entry: dict[str, Any]) -> tupl
         return None, None
     previous = confirmed_close / confirmed_factor
     return previous, (price / previous - 1.0) * 100.0
+
+
+def _load_regular_change(country: str, ticker: str, day: str) -> None:
+    """확정 봉 조회 실패는 미확인 상태로 남기며 다른 가격으로 보정하지 않는다."""
+    try:
+        from utils.market_session import last_closed_session_date
+
+        _, change = get_confirmed_regular_close(country, ticker)
+        if last_closed_session_date(country) != day:
+            change = None
+    except Exception as exc:
+        logger.warning("정규장 등락률 확인 실패 (%s %s): %s", country, ticker, exc)
+        change = None
+    with _REGULAR_CHANGE_LOCK:
+        _REGULAR_CHANGE_CACHE[(country, ticker, day)] = {
+            "change": change,
+            "pending": False,
+            "checked_at": time.monotonic(),
+        }
+
+
+def _regular_change(country: str, ticker: str, day: str, entry: dict[str, Any]) -> tuple[float | None, bool]:
+    """정규장 확정 응답 또는 공통 확정 봉으로 확인한 당일 기준의 등락률만 사용한다."""
+    key = (country, ticker, day)
+    with _REGULAR_CHANGE_LOCK:
+        # 지난 거래일의 계산은 다음 거래일에 재사용하지 않는다.
+        for old in [old for old in _REGULAR_CHANGE_CACHE if old[0] == country and old[2] != day]:
+            del _REGULAR_CHANGE_CACHE[old]
+        if entry.get("regularTradeDate") == day and entry.get("regularChangeRate") is not None:
+            change = float(entry["regularChangeRate"])
+            _REGULAR_CHANGE_CACHE[key] = {"change": change, "pending": False, "checked_at": time.monotonic()}
+            return change, False
+        cached = _REGULAR_CHANGE_CACHE.get(key)
+        if cached and (
+            cached["pending"]
+            or cached["change"] is not None
+            or time.monotonic() - cached["checked_at"] < CACHE_TTL_LIVE
+        ):
+            return cached["change"], cached["pending"]
+        _REGULAR_CHANGE_CACHE[key] = {"change": None, "pending": True, "checked_at": time.monotonic()}
+        _REGULAR_CHANGE_WORKER.submit(_load_regular_change, country, ticker, day)
+    return None, True
+
+
+def _extended_change(country: str, entry: dict[str, Any], session: str, now: datetime) -> float | None:
+    """같은 거래 세션의 유효한 체결 가격만 마지막 정규장 종가와 비교한다."""
+    from utils.market_session import (
+        AFTERMARKET,
+        DAYMARKET,
+        PREMARKET,
+        market_session,
+        market_today,
+        pre_open_trading_day,
+    )
+
+    if session not in (PREMARKET, DAYMARKET, AFTERMARKET) or entry.get("session") != session:
+        return None
+    stamp = entry.get("tradeDateTime")
+    if not stamp:
+        return None
+    try:
+        traded_at = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        price = float(entry["nowVal"])
+        regular = float(entry["lastRegularClose"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    if traded_at.tzinfo is None or not all(isfinite(value) and value > 0 for value in (price, regular)):
+        return None
+    if market_session(country, now=traded_at)["session"] != session:
+        return None
+    trade_day = pre_open_trading_day(country, now=traded_at) or market_today(country, now=traded_at)
+    current_day = pre_open_trading_day(country, now=now) or market_today(country, now=now)
+    if trade_day != current_day:
+        return None
+    return (price / regular - 1.0) * 100.0
+
+
+def quote_session_changes(country: str, tickers: Sequence[str], snapshot: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """시세 API가 공유하는 정규장·확장 등락률과 컬럼 표시 정책."""
+    from utils.market_session import REGULAR, last_closed_session_date, market_session
+
+    country = _normalize_country_code(country)
+    now = datetime.now().astimezone()
+    session = market_session(country, now=now)["session"]
+    show_extended = country == "us" and session != REGULAR
+    changes: dict[str, dict[str, Any]] = {}
+    day = last_closed_session_date(country, now=now) if show_extended else None
+    for ticker in tickers:
+        entry = snapshot.get(ticker)
+        if not entry:
+            continue
+        if not show_extended:
+            changes[ticker] = {
+                "regular_change_pct": entry.get("changeRate"),
+                "extended_change_pct": None,
+                "regular_change_pending": False,
+            }
+            continue
+        regular, pending = _regular_change(country, ticker, day, entry)
+        changes[ticker] = {
+            "regular_change_pct": regular,
+            "extended_change_pct": _extended_change(country, entry, session, now),
+            "regular_change_pending": pending,
+        }
+    return {"session": session, "show_extended": show_extended, "changes": changes}
 
 
 def get_confirmed_regular_close(country: str, ticker: str) -> tuple[float | None, float | None]:

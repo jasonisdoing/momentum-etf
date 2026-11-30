@@ -40,7 +40,7 @@ export function MobileWatchlistClient() {
 
   const stockCount = selected ? selected.stocks.length + selected.groups.reduce((sum, group) => sum + group.stocks.length, 0) : 0;
   const symbols = selected ? [...new Set([...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)].map((stock) => stock.symbol))].sort().join(",") : "";
-  const { quotes, updatedAt, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds);
+  const { quotes, showExtended, updatedAt, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds);
 
   const updateList = (update: (list: Watchlist) => Watchlist) => {
     return changeLists((current) => {
@@ -141,6 +141,8 @@ export function MobileWatchlistClient() {
   const renderStocks = (stocks: WatchStock[], groupId: string | null) => stocks.map((stock, index) => {
     const reference = referenceOptions.find((item) => item.symbol === stock.symbol);
     const label = reference?.name ?? stock.symbol;
+    const quote = quotes[stock.symbol];
+    const change = reference ? quote?.change_pct : quote?.regular_change_pct;
     return (
     <div key={stock.id} className={styles.stockRow}>
       {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={label} onClick={() => {
@@ -150,7 +152,13 @@ export function MobileWatchlistClient() {
       <span className={styles.price}>{reference
         ? formatReferencePrice(quotes[stock.symbol]?.price, reference.price_unit)
         : formatCurrencyPrice(quotes[stock.symbol]?.price, "USD")}</span>
-      <span className={styles.change} style={{ color: signColor(quotes[stock.symbol]?.change_pct) }}>{formatSignedPct(quotes[stock.symbol]?.change_pct)}</span>
+      <span className={styles.change} style={{ color: signColor(change) }}
+        title={!reference && quote?.regular_change_pending ? "정규장 등락률 확인 중" : undefined}>
+        {!reference && quote?.regular_change_pending ? "…" : formatSignedPct(change)}
+      </span>
+      {showExtended ? <span className={styles.change} style={{ color: signColor(quote?.extended_change_pct) }}>
+        {reference ? "" : formatSignedPct(quote?.extended_change_pct)}
+      </span> : null}
       {editing ? <OrderControls label={label} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
         onDelete={() => setRemoval({ title: "항목 삭제", description: `${label}을 관심목록에서 삭제합니다.`, remove: () => {
@@ -165,7 +173,7 @@ export function MobileWatchlistClient() {
     {error ? <p role="alert" className={styles.formError}>{error} {!ready ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError} {updatedAt ? "마지막 조회 가격을 표시합니다." : ""}</p> : null}
     <fieldset disabled={loading || saving || !ready} className={styles.editor}>
-    <div className={`${styles.watchlist} ${editing ? styles.editing : ""}`}>
+    <div className={`${styles.watchlist} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
@@ -185,7 +193,7 @@ export function MobileWatchlistClient() {
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
         {updatedAt ? <span className={styles.updatedAt}>{updatedAt.toLocaleTimeString("ko-KR")} 기준</span> : null}
-        <div className={styles.columnHeader}><span>티커</span><span>현재가</span><span>변동%</span>{editing ? <span>순서·삭제</span> : null}</div>
+        <div className={styles.columnHeader}><span>티커</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editing ? <span>순서·삭제</span> : null}</div>
         {editing ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name }); }}><IconPencil size={15} /> {selected.name}</button>
           <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
