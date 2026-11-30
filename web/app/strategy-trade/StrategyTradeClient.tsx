@@ -17,6 +17,7 @@ import {
 } from "@/lib/grid-cells";
 import type { HoldingsGroup } from "@/lib/holdings-store";
 import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
+import { useFitDensity } from "@/lib/use-fit-one-line";
 import { formatCurrencyPrice, formatPrice } from "@/lib/price-format";
 import { renderStockNameCell } from "@/lib/name-highlight";
 
@@ -1574,14 +1575,19 @@ function useStickyLefts(count: number) {
       observerRef.current = null;
       if (!row) return;
       const measure = () => {
-        const next = Array.from(row.children)
-          .slice(0, count)
-          .map((cell) => (cell as HTMLElement).offsetLeft);
+        let left = 0;
+        const next = Array.from(row.children).slice(0, count).map((cell) => {
+          const offset = left;
+          left += cell.getBoundingClientRect().width;
+          return offset;
+        });
         setLefts((prev) => (prev.length === next.length && prev.every((value, idx) => value === next[idx]) ? prev : next));
       };
       measure();
       observerRef.current = new ResizeObserver(measure);
       observerRef.current.observe(row);
+      // 전체 표 폭이 같아도 고정 컬럼의 폭은 밀도·내용 변경으로 달라질 수 있다.
+      Array.from(row.children).slice(0, count).forEach((cell) => observerRef.current?.observe(cell));
     },
     [count],
   );
@@ -1678,6 +1684,8 @@ type HistorySlot = {
   trades: Record<string, TradeBadge[]>;
 };
 
+const SUMMARY_DENSITIES = ["normal", "compact", "dense"] as const;
+
 /** 요약과 상세는 동일한 회차 위치를 쓰고, 요약에서는 하루 매매 방향만 압축한다. */
 function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
   slots: HistorySlot[];
@@ -1687,9 +1695,12 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
 }) {
   const currency = useTradeCurrency();
   const { headRowRef, stickyCell } = useStickyLefts(4);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  useFitDensity(scrollRef, tableRef, SUMMARY_DENSITIES, [slots, tradeDays, prices, dayChangePcts, currency]);
   return (
-    <div className="strategyTradeHistoryScroll">
-      <table className="strategyTradeSummaryTable">
+    <div ref={scrollRef} className="strategyTradeHistoryScroll">
+      <table ref={tableRef} className="strategyTradeSummaryTable">
         <thead><tr ref={headRowRef}>
           <th style={stickyCell(0)}>회차</th>
           <th style={stickyCell(1)}>가격</th>
@@ -1725,12 +1736,14 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
                   return [`${side}:${source.short}`, { side, source }] as const;
                 })).values()];
                 return <td key={day}>
+                  <div className="strategyTradeSummaryMarks">
                   {marks.map(({ side, source }) => (
                     <span key={`${side}:${source.short}`} className="strategyTradeSummaryMark"
                       title={`${source.label} · ${source.description}`} style={{ color: FILL_COLORS[side] }}>
                       {side === "buy" ? "매수" : "매도"}·{source.short}
                     </span>
                   ))}
+                  </div>
                 </td>;
               })}
             </tr>

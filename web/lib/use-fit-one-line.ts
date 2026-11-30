@@ -68,3 +68,44 @@ export function useFitByPriority(ref: RefObject<HTMLElement | null>, deps: reado
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref, ...deps]);
 }
+
+/** 내용을 숨기지 않고 지정한 표시 밀도를 순서대로 적용해 가용 폭에 맞춘다. */
+export function useFitDensity(
+  containerRef: RefObject<HTMLElement | null>,
+  contentRef: RefObject<HTMLElement | null>,
+  densities: readonly string[],
+  deps: readonly unknown[],
+): void {
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const content = contentRef.current;
+    if (!container || !content) return;
+    let frame: number | null = null;
+    let disposed = false;
+    const compute = () => {
+      for (const density of densities) {
+        content.dataset.fitDensity = density;
+        if (content.getBoundingClientRect().width <= container.clientWidth + 1) break;
+      }
+    };
+    const schedule = () => {
+      if (frame !== null || disposed) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (!disposed) compute();
+      });
+    };
+    compute();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(container);
+    observer.observe(content);
+    document.fonts.addEventListener("loadingdone", schedule);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", schedule);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef, contentRef, densities, ...deps]);
+}

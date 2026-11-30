@@ -5712,6 +5712,10 @@ a {
 }
 
 .strategyTradeSummaryTable {
+  --summary-cell-padding: 6px;
+  --summary-day-min-width: 64px;
+  --summary-marks-width: 14ch;
+  --summary-row-height: 30px;
   width: max-content;
   border-collapse: separate;
   border-spacing: 0;
@@ -5719,18 +5723,34 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.strategyTradeSummaryTable[data-fit-density="compact"],
+.strategyTradeSummaryTable[data-fit-density="dense"] {
+  --summary-cell-padding: 2px;
+  --summary-day-min-width: 56px;
+  --summary-marks-width: 11ch;
+}
+
+.strategyTradeSummaryTable[data-fit-density="dense"] {
+  --summary-cell-padding: 1px;
+  --summary-day-min-width: 48px;
+  --summary-marks-width: 9ch;
+  --summary-row-height: 26px;
+  font-size: calc(var(--fs-sm) * 0.875);
+  line-height: 1.25;
+}
+
 .strategyTradeSummaryTable th,
 .strategyTradeSummaryTable td {
-  height: 30px;
-  padding: 3px 6px;
-  min-width: 64px;
+  height: var(--summary-row-height);
+  padding: 3px var(--summary-cell-padding);
+  min-width: var(--summary-day-min-width);
   white-space: nowrap;
   text-align: center;
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
 .strategyTradeSummaryTable tr > :nth-child(-n+4) {
-  min-width: 100px;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -5740,11 +5760,17 @@ a {
   text-align: right;
 }
 
+.strategyTradeSummaryMarks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px var(--summary-cell-padding);
+  width: max-content;
+  max-width: var(--summary-marks-width);
+  margin-inline: auto;
+}
+
 .strategyTradeSummaryMark {
   display: inline-block;
   font-weight: 700;
-}
-
-.strategyTradeSummaryMark + .strategyTradeSummaryMark {
-  margin-left: 4px;
 }
