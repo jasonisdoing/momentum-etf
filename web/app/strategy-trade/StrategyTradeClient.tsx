@@ -1686,11 +1686,15 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
   dayChangePcts: StrategyView["trade_day_change_pcts"];
 }) {
   const currency = useTradeCurrency();
+  const { headRowRef, stickyCell } = useStickyLefts(4);
   return (
     <div className="strategyTradeHistoryScroll">
       <table className="strategyTradeSummaryTable">
-        <thead><tr>
-          <th>회차</th><th>가격</th>
+        <thead><tr ref={headRowRef}>
+          <th style={stickyCell(0)}>회차</th>
+          <th style={stickyCell(1)}>가격</th>
+          <th style={stickyCell(2)}>체결가</th>
+          <th style={stickyCell(3)}>손익%</th>
           {tradeDays.map((day) => (
             <th key={day} title={day}>
               <div>{day.slice(5).replace("-", "/")}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
@@ -1703,8 +1707,15 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
         <tbody>
           {slots.map(({ position, row, trades }) => (
             <tr key={position}>
-              <th scope="row">{row ? `${row.round}호` : "—"}</th>
-              <td>{formatPrice(prices[String(position)], currency)}</td>
+              <th scope="row" style={stickyCell(0)}>
+                {row ? `${row.round}호` : "—"}
+                {row?.held ? <span style={{ marginLeft: 4 }}><StatusBadge color="var(--tblr-green, #2fb344)" compact>보유</StatusBadge></span> : null}
+              </th>
+              <td style={stickyCell(1)}>{formatPrice(prices[String(position)], currency)}</td>
+              <td style={stickyCell(2)}>{row?.held ? formatPrice(row.fill_price, currency) : "—"}</td>
+              <td style={{ ...stickyCell(3), color: row?.held ? signColor(row.profit_pct) : undefined, fontWeight: 700 }}>
+                {row?.held ? formatSigned(row.profit_pct) : "—"}
+              </td>
               {tradeDays.map((day) => {
                 const badges = trades[day] ?? [];
                 // 같은 날 방향·출처가 같은 체결은 하나로 압축하되 서로 다른 출처는 남긴다.

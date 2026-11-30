@@ -5729,26 +5729,15 @@ a {
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
-.strategyTradeSummaryTable tr > :first-child,
-.strategyTradeSummaryTable tr > :nth-child(2) {
-  position: sticky;
-  z-index: 1;
-  background: var(--panel);
+.strategyTradeSummaryTable tr > :nth-child(-n+4) {
+  min-width: 100px;
   box-sizing: border-box;
 }
 
-.strategyTradeSummaryTable tr > :first-child {
-  left: 0;
-  width: 64px;
-  min-width: 64px;
-  max-width: 64px;
-}
-
-.strategyTradeSummaryTable tr > :nth-child(2) {
-  left: 64px;
-  min-width: 100px;
+.strategyTradeSummaryTable tr > :nth-child(2),
+.strategyTradeSummaryTable tr > :nth-child(3),
+.strategyTradeSummaryTable tr > :nth-child(4) {
   text-align: right;
-  box-shadow: inset -2px 0 0 rgba(148, 163, 184, 0.35);
 }
 
 .strategyTradeSummaryMark {
