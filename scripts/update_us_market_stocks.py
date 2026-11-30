@@ -45,6 +45,7 @@ from utils.index_constituents_loader import (  # noqa: E402
 from utils.index_pool_alert import US_ALERT_COMBINED_TOP, notify_unregistered_market_stocks  # noqa: E402
 from utils.perf_metrics import period_sortino  # noqa: E402
 from utils.us_stock_market_service import load_us_market_companies  # noqa: E402
+from utils.yfinance_guard import download_daily_batched  # noqa: E402
 
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -183,27 +184,6 @@ def _normalize_yfinance_symbol(ticker: str) -> str:
     return str(ticker or "").strip().upper()
 
 
-def _extract_close_frame(downloaded: pd.DataFrame, yf_symbols: list[str]) -> pd.DataFrame:
-    if downloaded.empty:
-        return pd.DataFrame()
-
-    if isinstance(downloaded.columns, pd.MultiIndex):
-        if "Close" not in downloaded.columns.get_level_values(0):
-            return pd.DataFrame()
-        close = downloaded["Close"]
-    else:
-        if "Close" not in downloaded.columns:
-            return pd.DataFrame()
-        close = downloaded[["Close"]]
-        if len(yf_symbols) == 1:
-            close = close.rename(columns={"Close": yf_symbols[0]})
-
-    if isinstance(close, pd.Series):
-        close = close.to_frame()
-    close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
-    return close.sort_index()
-
-
 def _calculate_period_return(clean: pd.Series, latest_price: float, months: int) -> dict[str, Any]:
     target_date = pd.Timestamp(date.today()).normalize() - pd.DateOffset(months=months)
     base_candidates = clean[clean.index >= target_date]
@@ -263,7 +243,16 @@ def _calculate_return_metrics(series: pd.Series) -> dict[str, Any]:
 
 
 def _fetch_stock_meta(tickers: list[str]) -> dict[str, dict[str, Any]]:
-    """yfinance fast_info 와 시계열로 시가총액·거래량·기간 수익률을 배치 조회한다."""
+    """yfinance fast_info 와 공용 저속 시계열로 시가총액·거래량·기간 수익률을 배치 조회한다."""
+    all_yf_symbols = [_normalize_yfinance_symbol(ticker) for ticker in tickers]
+    try:
+        history_frames = download_daily_batched(
+            all_yf_symbols, period="13mo", auto_adjust=True, log_label="미국 개별주"
+        )
+    except Exception as exc:
+        print(f"\n  기간 수익률 배치 조회 실패: {exc}")
+        history_frames = {}
+
     result: dict[str, dict[str, Any]] = {}
     batches = [tickers[i : i + _YFINANCE_BATCH_SIZE] for i in range(0, len(tickers), _YFINANCE_BATCH_SIZE)]
 
@@ -290,26 +279,10 @@ def _fetch_stock_meta(tickers: list[str]) -> dict[str, dict[str, Any]]:
             for ticker in batch:
                 result[ticker] = {"market_cap": None, "volume": None}
 
-        try:
-            history = yf.download(
-                yf_symbols,
-                period="13mo",
-                interval="1d",
-                auto_adjust=True,
-                progress=False,
-                threads=True,
-            )
-            close_frame = _extract_close_frame(history, yf_symbols)
-            for yf_sym, ticker in symbol_to_ticker.items():
-                if close_frame.empty or yf_sym not in close_frame.columns:
-                    return_data = _calculate_return_metrics(pd.Series(dtype=float))
-                else:
-                    return_data = _calculate_return_metrics(close_frame[yf_sym])
-                result.setdefault(ticker, {}).update(return_data)
-        except Exception as exc:
-            print(f"\n  기간 수익률 배치 조회 실패: {exc}")
-            for ticker in batch:
-                result.setdefault(ticker, {}).update(_calculate_return_metrics(pd.Series(dtype=float)))
+        for yf_sym, ticker in symbol_to_ticker.items():
+            frame = history_frames.get(yf_sym)
+            series = frame["Close"] if frame is not None and "Close" in frame else pd.Series(dtype=float)
+            result.setdefault(ticker, {}).update(_calculate_return_metrics(series))
 
         if batch_idx < len(batches) - 1:
             time.sleep(_YFINANCE_BATCH_DELAY)

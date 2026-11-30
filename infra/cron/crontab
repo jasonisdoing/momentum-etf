@@ -30,21 +30,21 @@ APP_DIR=/home/ubuntu/apps/momentum-etf
 35 * * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py cache_refresh_au python scripts/stock_price_cache_updater.py --country au >> logs/cron/cache_refresh_au.log 2>&1
 # 하루 1회 전체 재수집(--full) — 수정주가(배당·분할) 재정렬용. 매시 라인은 증분만 수행한다.
 10 17 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py cache_refresh_full python scripts/stock_price_cache_updater.py --full >> logs/cron/cache_refresh_full.log 2>&1
-# 개장 전 준비(07:30~08:35)는 시세·수집 레인에서 한 번에 하나씩 돈다 — 앞 작업이 끝난 뒤에 다음 시각이 오도록
-# 평균 실행시간(메타 약 10분·미국 ETF 약 11분)보다 간격을 둔다. 매시 20분 가격 캐시 갱신(약 8분)과 겹치는 시각도 피한다.
-40 7 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py reference_meta_updater python scripts/stock_reference_meta_updater.py >> logs/cron/reference_meta_updater.log 2>&1
-55 7 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py price_metrics_updater python scripts/stock_price_metrics_updater.py >> logs/cron/price_metrics_updater.log 2>&1
+# 개장 전 준비(02:00~08:15)는 새벽~아침에 넓게 분산해 yfinance 부하·429 겹침을 피한다.
+# 매시 20분 가격 캐시 갱신과 겹치지 않는 간격으로 배치한다.
+0 4 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py reference_meta_updater python scripts/stock_reference_meta_updater.py >> logs/cron/reference_meta_updater.log 2>&1
+15 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py price_metrics_updater python scripts/stock_price_metrics_updater.py >> logs/cron/price_metrics_updater.log 2>&1
 */10 * * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py data_aggregate python scripts/collect_data.py >> logs/cron/data_aggregate.log 2>&1
 # 10분마다 실행하는 자산 집계가 먼저 큐에 들어가도록 2분 뒤에 등록한다.
 2-52/10 * * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py asset_summary python scripts/slack_asset_summary.py >> logs/cron/asset_summary.log 2>&1
-30 7 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py market_hours_analysis python scripts/analyze_market_hours.py >> logs/cron/market_hours_analysis.log 2>&1
-0 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_stocks python scripts/update_us_market_stocks.py >> logs/cron/us_market_stocks.log 2>&1
-10 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py aus_market_stocks python scripts/update_aus_market_stocks.py >> logs/cron/aus_market_stocks.log 2>&1
+15 6 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py market_hours_analysis python scripts/analyze_market_hours.py >> logs/cron/market_hours_analysis.log 2>&1
+30 6 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_stocks python scripts/update_us_market_stocks.py >> logs/cron/us_market_stocks.log 2>&1
+0 2 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py aus_market_stocks python scripts/update_aus_market_stocks.py >> logs/cron/aus_market_stocks.log 2>&1
 # 한국 지수 구성종목 — 공식 API 가 없어 추종 ETF(KODEX 200 / KODEX 코스닥150) 보유종목을 명단으로 쓴다.
-15 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_market_stocks python scripts/update_kor_market_stocks.py >> logs/cron/kor_market_stocks.log 2>&1
+30 2 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_market_stocks python scripts/update_kor_market_stocks.py >> logs/cron/kor_market_stocks.log 2>&1
 # 한국 배당주 지표 — 위 배치가 적재한 KOSPI200 명단을 유니버스로 읽으므로 반드시 그 뒤에 돈다.
-30 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_dividend_stocks python scripts/update_kor_dividend_stocks.py >> logs/cron/kor_dividend_stocks.log 2>&1
-35 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_etfs python scripts/update_us_market_etfs.py >> logs/cron/us_market_etfs.log 2>&1
+0 3 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_dividend_stocks python scripts/update_kor_dividend_stocks.py >> logs/cron/kor_dividend_stocks.log 2>&1
+20 7 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_etfs python scripts/update_us_market_etfs.py >> logs/cron/us_market_etfs.log 2>&1
 # 시장 추세 알림 — 코스피~미국달러의 추세를 나열하고, 직전 알림과 달라지면 @channel. 미국 마감(05~06시) 뒤 08:00.
 # 월~금이다 — 월요일 아침 알림이 금요일 한국 장 마감과 금요일 밤 미국 장(토요일 새벽 마감)의 변화를 담는다.
 0 8 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py market_trend_notify python scripts/market_trend_notify.py >> logs/cron/market_trend_notify.log 2>&1

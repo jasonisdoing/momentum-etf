@@ -257,17 +257,17 @@ SCHEDULE_ROWS = [
         "command": "python scripts/stock_price_cache_updater.py --full",
         "schedule": {"minutes": [10], "hours": [17], "weekdays": _WEEKDAYS_MON_FRI},
     },
-    # ⑤ 개장 전 준비 — 아침에 한 번, 오래 걸린다(실행 시각 순).
+    # ⑤ 개장 전 준비 — 새벽~아침에 넓게 분산해 yfinance 부하·429 겹침을 피한다.
     {
         "no": 15,
         "key": "market_hours_analysis",
         "group": "개장 전 준비",
         "job": "장 시간 분석",
         "target": "시장 스케줄",
-        # DB 백업(20번)이 07:00 에 도니 겹치지 않게 30분 뒤로 뺀다.
-        "cadence": "평일 07:30 KST",
+        # 미국 마감(06:00) 직후 실행한다.
+        "cadence": "평일 06:15 KST",
         "command": "python scripts/analyze_market_hours.py",
-        "schedule": {"minutes": [30], "hours": [7], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [15], "hours": [6], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 16,
@@ -275,9 +275,9 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "종목 메타 업데이트",
         "target": "이름·상장일·마켓·업종 + ETF holdings·배당",
-        "cadence": "평일 07:40 KST",
+        "cadence": "평일 04:00 KST",
         "command": "python scripts/stock_reference_meta_updater.py",
-        "schedule": {"minutes": [40], "hours": [7], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [0], "hours": [4], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 17,
@@ -285,9 +285,9 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "종목 가격지표 업데이트",
         "target": "거래량·기간수익률·backtest",
-        "cadence": "평일 07:55 KST",
+        "cadence": "평일 08:15 KST",
         "command": "python scripts/stock_price_metrics_updater.py",
-        "schedule": {"minutes": [55], "hours": [7], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [15], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 18,
@@ -295,9 +295,9 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "미국 개별주 업데이트",
         "target": "S&P500, NASDAQ100",
-        "cadence": "평일 08:00 KST",
+        "cadence": "평일 06:30 KST",
         "command": "python scripts/update_us_market_stocks.py",
-        "schedule": {"minutes": [0], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [30], "hours": [6], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 19,
@@ -305,9 +305,9 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "호주 개별주 업데이트",
         "target": "S&P/ASX 200",
-        "cadence": "평일 08:10 KST",
+        "cadence": "평일 02:00 KST",
         "command": "python scripts/update_aus_market_stocks.py",
-        "schedule": {"minutes": [10], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [0], "hours": [2], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 20,
@@ -315,9 +315,9 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "한국 지수 구성종목",
         "target": "KOSPI200 (KODEX 200) · KOSDAQ150 (KODEX 코스닥150)",
-        "cadence": "평일 08:15 KST",
+        "cadence": "평일 02:30 KST",
         "command": "python scripts/update_kor_market_stocks.py",
-        "schedule": {"minutes": [15], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [30], "hours": [2], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 21,
@@ -325,10 +325,10 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "한국 배당주 지표",
         "target": "저장된 KOSPI200 구성종목의 배당·재무 (DART + 네이버)",
-        # 구성종목 배치(08:15) 뒤에 돈다 — 그 명단을 유니버스로 읽는다.
-        "cadence": "평일 08:30 KST",
+        # 구성종목 배치(02:30) 뒤에 돈다 — 그 명단을 유니버스로 읽는다.
+        "cadence": "평일 03:00 KST",
         "command": "python scripts/update_kor_dividend_stocks.py",
-        "schedule": {"minutes": [30], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [0], "hours": [3], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 22,
@@ -336,9 +336,10 @@ SCHEDULE_ROWS = [
         "group": "개장 전 준비",
         "job": "미국 ETF 업데이트",
         "target": "KIS 미국 마스터 → 거래대금 상위 1,000개 수익률",
-        "cadence": "평일 08:35 KST",
+        # DB 백업(07:00) 이후 공용 저속 쓰로틀로 돈다(~22분 소요).
+        "cadence": "평일 07:20 KST",
         "command": "python scripts/update_us_market_etfs.py",
-        "schedule": {"minutes": [35], "hours": [8], "weekdays": _WEEKDAYS_MON_FRI},
+        "schedule": {"minutes": [20], "hours": [7], "weekdays": _WEEKDAYS_MON_FRI},
     },
     {
         "no": 23,

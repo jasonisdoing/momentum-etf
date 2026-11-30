@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+import time
 from io import BytesIO
 from typing import Any
 from zipfile import ZipFile
@@ -27,6 +28,7 @@ from utils.kis_market import BASE_CLOSE_OFFSETS
 from utils.logger import get_app_logger
 from utils.normalization import normalize_exchange_symbol, to_iso_string
 from utils.ttl_cache import TtlCache
+from utils.yfinance_guard import download_daily_batched
 
 logger = get_app_logger()
 
@@ -48,10 +50,8 @@ _BASE_CLOSE_OFFSETS: tuple[tuple[str, pd.DateOffset], ...] = (*BASE_CLOSE_OFFSET
 # 기준일 중 가장 먼 3년 전 종가까지 덮는 일봉 기간(yfinance 가 허용하는 값 중 다음 단계).
 _LONG_DOWNLOAD_PERIOD = "5y"
 _DOLLAR_VOLUME_DAYS = 20  # 거래대금 순위의 평균 일수
-_YF_CHUNK = 100
-_YF_THREADS = 4
+_YF_PHASE_DELAY = 30.0  # 1차·2차 조회 사이 휴식(초)
 _MIN_VALID_ROWS = US_ETF_MARKET_TOP_COUNT // 2
-_MIN_NOFILE_LIMIT = 4096
 
 # PTP(Publicly Traded Partnership) 판정 — 국내 투자자는 **매도 대금 총액의 10%** 가
 # 원천징수돼 사실상 거래 대상이 아니다. 그래서 화면에서 기본으로 뺀다.
@@ -140,55 +140,6 @@ def load_us_security_exchange_map() -> dict[str, str]:
     return {normalize_exchange_symbol(row["ticker"], suffix=""): row["exchange"] for row in load_us_security_master()}
 
 
-def _download_daily(tickers: list[str], period: str, *, session: Any = None) -> dict[str, pd.DataFrame]:
-    """yfinance 일봉을 청크로 받아 티커별 프레임(Close·Volume)으로 돌려준다."""
-    import yfinance as yf
-    from curl_cffi import requests as ccr
-
-    from utils.yfinance_guard import yfinance_lock
-
-    def _run_with(active_session: Any) -> dict[str, pd.DataFrame]:
-        result: dict[str, pd.DataFrame] = {}
-        for start in range(0, len(tickers), _YF_CHUNK):
-            chunk = tickers[start : start + _YF_CHUNK]
-            with yfinance_lock():
-                downloaded = yf.download(
-                    chunk,
-                    period=period,
-                    interval="1d",
-                    auto_adjust=False,
-                    progress=False,
-                    group_by="ticker",
-                    threads=_YF_THREADS,
-                    session=active_session,
-                )
-            if downloaded is None or downloaded.empty:
-                continue
-            for ticker in chunk:
-                if isinstance(downloaded.columns, pd.MultiIndex):
-                    if ticker not in downloaded.columns.get_level_values(0):
-                        continue
-                    frame = downloaded[ticker]
-                elif len(chunk) == 1:
-                    frame = downloaded
-                else:
-                    continue
-                closes = pd.to_numeric(frame.get("Close"), errors="coerce")
-                if closes is None or closes.dropna().empty:
-                    continue
-                result[ticker] = frame
-            logger.info(
-                "[미국 ETF] 일봉 조회 %d/%d (수신 %d)", min(start + _YF_CHUNK, len(tickers)), len(tickers), len(result)
-            )
-        return result
-
-    if session is not None:
-        return _run_with(session)
-    # 청크마다 curl_cffi 세션을 새로 열면 FD·스레드가 누적되므로 호출 단위로 한 번만 열고 닫는다.
-    with ccr.Session(impersonate="chrome") as owned_session:
-        return _run_with(owned_session)
-
-
 def _avg_dollar_volume(frame: pd.DataFrame) -> float | None:
     closes = pd.to_numeric(frame["Close"], errors="coerce")
     volumes = pd.to_numeric(frame.get("Volume"), errors="coerce")
@@ -200,24 +151,8 @@ def _avg_dollar_volume(frame: pd.DataFrame) -> float | None:
     return float(dollar.mean())
 
 
-def _ensure_nofile_limit() -> None:
-    """macOS launchd 기본 FD 한도(256)에서 curl/SQLite 가 막히지 않게 소프트 한도를 올린다."""
-    import resource
-
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if soft >= _MIN_NOFILE_LIMIT:
-        return
-    target = _MIN_NOFILE_LIMIT if hard == resource.RLIM_INFINITY else min(_MIN_NOFILE_LIMIT, hard)
-    if target > soft:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
-        logger.info("[미국 ETF] FD 한도 상향: %d → %d", soft, target)
-
-
 def refresh_us_etf_market_cache() -> int:
     """마스터 + yfinance 로 미국 ETF 목록 캐시를 다시 만든다. 반환: 저장 건수."""
-    from curl_cffi import requests as ccr
-
-    _ensure_nofile_limit()
     db = get_db_connection()
     if db is None:
         raise RuntimeError("MongoDB 연결에 실패했습니다.")
@@ -225,25 +160,28 @@ def refresh_us_etf_market_cache() -> int:
     master_rows = _load_us_etf_master()
     by_ticker = {row["ticker"]: row for row in master_rows}
 
-    with ccr.Session(impersonate="chrome") as session:
-        # 1차: 최근 한 달 일봉으로 거래대금 순위를 매겨 상위 N 을 고른다.
-        frames = _download_daily(list(by_ticker), period="1mo", session=session)
-        ranked = sorted(
-            ((ticker, _avg_dollar_volume(frame)) for ticker, frame in frames.items()),
-            key=lambda item: item[1] or 0.0,
-            reverse=True,
+    # 1차: 최근 한 달 일봉으로 거래대금 순위를 매겨 상위 N 을 고른다.
+    frames = download_daily_batched(list(by_ticker), period="1mo", auto_adjust=False, log_label="미국 ETF")
+    ranked = sorted(
+        ((ticker, _avg_dollar_volume(frame)) for ticker, frame in frames.items()),
+        key=lambda item: item[1] or 0.0,
+        reverse=True,
+    )
+    top = [(t, dv) for t, dv in ranked if dv is not None][:US_ETF_MARKET_TOP_COUNT]
+    logger.info("[미국 ETF] 유니버스 %d → 시세 수신 %d → 상위 %d", len(by_ticker), len(frames), len(top))
+    if len(top) < _MIN_VALID_ROWS:
+        raise RuntimeError(
+            f"미국 ETF 1차 시세(거래대금 상위) 수신 건수가 너무 적습니다({len(top)}/{US_ETF_MARKET_TOP_COUNT}) — 기존 캐시를 유지합니다."
         )
-        top = [(t, dv) for t, dv in ranked if dv is not None][:US_ETF_MARKET_TOP_COUNT]
-        logger.info("[미국 ETF] 유니버스 %d → 시세 수신 %d → 상위 %d", len(by_ticker), len(frames), len(top))
-        if len(top) < _MIN_VALID_ROWS:
-            raise RuntimeError(
-                f"미국 ETF 1차 시세(거래대금 상위) 수신 건수가 너무 적습니다({len(top)}/{US_ETF_MARKET_TOP_COUNT}) — 기존 캐시를 유지합니다."
-            )
 
-        # 2차: 상위 N 만 5년 일봉을 받아 기준종가(1주~3년 전)와 일간 변동을 계산한다.
-        top_tickers = [t for t, _ in top]
-        dollar_volume_by = dict(top)
-        frames_long = _download_daily(top_tickers, period=_LONG_DOWNLOAD_PERIOD, session=session)
+    time.sleep(_YF_PHASE_DELAY)
+
+    # 2차: 상위 N 만 5년 일봉을 받아 기준종가(1주~3년 전)와 일간 변동을 계산한다.
+    top_tickers = [t for t, _ in top]
+    dollar_volume_by = dict(top)
+    frames_long = download_daily_batched(
+        top_tickers, period=_LONG_DOWNLOAD_PERIOD, auto_adjust=False, log_label="미국 ETF"
+    )
 
     today = pd.Timestamp.now(tz="America/New_York").tz_localize(None).normalize()
     base_dates = {suffix: today - offset for suffix, offset in _BASE_CLOSE_OFFSETS}
