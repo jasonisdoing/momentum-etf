@@ -58,6 +58,8 @@ def get_quotes(
             "price": float(price),
             "change_pct": float(change) if change is not None else None,
         }
+        if profile == "watchlist":
+            quotes[ticker]["delay_label"] = entry.get("delay_label")
         if session_changes is not None and ticker in session_changes["changes"]:
             quotes[ticker].update(session_changes["changes"][ticker])
     result = {"quotes": quotes}

@@ -39,24 +39,63 @@ METRIC_WINDOW_MONTHS = 12
 CACHE_TTL_LIVE = 60  # 실시간성 필요 — 시세·설정·목록
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
 # 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
+# 지연 표기는 Yahoo 제공처 안내 기준이다. 분 단위가 확인되지 않은 항목은 지연 여부만 표시한다.
+# https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html
 WATCHLIST_REFERENCE_ITEMS = (
-    {"symbol": "USDKRW", "name": "달러/원 환율", "price_unit": "KRW_RATE", "currency": "USD", "source_symbol": "KRW=X"},
+    {
+        "symbol": "USDKRW",
+        "name": "달러/원 환율",
+        "price_unit": "KRW_RATE",
+        "currency": "USD",
+        "source_symbol": "KRW=X",
+        "delay_label": None,
+    },
     {
         "symbol": "AUDKRW",
         "name": "호주달러/원 환율",
         "price_unit": "KRW_RATE",
         "currency": "AUD",
+        "delay_label": None,
     },
-    {"symbol": "NQ_FUT", "name": "나스닥100 선물", "price_unit": "POINT", "currency": None, "source_symbol": "NQ=F"},
-    {"symbol": "VIX", "name": "VIX 변동성지수", "price_unit": "POINT", "currency": None, "source_symbol": "^VIX"},
-    {"symbol": "USOIL", "name": "WTI 원유선물", "price_unit": "USD", "currency": None, "source_symbol": "CL=F"},
-    {"symbol": "GOLD", "name": "금선물", "price_unit": "USD", "currency": None, "source_symbol": "GC=F"},
+    {
+        "symbol": "NQ_FUT",
+        "name": "나스닥100 선물",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "NQ=F",
+        "delay_label": "10분 지연",
+    },
+    {
+        "symbol": "VIX",
+        "name": "VIX 변동성지수",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "^VIX",
+        "delay_label": "15분 지연",
+    },
+    {
+        "symbol": "USOIL",
+        "name": "WTI 원유선물",
+        "price_unit": "USD",
+        "currency": None,
+        "source_symbol": "CL=F",
+        "delay_label": "지연",
+    },
+    {
+        "symbol": "GOLD",
+        "name": "금선물",
+        "price_unit": "USD",
+        "currency": None,
+        "source_symbol": "GC=F",
+        "delay_label": "지연",
+    },
     {
         "symbol": "DXY",
         "name": "미국 달러 인덱스(DXY)",
         "price_unit": "POINT",
         "currency": None,
         "source_symbol": "DX-Y.NYB",
+        "delay_label": "지연",
     },
 )
 

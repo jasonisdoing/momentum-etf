@@ -253,7 +253,7 @@ def get_yahoo_symbol_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, flo
     return {**cached_result, **fetched_filtered}
 
 
-def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, float | None]]:
+def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
     """관심목록 참고 항목도 기존 공통 환율·지연 선물 시세로 확정한다."""
     from config import WATCHLIST_REFERENCE_ITEMS
 
@@ -272,6 +272,8 @@ def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, 
             row = futures.get(item["source_symbol"])
             if row is not None:
                 result[item["symbol"]] = {"nowVal": row.get("nowVal"), "changeRate": row.get("changeRate")}
+        if item["symbol"] in result:
+            result[item["symbol"]]["delay_label"] = item["delay_label"]
     return result
 
 
