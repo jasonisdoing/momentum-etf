@@ -83,7 +83,7 @@ type Status = {
 type TradeSide = "buy" | "sell" | "arbitrary_buy" | "arbitrary_sell";
 /** 회차 표의 체결 뱃지 — 짝 번호(`pairs`)는 매수는 자기 번호, 매도는 판 매수의 번호다(최근 30일 안 매수만). */
 /** 체결 출처 — 백엔드 `strategy_trade_ledger.SOURCE_*`. */
-type FillSource = "auto" | "approved" | "manual_order" | "api" | "manual";
+type FillSource = "auto" | "confirmed" | "manual_order" | "api" | "hts";
 type TradeBadge = { side: TradeSide; pairs: number[]; source: FillSource; seq?: number; price?: number; shares?: number };
 
 const FILL_LABELS = {
@@ -125,7 +125,7 @@ export type RoundRow = {
   slack_signals: SlackSignal[];
   order_sides: Array<"buy" | "sell">;
   // 활성 API 기록에 없는 증권사 미체결 주문도 새 슬랙 주문을 막는다.
-  manual_orders: Array<{ side: "buy" | "sell"; price: number; quantity: number; source?: "api" | "manual" }>;
+  manual_orders: Array<{ side: "buy" | "sell"; price: number; quantity: number; source?: "api" | "hts" }>;
   is_next: boolean;
 };
 
@@ -501,13 +501,13 @@ function RoundStatus({
 // 매수는 보라, 매도는 주황 — 빨강·파랑은 상승·하락 손익색이라 헷갈리고 초록은 슬랙·주문 표시가 쓴다.
 const FILL_COLORS = { buy: "var(--tblr-purple, #ae3ec9)", sell: "var(--tblr-orange, #f76707)" } as const;
 
-// AUTO 자동 주문 · APPROVED 자동 신호를 사람이 승인 · MANUAL 화면에서 확인 후 바로 주문(회차 주문·API 주문 모달) · MTS 앱 기록 없는 직접 주문.
-const FILL_SOURCE_WORDS: Record<FillSource, string> = {
-  auto: "AUTO",
-  approved: "APPROVED",
-  manual_order: "MANUAL",
-  api: "MANUAL",
-  manual: "MTS",
+// 체결 출처의 전체 표기와 요약 약자는 같은 정의를 사용한다.
+const FILL_SOURCES: Record<FillSource, { label: string; short: string; description: string }> = {
+  auto: { label: "AUTO", short: "A", description: "자동 주문" },
+  confirmed: { label: "CONFIRMED", short: "C", description: "사람 확인 후 주문" },
+  manual_order: { label: "MANUAL", short: "M", description: "화면에서 직접 주문" },
+  api: { label: "MANUAL", short: "M", description: "화면에서 직접 주문" },
+  hts: { label: "HTS", short: "H", description: "증권사에서 직접 거래" },
 };
 
 function DailyTradeBadges({ badges }: { badges: TradeBadge[] }) {
@@ -525,7 +525,7 @@ function DailyTradeBadges({ badges }: { badges: TradeBadge[] }) {
         >
           <StatusBadge color={FILL_COLORS[badge.side.endsWith("buy") ? "buy" : "sell"]}>
             {FILL_LABELS[badge.side]}
-            {badge.pairs.join("·")} · {FILL_SOURCE_WORDS[badge.source]}
+            {badge.pairs.join("·")} · {FILL_SOURCES[badge.source].label}
           </StatusBadge>
         </span>
       ))}
@@ -1706,11 +1706,18 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
               <th scope="row">{row ? `${row.round}호` : "—"}</th>
               <td>{formatPrice(prices[String(position)], currency)}</td>
               {tradeDays.map((day) => {
-                const directions = new Set((trades[day] ?? []).map((badge) => badge.side.endsWith("buy") ? "buy" : "sell"));
+                const badges = trades[day] ?? [];
+                // 같은 날 방향·출처가 같은 체결은 하나로 압축하되 서로 다른 출처는 남긴다.
+                const marks = [...new Map(badges.map((badge) => {
+                  const side = badge.side.endsWith("buy") ? "buy" : "sell";
+                  const source = FILL_SOURCES[badge.source];
+                  return [`${side}:${source.short}`, { side, source }] as const;
+                })).values()];
                 return <td key={day}>
-                  {(["buy", "sell"] as const).filter((side) => directions.has(side)).map((side) => (
-                    <span key={side} className="strategyTradeSummaryMark" style={{ color: FILL_COLORS[side] }}>
-                      {side === "buy" ? "매수" : "매도"}
+                  {marks.map(({ side, source }) => (
+                    <span key={`${side}:${source.short}`} className="strategyTradeSummaryMark"
+                      title={`${source.label} · ${source.description}`} style={{ color: FILL_COLORS[side] }}>
+                      {side === "buy" ? "매수" : "매도"}·{source.short}
                     </span>
                   ))}
                 </td>;
@@ -1979,7 +1986,7 @@ function StrategySection({
                             <b>{formatPrice(row.fill_price, currency)}</b>
                             {row.bought_on != null && row.source != null ? (
                               <span style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
-                                {row.bought_on.slice(5)} · {FILL_SOURCE_WORDS[row.source]}
+                                {row.bought_on.slice(5)} · {FILL_SOURCES[row.source].label}
                               </span>
                             ) : null}
                           </span>

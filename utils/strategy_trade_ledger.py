@@ -1,7 +1,7 @@
 """사고팔기 회차 원장 — 증권사 체결을 재생해 보유 회차별 실제 체결가·산 날짜·출처를 구한다.
 
 계좌 평균단가에서 1호가를 거꾸로 계산하지 않는다. 사다리의 1호가는 1호를 실제로 산 체결가이고,
-그 값은 증권사 일별 주문 조회의 체결을 처음부터 재생해 얻는다. 슬랙 신호 주문이든 증권사 앱(MTS)의 수동 주문이든
+그 값은 증권사 일별 주문 조회의 체결을 처음부터 재생해 얻는다. 슬랙 신호 주문이든 증권사 직접 거래의 수동 주문이든
 같은 조회에 나오므로 구분 없이 반영하고, 출처만 우리 주문 기록과 대조해 붙인다.
 
 - 보유 수량은 증권사 잔고(실시간)가 정한다. 재생의 출발점은 둘 중 하나다.
@@ -43,14 +43,14 @@ REALIZED_RECORDED_SINCE = "2026-11-12"
 #: 기간 전 보유(체결가 모름)를 담는 로트의 출처 — 재생 뒤 남아 있으면 확정할 수 없다.
 _SOURCE_UNKNOWN = "unknown"
 
-# 체결 출처 — 화면 표시는 AUTO(auto)·APPROVED(approved)·MANUAL(manual_order·api)·MTS(manual).
+# 체결 출처 — 화면 표시는 AUTO(auto)·CONFIRMED(confirmed)·MANUAL(manual_order·api)·HTS(hts).
 SOURCE_AUTO = "auto"  # 「자동」 켠 전략이 신호와 함께 바로 낸 주문
-SOURCE_APPROVED = "approved"  # 자동 신호를 사람이 승인해 실행한 주문
+SOURCE_CONFIRMED = "confirmed"  # 자동 신호를 사람이 승인해 실행한 주문
 SOURCE_MANUAL_ORDER = "manual_order"  # 화면에서 사용자가 확인한 뒤 바로 실행한 수동 주문
 SOURCE_API = "api"  # 회차 없이 앱의 API 주문 모달로 낸 주문
-SOURCE_MANUAL = "manual"  # 앱 주문 기록이 없는 체결(MTS·HTS 직접 주문)
+SOURCE_HTS = "hts"  # 앱 주문 기록이 없는 체결(증권사 직접 주문)
 #: 신호 스레드로 낸 주문의 출처 — 회차 매도로 본다.
-SIGNAL_SOURCES = (SOURCE_AUTO, SOURCE_APPROVED, SOURCE_MANUAL_ORDER)
+SIGNAL_SOURCES = (SOURCE_AUTO, SOURCE_CONFIRMED, SOURCE_MANUAL_ORDER)
 
 #: 캐시·재생에 필요한 체결 행의 필드.
 _FILL_FIELDS = ("order_no", "ticker", "side_label", "filled_quantity", "average_fill_price")
@@ -167,7 +167,7 @@ def _day_trades(
         if row["ticker"] != ticker:
             continue
         order = sources.get((f"{day:%Y%m%d}", row["order_no"]))
-        source = order[0] if order else SOURCE_MANUAL
+        source = order[0] if order else SOURCE_HTS
         trade = Trade(
             day.isoformat(),
             is_buy(row),
@@ -457,7 +457,7 @@ def _manual_orders(
                 "side": "buy" if is_buy(row) else "sell",
                 "price": row["price"],
                 "quantity": row["unfilled_quantity"],
-                "source": "api" if key in sources else "manual",
+                "source": SOURCE_API if key in sources else SOURCE_HTS,
             }
         )
     return orders

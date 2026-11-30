@@ -45,8 +45,8 @@ from utils.strategy_trade_config import round_buy_quantity
 from utils.strategy_trade_ledger import (
     REGULAR_SELL,
     SOURCE_API,
-    SOURCE_APPROVED,
     SOURCE_AUTO,
+    SOURCE_CONFIRMED,
     SOURCE_MANUAL_ORDER,
     is_buy,
 )
@@ -201,7 +201,7 @@ def _require_no_duplicate(account_id: str, strategy_id: str, side: str) -> None:
 
 
 def _require_no_manual_order(strategy: dict[str, Any], side: str) -> None:
-    """증권사 앱(MTS)에 같은 종목·같은 구분의 미체결 수동 주문이 걸려 있으면 막는다 — 중복 주문을 피하려면 그 주문부터 정리해야 한다."""
+    """증권사에 같은 종목·같은 구분의 미체결 수동 주문이 걸려 있으면 막는다 — 중복 주문을 피하려면 그 주문부터 정리해야 한다."""
     found = [order for order in strategy["manual_orders"] if order["side"] == side]
     if found:
         word = "매도" if side == "sell" else "매수"
@@ -567,7 +567,7 @@ def _record_base(
 
     if slack is not None and round_no is not None:
         _require_current_signal(slack["thread_ts"], account_id, pool, strategy_id, round_no)
-    origin = SOURCE_MANUAL_ORDER if slack and signal_is_manual(slack["thread_ts"]) else SOURCE_APPROVED
+    origin = SOURCE_MANUAL_ORDER if slack and signal_is_manual(slack["thread_ts"]) else SOURCE_CONFIRMED
     return {
         "signal_origin": origin,
         "env": env,
@@ -1182,7 +1182,7 @@ def _fill_source(record: dict[str, Any]) -> str:
         return SOURCE_API
     if (record.get("slack") or {}).get("auto") is True:
         return SOURCE_AUTO
-    return record.get("signal_origin", SOURCE_APPROVED)
+    return record.get("signal_origin", SOURCE_CONFIRMED)
 
 
 def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[str, str]]:

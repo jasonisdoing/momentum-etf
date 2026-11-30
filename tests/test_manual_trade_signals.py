@@ -832,7 +832,7 @@ class ManualOrdersTest(TestCase):
             {"thread_ts": "1"},
         )
         self.assertEqual(orders._fill_source(base), "manual_order")
-        self.assertEqual(orders._fill_source({"round": 1}), "approved")
+        self.assertEqual(orders._fill_source({"round": 1}), "confirmed")
         # 회차 없는 주문은 API 주문 모달, 자동 주문 표시가 있으면 자동이다.
         self.assertEqual(orders._fill_source({"round": None}), "api")
         self.assertEqual(orders._fill_source({"round": 1, "slack": {"auto": True}}), "auto")
@@ -918,10 +918,10 @@ class ManualOrdersTest(TestCase):
             }
             for i in range(1, 4)
         ]
-        sources = {("20300102", "2"): ("manual_order", "regular"), ("20300102", "3"): ("approved", "regular")}
+        sources = {("20300102", "2"): ("manual_order", "regular"), ("20300102", "3"): ("confirmed", "regular")}
         with patch("utils.strategy_trade_ledger.is_buy", return_value=True):
             trades = _day_trades(rows, "ETF", datetime(2030, 1, 2).date(), sources)
-        self.assertEqual([t.source for t in trades], ["manual", "manual_order", "approved"])
+        self.assertEqual([t.source for t in trades], ["hts", "manual_order", "confirmed"])
 
 
 class TradeLedgerRecoveryTest(TestCase):
@@ -1026,7 +1026,7 @@ class TradeLedgerRecoveryTest(TestCase):
             with self.assertRaises(ValueError):
                 self.save({"rounds": 5})
         self.collection.update_one.assert_not_called()
-        known = SimpleNamespace(lots=[ledger.Lot(1, 100, "2026-10-21", ledger.SOURCE_MANUAL)] * 3)
+        known = SimpleNamespace(lots=[ledger.Lot(1, 100, "2026-10-21", ledger.SOURCE_HTS)] * 3)
         with patch.object(trade_service, "read_ledgers", return_value={"ETF": known}):
             with self.assertRaises(ValueError):
                 self.save({"rounds": 2})
@@ -1692,7 +1692,7 @@ class TradeHistoryRoundPlacementTest(TestCase):
         self.assertEqual(self.positions_for(view, "buy", 3), [position])
 
     def test_current_holdings_link_even_when_cycle_starts_before_history(self):
-        initial = [ledger.Lot(5, price, "2026-09-01", ledger.SOURCE_MANUAL) for price in (100, 96)]
+        initial = [ledger.Lot(5, price, "2026-09-01", ledger.SOURCE_HTS) for price in (100, 96)]
         view, _ = self.attach([self.buy(90)], initial)
         self.assertEqual(self.positions_for(view, "buy", 1), [3])
 
