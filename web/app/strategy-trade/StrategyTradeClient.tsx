@@ -1512,7 +1512,7 @@ function AccountSettingsCard({
         title={
           selectedConfig ? (
             <>
-              {selectedConfig.name} ({selectedConfig.ticker}) · <strong>{selectedConfig.trigger_pct}% 사고팔기</strong>
+              {selectedConfig.name} ({selectedConfig.ticker}) · <b style={{ fontWeight: 800 }}>{selectedConfig.trigger_pct}% 사고팔기</b>
             </>
           ) : (
             "매매 이력"
