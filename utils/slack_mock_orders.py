@@ -948,7 +948,12 @@ def _withdraw_canceled_follow(record: dict[str, Any], canceled: dict[str, Any]) 
     release_signal_reservation(thread_ts)
     detail = f"취소 주문가 {format_money(record['price'], record['country'])}"
     if withdraw_signal(thread_ts, "follow_limit", detail):
-        forget_signal_log(thread_ts)
+        if record.get("mix_action_key") is not None:
+            from utils.strategy_mix_orders import clear_mix_signal_thread
+
+            clear_mix_signal_thread(record["account_id"], record["ticker"], thread_ts)
+        else:
+            forget_signal_log(thread_ts)
     else:
         _finish(target, canceled)
 
@@ -1005,19 +1010,19 @@ def _cancel(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] 
     return cancelled
 
 
-def _submit_order(target: dict[str, Any]) -> None:
-    """확인된 주문 한 건을 신호 선점 뒤 낸다 — 버튼 확인과 자동 주문이 같이 쓴다. 호출하는 쪽이 같은 계좌·종목을 `signal_lock`으로 예약해야 한다."""
+def _submit_order(target: dict[str, Any]) -> dict[str, Any] | None:
+    """확인된 주문 한 건을 신호 선점 뒤 낸다 — 버튼 확인·자동 주문·화면 수동 주문이 같이 쓴다. 호출하는 쪽이 같은 계좌·종목을 `signal_lock`으로 예약해야 한다."""
     from utils.strategy_trade_threads import finish_order_reservation, reserve_signal_for_order
 
     if target["request"].get("mix_action_key") is not None:
         from utils.strategy_mix_orders import mix_submission_open
 
         if not mix_submission_open(target["request"], target["thread_ts"], target["confirmation_id"]):
-            return
+            return None
     if not reserve_signal_for_order(target["thread_ts"], target["message_ts"]):
-        return
+        return None
     try:
-        _place(target)
+        return _place(target, reraise=bool(target.get("reraise")))
     finally:
         finish_order_reservation(target["thread_ts"])
 

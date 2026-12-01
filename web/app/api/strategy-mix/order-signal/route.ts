@@ -5,8 +5,9 @@ export const dynamic = "force-dynamic";
 const proxy = createFastApiProxy({
   POST: {
     path: "/internal/strategy-mix/order-signal",
-    error: "슬랙 주문 신호를 보내지 못했습니다.",
+    error: "합성 주문을 내지 못했습니다.",
     forwardBody: true,
+    timeoutMs: 120_000,
   },
 });
 

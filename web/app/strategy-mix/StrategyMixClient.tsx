@@ -371,7 +371,7 @@ function ActionGroupList({ groups, signals, onSelect, onManageSignal }: {
                     <span style={{ marginInlineStart: 8 }}>
                       {signal.state === "sent" ? (
                         <SlackSignalBadge
-                          label="슬랙 발송됨"
+                          label="수동주문"
                           compact
                           title="눌러서 주문·정정·취소·회수"
                           onClick={onManageSignal ? () => onManageSignal(item, withdrawKey) : undefined}
@@ -389,7 +389,7 @@ function ActionGroupList({ groups, signals, onSelect, onManageSignal }: {
                         ? { color: "var(--tblr-orange, #f76707)", borderColor: "var(--tblr-orange, #f76707)" }
                         : null),
                     }}
-                      aria-label={`${item.ticker} ${direction} 슬랙 발송`} onClick={() => onSelect(item)}>
+                      aria-label={`${item.ticker} ${direction} 주문`} onClick={() => onSelect(item)}>
                       {direction}
                     </button>
                   ) : null}
@@ -1441,14 +1441,20 @@ export function StrategyMixClient() {
         body: JSON.stringify({ account_id: targetAccount, action_key: item.key, side: item.side, quantity: item.quantity }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "슬랙 주문 신호를 보내지 못했습니다.");
+      if (!response.ok) throw new Error(result.error ?? "합성 주문을 내지 못했습니다.");
       setPositions((current) => current?.account_id === targetAccount
         ? { ...current, order_signals: { ...current.order_signals, [item.key]: result.signal } }
         : current);
-      toast.success(result.already_sent ? "이미 슬랙으로 발송된 신호입니다." : "슬랙 주문 신호를 보냈습니다.");
+      const directionWord = item.side === "sell" ? "매도" : "매수";
+      toast.success(
+        result.already_sent
+          ? "이미 주문이 진행된 신호입니다."
+          : `${directionWord} 주문을 냈습니다. 결과는 Slack 스레드에서도 확인할 수 있습니다.`,
+      );
       setSelectedAction(null);
+      setPositionsReloadKey((key) => key + 1);
     } catch (error) {
-      setSendActionError(error instanceof Error ? error.message : "슬랙 주문 신호를 보내지 못했습니다.");
+      setSendActionError(error instanceof Error ? error.message : "합성 주문을 내지 못했습니다.");
       setPositionsReloadKey((key) => key + 1);
     } finally {
       setSendingAction(false);
@@ -2004,14 +2010,14 @@ export function StrategyMixClient() {
       </div>
       <AppModal
         open={selectedAction !== null}
-        title={`${selectedAction?.item.side === "sell" ? "매도" : "매수"} 슬랙 발송 확인`}
+        title={`${selectedAction?.item.side === "sell" ? "매도" : "매수"} 주문 확인`}
         onClose={() => { if (!sendingAction) setSelectedAction(null); }}
         footer={<div style={{ display: "flex", justifyContent: "flex-end", gap: 8, width: "100%" }}>
           <button type="button" className="btn" disabled={sendingAction} onClick={() => setSelectedAction(null)}>취소</button>
           <button type="button" className="btn btn-primary"
             disabled={sendingAction || selectedAction?.accountId !== accountId}
             onClick={() => void sendSelectedAction()}>
-            {sendingAction ? "발송 중…" : "확인 후 발송"}
+            {sendingAction ? "주문 중…" : "주문 내기"}
           </button>
         </div>}
       >
@@ -2021,7 +2027,7 @@ export function StrategyMixClient() {
             <dt>액션</dt><dd>{selectedAction.item.title} — {selectedAction.item.text}</dd>
             <dt>예상 수량</dt><dd>{selectedAction.item.quantity.toLocaleString()}주</dd>
           </dl>
-          <p>실제 주문 가격과 수량은 Slack에서 최종 확인합니다.</p>
+          <p>확인하면 같은 쪽 1호가 지정가로 바로 주문하고, 미체결 잔량은 최초 주문가 ±1% 범위에서 같은 쪽 1호가를 따라 정정합니다.</p>
           {sendActionError ? (
             <p role="alert" className="mb-0">
               <FormattedAlertMessage message={sendActionError} />

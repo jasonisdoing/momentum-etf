@@ -68,6 +68,7 @@ class MixOrderTest(TestCase):
             patch.object(mix, "can_withdraw_signal", return_value=True),
             patch.object(mix, "mix_positions", return_value=self.positions),
             patch.object(mix, "account_env", return_value="live"),
+            patch.object(slack, "account_env", return_value="live"),
             patch.object(mix, "_require_order_allowed"),
             patch.object(order_store, "order_limit_lock", return_value=nullcontext()),
             patch.object(order_store, "_check_order_allowed"),
@@ -83,22 +84,191 @@ class MixOrderTest(TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_send_uses_common_order_button_without_submitting(self):
-        self.db.find_one.return_value = None
+    def test_send_submits_immediate_order_and_registers_follow(self):
+        stored = {}
+
+        def _find_one(query, *args, **kwargs):
+            if not stored or stored.get("_id") != query.get("_id"):
+                return None
+            for k, v in query.items():
+                if stored.get(k) != v:
+                    return None
+            return dict(stored)
+
+        def _replace_one(query, doc, upsert=False):
+            stored.clear()
+            stored.update(doc)
+
+        def _update_one(query, update):
+            if not _find_one(query):
+                return SimpleNamespace(matched_count=0)
+            stored.update(update.get("$set", {}))
+            for k in update.get("$unset", {}):
+                stored.pop(k, None)
+            return SimpleNamespace(matched_count=1)
+
+        self.db.find_one.side_effect = _find_one
+        self.db.replace_one.side_effect = _replace_one
+        self.db.update_one.side_effect = _update_one
+        placed = {
+            "id": "order1",
+            "strategy_label": "종목",
+            "quantity": 36,
+            "price": 100,
+            "country": "kor",
+            "venue": "KRX",
+            "pair_id": None,
+            "status": "pending",
+        }
         with (
             patch.object(mix, "get_account_settings", return_value={"name": "계좌"}),
             patch.object(mix, "get_slack_channel", return_value="test"),
             patch.object(mix, "send_thread_message", return_value="root") as main,
+            patch.object(mix, "record_signal_thread") as record_thread,
             patch.object(slack, "send_thread_message", return_value="reply") as reply,
             patch.object(mix, "register_signal_thread") as register,
-            patch.object(mix, "submit_order_record") as submit,
+            patch.object(slack, "_update_message"),
+            patch.object(slack, "sync_signal_thread"),
+            patch("utils.strategy_trade_threads.reserve_signal_for_order", return_value=True),
+            patch("utils.strategy_trade_threads.finish_order_reservation"),
+            patch.object(mix, "submit_order_record", return_value=placed) as submit,
         ):
             result = mix.send_mix_order_signal("a1", "action", "buy", 36)
         self.assertFalse(result["already_sent"])
+        self.assertEqual(result["order"]["id"], "order1")
         self.assertIn("합성 오늘의 액션", main.call_args.args[0])
-        self.assertEqual(reply.call_args.args[2], "root")
+        record_thread.assert_called_once()
+        self.assertEqual(record_thread.call_args.args[0], "root")
+        self.assertEqual(record_thread.call_args.args[1][0]["origin"], "manual")
+        self.assertEqual(record_thread.call_args.args[1][0]["round"], None)
+        self.assertEqual(reply.call_args_list[0].args[2], "root")
         self.assertEqual(register.call_args.args[2][0]["request"]["mix_action_key"], "action")
+        submit_record = submit.call_args.args[0]
+        self.assertEqual(submit_record["signal_origin"], mix.SOURCE_MANUAL_ORDER)
+        self.assertEqual(submit_record["mix_action_key"], "action")
+        self.assertNotIn("confirmation_id", stored)
+
+    def test_send_precheck_failure_does_not_open_slack_thread(self):
+        self.db.find_one.return_value = None
+        self.balance["cash"] = 100
+        with (
+            patch.object(mix, "send_thread_message") as main,
+            patch.object(mix, "record_signal_thread") as record_thread,
+            patch.object(mix, "submit_order_record") as submit,
+        ):
+            with self.assertRaisesRegex(BrokerApiError, "예수금"):
+                mix.send_mix_order_signal("a1", "action", "buy", 36)
+        main.assert_not_called()
+        record_thread.assert_not_called()
         submit.assert_not_called()
+
+    def test_mix_auto_follow_1pct_and_pending_cancel_partial_keep(self):
+        base = {
+            "_id": "mix1",
+            "account_id": "a1",
+            "pool": "mix",
+            "strategy_id": "mix",
+            "strategy_label": "종목",
+            "round": None,
+            "mix_action_key": "action",
+            "ticker": "ETF",
+            "country": "kor",
+            "instrument_kind": "etf",
+            "venue": "KRX",
+            "env": "live",
+            "side": "buy",
+            "quantity": 36,
+            "filled_quantity": 0,
+            "average_fill_price": 0,
+            "initial_price": 1000,
+            "price": 1000,
+            "status": "pending",
+            "order_no": "1",
+            "created_at": order_store._now().isoformat(),
+            "signal_origin": mix.SOURCE_MANUAL_ORDER,
+            "slack": {"auto": False, "channel": "test", "message_ts": "reply", "thread_ts": "root"},
+        }
+        # 1) auto_follow_orders 쿼리가 mix 주문 포함 조건($nor)으로 조회된다.
+        self.orders.find.return_value = [base]
+        with patch.object(order_store, "_orders", return_value=self.orders):
+            found = order_store.auto_follow_orders()
+        self.assertEqual(found, [base])
+        query = self.orders.find.call_args.args[0]
+        self.assertEqual(query["$nor"], [{"round": None, "mix_action_key": None}])
+
+        # 2) 매수 ±1%(1010원) 내 정정·초과 미체결 취소·부분체결 유지 + 스레드 회수 정리.
+        record = dict(base)
+        with (
+            patch.object(order_store, "_orders", return_value=self.orders),
+            patch.object(order_store, "_order_strategy", side_effect=AssertionError("합성은 전략뷰를 조회하지 않는다")),
+            patch.object(order_store, "refresh_account_orders"),
+            patch.object(order_store, "_current_order_no", return_value="1"),
+            patch.object(
+                order_store,
+                "_modify_remaining",
+                side_effect=lambda rec, rem, px: {**rec, "price": px, "remaining": rem},
+            ) as modify,
+            patch.object(order_store, "cancel_order", return_value={"message": "취소됨"}) as cancel,
+            patch.object(order_store, "fetch_best_quote") as quote,
+        ):
+            # 1000 -> 1010 (한계 1010원 이내 정정)
+            self.orders.find_one.return_value = dict(record)
+            quote.return_value = {"bid": 1010, "ask": 1015}
+            res = order_store.follow_record("mix1")
+            self.assertEqual(res["follow_action"], "modified")
+            modify.assert_called_once_with(record, 36, 1010)
+
+            # 1020 (1% 초과) + 전량 미체결(pending) -> 취소
+            modify.reset_mock()
+            canceled_doc = {**record, "price": 1010, "status": "canceled", "filled_quantity": 0}
+            self.orders.find_one.side_effect = [
+                {**record, "price": 1010},
+                {**record, "price": 1010},
+                canceled_doc,
+            ]
+            quote.return_value = {"bid": 1020, "ask": 1025}
+            res_cancel = order_store.follow_record("mix1")
+            cancel.assert_called_once()
+            self.assertEqual(res_cancel["follow_action"], "canceled")
+
+            # 부분체결(partial) + 1020(초과) -> 취소하지 않고 한계 1010까지만 정정/유지
+            cancel.reset_mock()
+            partial_doc = {**record, "price": 1000, "status": "partial", "filled_quantity": 10}
+            self.orders.find_one.side_effect = None
+            self.orders.find_one.return_value = partial_doc
+            res_partial = order_store.follow_record("mix1")
+            cancel.assert_not_called()
+            modify.assert_called_once_with(partial_doc, 26, 1010)
+            self.assertEqual(res_partial["follow_action"], "modified")
+
+            # 매도 -1%(990원) 한계 검증: 980원 부분체결은 취소하지 않고 990원으로 정정
+            sell_doc = {
+                **record,
+                "side": "sell",
+                "initial_price": 1000,
+                "price": 1000,
+                "status": "partial",
+                "filled_quantity": 10,
+            }
+            self.orders.find_one.return_value = sell_doc
+            quote.return_value = {"bid": 975, "ask": 980}
+            modify.reset_mock()
+            res_sell_partial = order_store.follow_record("mix1")
+            cancel.assert_not_called()
+            modify.assert_called_once_with(sell_doc, 26, 990)
+            self.assertEqual(res_sell_partial["follow_action"], "modified")
+
+        # 한계 초과 취소 회수 시 합성 신호 기록을 지운다.
+        with (
+            patch.object(slack, "mark_slack_notified"),
+            patch.object(slack, "release_signal_reservation"),
+            patch.object(slack, "withdraw_signal", return_value=True) as withdraw,
+            patch("utils.strategy_trade_notify.forget_signal_log") as forget_log,
+        ):
+            slack._withdraw_canceled_follow(record, {"status": "canceled", "filled_quantity": 0})
+        withdraw.assert_called_once()
+        forget_log.assert_not_called()
+        self.db.delete_one.assert_called_once_with({"_id": {"account_id": "a1", "ticker": "ETF"}, "thread_ts": "root"})
 
     def test_duplicate_and_unconfirmed_signal_do_not_send(self):
         with patch.object(mix, "send_thread_message") as send:

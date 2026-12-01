@@ -75,6 +75,8 @@ ACTIVE_STATUSES = ("submitting", "pending", "partial")
 FINISHED_STATUSES = ("filled", "canceled", "rejected", "expired")
 #: 전송 결과를 모른 채 이 시간이 지난 기록은 거부로 정리한다.
 _SUBMIT_TIMEOUT_SECONDS = 120
+#: 합성 신호 주문의 따라가기 정정 한계(%) — 최초 주문가 기준 매수 +1% / 매도 -1%.
+MIX_FOLLOW_LIMIT_PCT = 1.0
 
 
 class RoundNotOrderableError(BrokerApiError):
@@ -736,29 +738,32 @@ def _modify_remaining(record: dict[str, Any], quantity: int, price: int | float)
 
 
 def auto_follow_orders() -> list[dict[str, Any]]:
-    """같은 쪽 1호가를 따라 정정할 대상 — 증권사가 접수한 자동·화면 수동 신호 주문 중 대기·부분체결 건."""
+    """같은 쪽 1호가를 따라 정정할 대상 — 증권사가 접수한 자동·화면 수동·합성 신호 주문 중 대기·부분체결 건."""
     return list(
         _orders().find(
             {
                 "$or": [{"slack.auto": True}, {"signal_origin": SOURCE_MANUAL_ORDER}],
+                "$nor": [{"round": None, "mix_action_key": None}],
                 "slack": {"$ne": None},
                 "status": {"$in": ["pending", "partial"]},
                 "order_no": {"$ne": None},
-                "round": {"$ne": None},
             }
         )
     )
 
 
 def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float:
-    """따라가기 한계 — 자동·화면 수동 모두 최초 접수 가격 기준 설정 간격의 20%까지다."""
+    """따라가기 한계 — 사고팔기 자동·수동은 최초 접수 가격 ± 설정 간격의 20%, 합성은 ±1.0%다."""
     initial = float(record["initial_price"] if record.get("initial_price") is not None else record["price"])
-    distance = initial * (float(strategy["config"]["trigger_pct"]) / 100.0) * WITHDRAWAL_GAP_FRACTION
+    if record.get("mix_action_key") is not None:
+        distance = initial * (MIX_FOLLOW_LIMIT_PCT / 100.0)
+    else:
+        distance = initial * (float(strategy["config"]["trigger_pct"]) / 100.0) * WITHDRAWAL_GAP_FRACTION
     return round(initial + distance if record["side"] == "buy" else initial - distance, 6)
 
 
 def follow_record(order_id: Any) -> dict[str, Any] | None:
-    """자동·화면 수동 주문의 잔량을 같은 쪽 1호가로 따라 정정하고, 전량 미체결 상태로 한계를 넘으면 취소한다.
+    """자동·화면 수동·합성 주문의 잔량을 같은 쪽 1호가로 따라 정정하고, 전량 미체결 상태로 한계를 넘으면 취소한다.
 
     시장 쪽으로 움직일 때만 정정하며(같은 가격 정정은 대기 순서만 잃는다), 부분 체결된 주문은 취소하지 않고
     한계 가격까지만 유지·정정한다.
@@ -767,7 +772,15 @@ def follow_record(order_id: Any) -> dict[str, Any] | None:
     record = orders.find_one({"_id": order_id})
     if record is None or record["status"] not in ("pending", "partial"):
         return None
-    strategy = _order_strategy(record["account_id"], record["pool"], record["strategy_id"], fresh=False)
+    if record.get("mix_action_key") is not None:
+        strategy = {
+            "country": record["country"],
+            "instrument_kind": record["instrument_kind"],
+            "ticker": record["ticker"],
+            "label": record["strategy_label"],
+        }
+    else:
+        strategy = _order_strategy(record["account_id"], record["pool"], record["strategy_id"], fresh=False)
     require_order_session(strategy, now=_now())
     buy = record["side"] == "buy"
     quote = fetch_best_quote(record["account_id"], record["ticker"], record["venue"])

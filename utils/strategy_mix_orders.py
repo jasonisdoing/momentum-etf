@@ -12,6 +12,7 @@ from utils.db_manager import get_db_connection
 from utils.settings_loader import get_account_settings, get_slack_channel
 from utils.strategy_mix_notify import format_action_message
 from utils.strategy_mix_positions import mix_positions
+from utils.strategy_trade_ledger import SOURCE_MANUAL_ORDER
 from utils.strategy_trade_market import broker_order_date
 from utils.strategy_trade_orders import (
     ACTIVE_STATUSES,
@@ -26,7 +27,7 @@ from utils.strategy_trade_orders import (
     submit_order_record,
 )
 from utils.strategy_trade_signal_lock import signal_lock
-from utils.strategy_trade_threads import can_withdraw_signal, send_thread_message, withdraw_signal
+from utils.strategy_trade_threads import can_withdraw_signal, record_signal_thread, send_thread_message, withdraw_signal
 from utils.ticker_resolver import resolve_ticker_meta
 
 COLLECTION = "strategy_mix_order_signals"
@@ -113,6 +114,11 @@ def close_mix_signal(request: dict, thread_ts: str) -> None:
         {"_id": _signal_id(request["account_id"], request["ticker"]), "thread_ts": thread_ts},
         {"$set": {"state": "closed"}},
     )
+
+
+def clear_mix_signal_thread(account_id: str, ticker: str, thread_ts: str) -> None:
+    """따라가기 한계 초과 등으로 회수된 합성 스레드의 발송 기록을 지워 새 주문을 허용한다."""
+    _signals().delete_one({"_id": _signal_id(account_id, ticker), "thread_ts": thread_ts})
 
 
 def _current_signal(request: dict, thread_ts: str) -> None:
@@ -205,14 +211,14 @@ def send_mix_order_signal(account_id: str, action_key: str, side: str, quantity:
 
 
 def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity: int) -> dict:
-    from utils.slack_mock_orders import send_order_request
+    from utils.slack_mock_orders import _submit_order, send_order_request
 
     positions, group, item = _current_action(account_id, action_key)
     if item["side"] != side or item["quantity"] != quantity:
         raise BrokerApiError("합성 액션이 바뀌었습니다. 새로 불러온 뒤 확인하세요.")
     env = _require_live_account(account_id)
     ticker, country = item["ticker"], positions["country"]
-    instrument = _mix_order_instrument(account_id, ticker, country)
+    _mix_order_instrument(account_id, ticker, country)
     key = _signal_id(account_id, ticker)
     collection = _signals()
     current = collection.find_one({"_id": key})
@@ -226,8 +232,6 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
         if current["state"] == "sent":
             return {"already_sent": True, "signal": _signal_status(current)}
         raise BrokerApiError("이 신호의 발송 결과를 확인해야 합니다. Slack을 확인하세요.")
-    _require_no_open_order(account_id, ticker, country)
-    _checked_balance(positions, ticker)
     request = {
         "env": env,
         "round": None,
@@ -241,8 +245,9 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
         "rebuy": False,
         "mix_action_key": action_key,
     }
+    # Slack 스레드를 열기 전에 거래 시간·미체결·잔고·1호가·예수금·한도를 먼저 검증한다.
+    precheck_order = _prepare_mix_order(request, positions=positions, item=item)
     account_name = get_account_settings(account_id).get("name") or account_id
-    require_order_session(instrument, now=_now())
     collection.replace_one(
         {"_id": key},
         {
@@ -259,19 +264,59 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
     if not thread_ts:
         raise BrokerApiError("Slack 발송 결과를 확인할 수 없습니다. Slack을 확인하세요.")
     collection.update_one({"_id": key}, {"$set": {"thread_ts": thread_ts}})
+    record_signal_thread(
+        thread_ts,
+        [
+            {
+                "strategy_id": "mix",
+                "account_id": account_id,
+                "ticker": ticker,
+                "name": request["label"],
+                "round": None,
+                "action": side,
+                "origin": "manual",
+            }
+        ],
+    )
+    channel = get_slack_channel()
     message = send_order_request(request, thread_ts)
-    register_signal_thread(get_slack_channel(), thread_ts, [message])
-    collection.update_one({"_id": key}, {"$set": {"state": "sent"}})
-    return {"already_sent": False, "signal": _signal_status({"state": "sent", "thread_ts": thread_ts})}
+    register_signal_thread(channel, thread_ts, [message])
+    confirmation_id = f"web-{uuid4().hex}"
+    collection.update_one(
+        {"_id": key},
+        {"$set": {"state": "sent", "confirmation_id": confirmation_id}},
+    )
+    placed = _submit_order(
+        {
+            "request": message["request"],
+            "channel": channel,
+            "message_ts": message["ts"],
+            "thread_ts": thread_ts,
+            "kind": "order",
+            "confirmed": mix_order_terms(precheck_order),
+            "confirmation_id": confirmation_id,
+            "reraise": True,
+        }
+    )
+    return {
+        "already_sent": False,
+        "signal": _signal_status({"state": "sent", "thread_ts": thread_ts}),
+        "order": placed,
+    }
 
 
-def resolve_mix_order(request: dict[str, Any], thread_ts: str) -> dict:
-    """합성의 최신 지시와 증권사 잔고·호가로 확인창에 표시할 주문을 계산한다."""
-    _current_signal(request, thread_ts)
+def _prepare_mix_order(
+    request: dict[str, Any],
+    *,
+    positions: dict[str, Any] | None = None,
+    item: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """합성의 최신 지시와 증권사 잔고·호가로 주문 예정 내역(종목·수량·1호가)을 계산하고 사전 검증한다."""
     account_id, side, ticker = request["account_id"], request["side"], request["ticker"]
     country = account_country(account_id)
     instrument = _mix_order_instrument(account_id, ticker, country)
-    positions, _, item = _current_action(account_id, request["mix_action_key"])
+    if positions is None or item is None:
+        positions, _, item = _current_action(account_id, request["mix_action_key"])
     if item["side"] != side or item["ticker"] != ticker:
         raise RoundNotOrderableError("합성 액션 방향이 달라졌습니다.", done=False)
     env = _require_live_account(account_id)
@@ -283,7 +328,7 @@ def resolve_mix_order(request: dict[str, Any], thread_ts: str) -> dict:
         }
         return resolve_order_quote(inst, side)
 
-    # 미체결·잔고·호가 조회는 서로 독립적이므로 병렬로 호출해 모달 대기 시간을 줄인다.
+    # 미체결·잔고·호가 조회는 서로 독립적이므로 병렬로 호출해 대기 시간을 줄인다.
     with ThreadPoolExecutor(max_workers=3) as executor:
         open_order_fut = executor.submit(_require_no_open_order, account_id, ticker, country)
         balance_fut = executor.submit(_checked_balance, positions, ticker)
@@ -314,6 +359,12 @@ def resolve_mix_order(request: dict[str, Any], thread_ts: str) -> dict:
         "quote_depth": depth,
         "signal_price": None,
     }
+
+
+def resolve_mix_order(request: dict[str, Any], thread_ts: str) -> dict:
+    """합성의 최신 지시와 증권사 잔고·호가로 확인창에 표시할 주문을 계산한다."""
+    _current_signal(request, thread_ts)
+    return _prepare_mix_order(request)
 
 
 def save_mix_confirmation(request: dict, thread_ts: str, confirmation_id: str) -> None:
@@ -381,7 +432,9 @@ def place_mix_order(request: dict, slack: dict, confirmed: dict, confirmation_id
         raise MixOrderChangedError("이미 사용했거나 이전에 연 확인창입니다. 주문 버튼을 다시 눌러 확인하세요.")
     base = {key: value for key, value in order.items() if key not in ("price", "signal_price", "quote_label")}
     try:
-        placed = submit_order_record({**base, "slack": slack}, request["side"], order["price"])
+        placed = submit_order_record(
+            {**base, "signal_origin": SOURCE_MANUAL_ORDER, "slack": slack}, request["side"], order["price"]
+        )
     except BrokerApiError:
         raise
     except Exception as exc:
