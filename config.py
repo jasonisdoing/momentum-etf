@@ -62,11 +62,12 @@ WATCHLIST_CHART_COUNTRIES = ("us", "kor")
 WATCHLIST_QUOTE_STALE_SECONDS = 30  # 마지막 정상 응답 이후 갱신 지연 표시 기준
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
 # 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
-# 지연 표기는 Yahoo 제공처 안내 기준이다. 폰의 짧은 행에는 지연 여부만 표시한다.
+# 원천은 시세·차트가 공유한다. 토스 실시간 항목은 지연 표기를 하지 않는다.
 # https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html
 WATCHLIST_REFERENCE_ITEMS = (
     {
         "symbol": "USDKRW",
+        "source": "fx",
         "name": "달러/원 환율",
         "price_unit": "KRW_RATE",
         "currency": "USD",
@@ -75,6 +76,7 @@ WATCHLIST_REFERENCE_ITEMS = (
     },
     {
         "symbol": "AUDKRW",
+        "source": "fx",
         "name": "호주달러/원 환율",
         "price_unit": "KRW_RATE",
         "currency": "AUD",
@@ -82,22 +84,29 @@ WATCHLIST_REFERENCE_ITEMS = (
     },
     {
         "symbol": "NQ_FUT",
+        "source": "toss",
         "name": "나스닥100 선물",
         "price_unit": "POINT",
         "currency": None,
-        "source_symbol": "NQ=F",
-        "delay_label": "지연",
+        "source_symbol": "RFU.NQc1",
+        "delay_label": None,
+        "chart_type": "us-s",
+        "timezone": "America/New_York",
     },
     {
         "symbol": "SP500_FUT",
+        "source": "toss",
         "name": "S&P500 선물",
         "price_unit": "POINT",
         "currency": None,
-        "source_symbol": "ES=F",
-        "delay_label": "지연",
+        "source_symbol": "RFU.ESc1",
+        "delay_label": None,
+        "chart_type": "us-s",
+        "timezone": "America/New_York",
     },
     {
         "symbol": "VIX",
+        "source": "yahoo",
         "name": "VIX 변동성지수",
         "price_unit": "POINT",
         "currency": None,
@@ -106,27 +115,45 @@ WATCHLIST_REFERENCE_ITEMS = (
     },
     {
         "symbol": "USOIL",
+        "source": "toss",
         "name": "WTI 원유선물",
         "price_unit": "USD",
         "currency": None,
-        "source_symbol": "CL=F",
-        "delay_label": "지연",
+        "source_symbol": "RFU.CLv1",
+        "delay_label": None,
+        "chart_type": "us-s",
+        "timezone": "America/New_York",
     },
     {
         "symbol": "GOLD",
+        "source": "toss",
         "name": "금선물",
         "price_unit": "USD",
         "currency": None,
-        "source_symbol": "GC=F",
-        "delay_label": "지연",
+        "source_symbol": "RFU.GCv1",
+        "delay_label": None,
+        "chart_type": "us-s",
+        "timezone": "America/New_York",
     },
     {
         "symbol": "DXY",
+        "source": "yahoo",
         "name": "미국 달러 인덱스(DXY)",
         "price_unit": "POINT",
         "currency": None,
         "source_symbol": "DX-Y.NYB",
         "delay_label": "지연",
+    },
+    {
+        "symbol": "BTC_KRW",
+        "source": "toss",
+        "name": "비트코인 (원화)",
+        "price_unit": "KRW",
+        "currency": None,
+        "source_symbol": "VWAP.KRW-BTC",
+        "delay_label": None,
+        "chart_type": "crypto",
+        "timezone": "Asia/Seoul",
     },
 )
 

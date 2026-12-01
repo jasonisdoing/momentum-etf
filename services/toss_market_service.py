@@ -1,6 +1,6 @@
-"""토스증권 차트(c-chart) 연동 서비스.
+"""토스증권 시세·차트(c-chart) 연동 서비스.
 
-/live-24h 의 개별주 카드·미국 가격 캐시 보강용. 비공식 API 이므로 스키마 변경에 취약하다
+/live-24h 의 개별주 카드·미국 가격 캐시 보강·관심목록 참고 시세용. 비공식 API 이므로 스키마 변경에 취약하다
 — 실패 시 예외를 그대로 올리고, 호출부가 카드 단위로 격리 처리한다.
 
     - 캔들: wts-info-api /api/v2/c-chart/us-s/{code}/{interval}?count=N
@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from typing import Any
 
 from config import TOSS_INVEST_API_BASE_URL
@@ -60,8 +61,8 @@ def fetch_toss_stock_candles(
     interval: str,
     count: int,
 ) -> list[dict[str, float]]:
-    """토스 국내·미국 주식 c-chart 캔들을 과거→최신 순으로 반환한다."""
-    if securities_type not in {"kr-s", "us-s"}:
+    """토스 주식·지수·암호화폐 캔들을 과거→최신 순으로 반환한다."""
+    if securities_type not in {"kr-s", "us-s", "crypto"}:
         raise ValueError(f"지원하지 않는 토스 증권 유형입니다: {securities_type}")
     url = f"{TOSS_INVEST_API_BASE_URL}/api/v1/c-chart/{securities_type}/{code}/{interval}"
     resp = toss_request("GET", url, params={"count": int(count)}, timeout=8)
@@ -115,3 +116,19 @@ def fetch_toss_us_daily_ohlcv(code: str, count: int = 60) -> list[dict[str, floa
         except (KeyError, TypeError, ValueError):
             continue
     return candles
+
+
+def fetch_toss_index_quote(code: str) -> dict[str, float]:
+    """토스 지수 응답의 현재가·같은 응답 기준가를 공통 시세 필드로 변환한다."""
+    response = toss_request("GET", f"{TOSS_INVEST_API_BASE_URL}/api/v1/index-prices/{code}", timeout=8)
+    response.raise_for_status()
+    row = response.json().get("result")
+    if not isinstance(row, dict):
+        raise ValueError(f"{code} 토스 시세 응답이 없습니다.")
+    values = {}
+    for source, target in (("close", "nowVal"), ("base", "prevClose")):
+        value = row.get(source)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
+            raise ValueError(f"{code} 토스 시세의 {source} 값이 올바르지 않습니다.")
+        values[target] = float(value)
+    return values

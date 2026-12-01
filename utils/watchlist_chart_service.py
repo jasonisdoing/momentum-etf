@@ -53,11 +53,28 @@ def _load_reference_chart(symbol: str) -> dict:
     from services.price_service import reference_quote_source_symbol
     from utils.yfinance_guard import yfinance_lock
 
-    with yfinance_lock():
-        bars = yf.Ticker(reference_quote_source_symbol(symbol)).history(
-            period="2d", interval=f"{_INTERVAL_MINUTES}m", timeout=8
+    item = next(item for item in WATCHLIST_REFERENCE_ITEMS if item["symbol"] == symbol)
+    if item["source"] == "toss":
+        import pandas as pd
+
+        candles = fetch_toss_stock_candles(
+            reference_quote_source_symbol(symbol),
+            securities_type=item["chart_type"],
+            interval=f"min:{_INTERVAL_MINUTES}",
+            count=97,
         )
-    close = bars["Close"].dropna() if not bars.empty else None
+        close = pd.Series(
+            [candle["c"] for candle in candles],
+            index=pd.to_datetime([candle["t"] for candle in candles], unit="ms", utc=True).tz_convert(item["timezone"]),
+        )
+    elif item["source"] in {"fx", "yahoo"}:
+        with yfinance_lock():
+            bars = yf.Ticker(reference_quote_source_symbol(symbol)).history(
+                period="2d", interval=f"{_INTERVAL_MINUTES}m", timeout=8
+            )
+        close = bars["Close"].dropna() if not bars.empty else None
+    else:
+        raise ValueError(f"지원하지 않는 참고 시세 원천입니다: {item['source']}")
     if close is None or close.empty or close.index.tz is None:
         raise ValueError("시간대가 있는 매크로 차트 데이터를 받지 못했습니다.")
     end = close.index.max()

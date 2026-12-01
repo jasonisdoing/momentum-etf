@@ -106,11 +106,12 @@ export function formatCurrencyPrice(value: number | null | undefined, countryOrC
   }).format(value)}원`;
 }
 
-export type ReferencePriceUnit = "KRW_RATE" | "POINT" | "USD";
+export type ReferencePriceUnit = "KRW_RATE" | "KRW" | "POINT" | "USD";
 
-/** 참고 항목은 환율·지수 포인트·달러 가격의 단위를 구분한다. */
+/** 참고 항목은 환율·지수 포인트·원화·달러 가격의 단위를 구분한다. */
 export function formatReferencePrice(value: number | null | undefined, unit: ReferencePriceUnit): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
+  if (unit === "KRW") return formatCurrencyPrice(value, "KRW");
   if (unit === "USD") return formatCurrencyPrice(value, "USD");
   const number = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
   return unit === "KRW_RATE" ? `${number}원` : `${number}pt`;

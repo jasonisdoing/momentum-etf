@@ -8,7 +8,7 @@ from math import isfinite
 from threading import Lock
 from typing import Any
 
-from config import CACHE_TTL_COMPUTE, CACHE_TTL_LIVE, MARKET_SCHEDULES
+from config import CACHE_TTL_COMPUTE, CACHE_TTL_LIVE, MARKET_SCHEDULES, WATCHLIST_QUOTE_REFRESH_SECONDS
 from utils.data_loader import (
     fetch_au_quoteapi_snapshot,
     fetch_naver_etf_inav_snapshot,
@@ -264,30 +264,73 @@ def reference_quote_source_symbol(symbol: str) -> str:
     return _FX_SYMBOL_BY_CODE[item["currency"]] if item["currency"] is not None else item["source_symbol"]
 
 
+def get_toss_index_snapshot(codes: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """실시간 참고 시세도 공통 캐시에서 10초 신선도로 확정한다."""
+    from services.toss_market_service import fetch_toss_index_quote
+
+    result = {}
+    with _SNAPSHOT_LOCKS.setdefault("toss-index", Lock()):
+        for code in codes:
+            key = f"toss-index:{code}"
+            cached = _TICKER_PRICE_CACHE.get(key)
+            now = datetime.now()
+            if (
+                cached
+                and not cached["is_stale"]
+                and (now - cached["fetched_at"]).total_seconds() < WATCHLIST_QUOTE_REFRESH_SECONDS
+            ):
+                result[code] = dict(cached["data"])
+                continue
+            try:
+                row = fetch_toss_index_quote(code)
+                _, row["changeRate"] = quote_daily_change("us", code, row)
+            except Exception as error:
+                if cached is None:
+                    raise
+                logger.warning("토스 참고 시세 갱신 실패로 이전 값을 유지합니다. code=%s error=%s", code, error)
+                cached["is_stale"] = True
+                result[code] = dict(cached["data"])
+                continue
+            now = datetime.now()
+            _TICKER_PRICE_CACHE[key] = {
+                "data": row,
+                "fetched_at": now,
+                "expires_at": now + timedelta(seconds=WATCHLIST_QUOTE_REFRESH_SECONDS),
+                "is_stale": False,
+                "source": "toss_index",
+            }
+            result[code] = dict(row)
+    return result
+
+
 def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
-    """관심목록 참고 항목도 기존 공통 환율·지연 선물 시세로 확정한다."""
+    """설정에 명시한 원천을 공통 시세·캐시 경로로 조회한다."""
     from config import WATCHLIST_REFERENCE_ITEMS
 
     selected = [item for item in WATCHLIST_REFERENCE_ITEMS if item["symbol"] in symbols]
-    currencies = [item["currency"] for item in selected if item["currency"] is not None]
-    yahoo_symbols = [reference_quote_source_symbol(item["symbol"]) for item in selected if item["currency"] is None]
-    rates = get_exchange_rates(currencies) if currencies else {}
-    futures = get_yahoo_symbol_snapshot(yahoo_symbols) if yahoo_symbols else {}
+    currencies = [item["currency"] for item in selected if item["source"] == "fx"]
+    yahoo_codes = [reference_quote_source_symbol(item["symbol"]) for item in selected if item["source"] == "yahoo"]
+    toss_codes = [reference_quote_source_symbol(item["symbol"]) for item in selected if item["source"] == "toss"]
+    snapshots = {
+        "fx": get_exchange_rates(currencies) if currencies else {},
+        "yahoo": get_yahoo_symbol_snapshot(yahoo_codes) if yahoo_codes else {},
+        "toss": get_toss_index_snapshot(toss_codes) if toss_codes else {},
+    }
+    prefixes = {"fx": "fx", "yahoo": "yahoo", "toss": "toss-index"}
     result = {}
     for item in selected:
-        if item["currency"] is not None:
-            row = rates.get(item["currency"])
-            if row is not None:
-                result[item["symbol"]] = {"nowVal": row.get("rate"), "changeRate": row.get("change_pct")}
-        else:
-            row = futures.get(reference_quote_source_symbol(item["symbol"]))
-            if row is not None:
-                result[item["symbol"]] = {"nowVal": row.get("nowVal"), "changeRate": row.get("changeRate")}
-        if item["symbol"] in result:
-            result[item["symbol"]]["delay_label"] = item["delay_label"]
-            cache_key = f"fx:{item['currency']}" if item["currency"] is not None else f"yahoo:{item['source_symbol']}"
-            meta = get_realtime_cache_meta(cache_key)
-            result[item["symbol"]]["refresh_ok"] = meta is not None and meta["is_stale"] is False
+        source = item["source"]
+        code = item["currency"] if source == "fx" else reference_quote_source_symbol(item["symbol"])
+        row = snapshots[source].get(code)
+        if row is None:
+            continue
+        value = {"nowVal": row.get("rate"), "changeRate": row.get("change_pct")} if source == "fx" else dict(row)
+        meta = get_realtime_cache_meta(f"{prefixes[source]}:{code}")
+        result[item["symbol"]] = {
+            **value,
+            "delay_label": item["delay_label"],
+            "refresh_ok": meta is not None and meta["is_stale"] is False,
+        }
     return result
 
 
