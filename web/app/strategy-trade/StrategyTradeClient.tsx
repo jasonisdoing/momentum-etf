@@ -1700,7 +1700,12 @@ type HistorySlot = {
   trades: Record<string, TradeBadge[]>;
 };
 
-const MONTH_DIVIDER = "1px solid rgba(148, 163, 184, 0.35)";
+const MONTH_DIVIDER = "2px solid rgba(148, 163, 184, 0.55)";
+
+const monthEndStyle = (days: string[], idx: number): React.CSSProperties | undefined =>
+  idx < days.length - 1 && days[idx].slice(0, 7) !== days[idx + 1].slice(0, 7)
+    ? { borderRight: MONTH_DIVIDER }
+    : undefined;
 
 type MonthHeaderGroup = { key: string; label: string; colSpan: number };
 
@@ -1797,25 +1802,22 @@ function TradeHistorySummary({
           </tr>
           {hasDayCols ? (
             <tr className="strategyTradeDayRow">
-              {summaryDays.map((day, idx) => {
-                const isMonthEnd = idx < summaryDays.length - 1 && day.slice(0, 7) !== summaryDays[idx + 1].slice(0, 7);
-                return (
-                  <th
-                    key={day}
-                    title={day}
-                    style={{
-                      ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
-                      ...(isMonthEnd ? { borderRight: MONTH_DIVIDER } : null),
-                    }}
-                  >
-                    <TradeDayHeading
-                      day={day}
-                      changePct={dayChangePcts[day]}
-                      dimmed={!tradedDaySet.has(day) && day !== today}
-                    />
-                  </th>
-                );
-              })}
+              {summaryDays.map((day, idx) => (
+                <th
+                  key={day}
+                  title={day}
+                  style={{
+                    ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
+                    ...monthEndStyle(summaryDays, idx),
+                  }}
+                >
+                  <TradeDayHeading
+                    day={day}
+                    changePct={dayChangePcts[day]}
+                    dimmed={!tradedDaySet.has(day) && day !== today}
+                  />
+                </th>
+              ))}
             </tr>
           ) : null}
         </thead>
@@ -1831,8 +1833,8 @@ function TradeHistorySummary({
               <td style={{ ...stickyCell(3), color: row?.held ? signColor(row.profit_pct) : undefined, fontWeight: 700 }}>
                 {row?.held ? formatSigned(row.profit_pct) : "—"}
               </td>
-              {summaryDays.map((day) => (
-                <td key={day}><DailyTradeBadges badges={trades[day] ?? []} /></td>
+              {summaryDays.map((day, idx) => (
+                <td key={day} style={monthEndStyle(summaryDays, idx)}><DailyTradeBadges badges={trades[day] ?? []} /></td>
               ))}
             </tr>
           ))}
@@ -2024,39 +2026,39 @@ function StrategySection({
             </tr>
             {tradeDays.length > 0 ? (
               <tr className="strategyTradeDayRow" style={{ color: "var(--text-muted)" }}>
-                {tradeDays.map((day, idx) => {
-                  const isMonthEnd = idx < tradeDays.length - 1 && day.slice(0, 7) !== tradeDays[idx + 1].slice(0, 7);
-                  return (
-                    <th
-                      key={day}
-                      colSpan={dayColSpan(day)}
-                      title={cycleEnds.has(day) ? `${day} · 보유가 모두 비었습니다(사이클 종료)` : day}
-                      style={{
-                        ...thStyle,
-                        textAlign: "center",
-                        whiteSpace: "nowrap",
-                        minWidth: "var(--trade-table-day-width)",
-                        ...(isMonthEnd ? { borderRight: MONTH_DIVIDER } : null),
-                        ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
-                        ...cycleEndStyle(day),
-                      }}
-                    >
-                      <TradeDayHeading day={day} changePct={view.trade_day_change_pcts[day]} />
-                    </th>
-                  );
-                })}
+                {tradeDays.map((day, idx) => (
+                  <th
+                    key={day}
+                    colSpan={dayColSpan(day)}
+                    title={cycleEnds.has(day) ? `${day} · 보유가 모두 비었습니다(사이클 종료)` : day}
+                    style={{
+                      ...thStyle,
+                      textAlign: "center",
+                      whiteSpace: "nowrap",
+                      minWidth: "var(--trade-table-day-width)",
+                      ...monthEndStyle(tradeDays, idx),
+                      ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
+                      ...cycleEndStyle(day),
+                    }}
+                  >
+                    <TradeDayHeading day={day} changePct={view.trade_day_change_pcts[day]} />
+                  </th>
+                ))}
               </tr>
             ) : null}
           </thead>
           <tbody>
             <RecentPriceRow index={index} columnCount={columnCount} kind="high" />
             {slots.map(({ position, row, trades }, rowIdx) => {
-              const tradeCells = tradeDays.flatMap((day) => {
+              const tradeCells = tradeDays.flatMap((day, idx) => {
                 const slotsForDay = dayTimeSlots.get(day);
                 const dayBadges = trades[day];
                 if (!slotsForDay) {
                   return (
-                    <td key={day} style={{ ...tdStyle, textAlign: "center", ...cycleEndStyle(day) }}>
+                    <td
+                      key={day}
+                      style={{ ...tdStyle, textAlign: "center", ...monthEndStyle(tradeDays, idx), ...cycleEndStyle(day) }}
+                    >
                       {dayBadges ? <DailyTradeBadges badges={dayBadges} /> : null}
                     </td>
                   );
@@ -2073,6 +2075,7 @@ function StrategySection({
                         textAlign: "center",
                         paddingLeft: isFirst ? "var(--trade-table-cell-padding)" : "var(--trade-table-slot-padding)",
                         paddingRight: isLast ? "var(--trade-table-cell-padding)" : "var(--trade-table-slot-padding)",
+                        ...(isLast ? monthEndStyle(tradeDays, idx) : null),
                         ...(isLast ? cycleEndStyle(day) : null),
                       }}
                     >
