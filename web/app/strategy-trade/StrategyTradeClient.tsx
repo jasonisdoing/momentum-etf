@@ -667,7 +667,15 @@ type TradeListRow = DraftRow & {
 
 type TradeUntil =
   | { kind: "entry"; open: boolean; entryAt: string; entryTime: string }
-  | { kind: "pct"; side: "buy" | "sell"; reached: boolean; pct: number; tooltip: string; sortKey: number };
+  | {
+      kind: "range";
+      buyPct: number | null;
+      sellPct: number | null;
+      buyReached: boolean;
+      sellReached: boolean;
+      tooltip: string;
+      sortKey: number;
+    };
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -714,10 +722,7 @@ function formatFirstEntryUntil(
   return { text: `${target.weekday} ${item.entryTime} 매수`, tooltip };
 }
 
-function buildTradeUntil(
-  status: Status | undefined,
-  dailyChangePct: number | null | undefined,
-): TradeUntil | undefined {
+function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
   if (!status) return undefined;
   if (status.waiting_first_entry && status.first_entry_at) {
     return {
@@ -727,8 +732,8 @@ function buildTradeUntil(
       entryTime: status.first_entry_time,
     };
   }
-  const buyPct = status.next_buy_drop_pct;
-  const sellPct = status.next_sell_rise_pct;
+  const buyPct = status.next_buy_drop_pct ?? null;
+  const sellPct = status.next_sell_rise_pct ?? null;
   if (buyPct == null && sellPct == null) return undefined;
   const tooltipParts: string[] = [];
   if (buyPct != null && status.next_round != null) {
@@ -737,24 +742,110 @@ function buildTradeUntil(
   if (sellPct != null && status.next_sell_round != null) {
     tooltipParts.push(`${status.next_sell_round}호 매도 ${formatSigned(sellPct)}`);
   }
-  const tooltip = tooltipParts.join(" / ");
-  if (sellPct != null && sellPct <= 0) {
-    return { kind: "pct", side: "sell", reached: true, pct: sellPct, tooltip, sortKey: -2 };
+  const buyReached = buyPct != null && buyPct >= 0;
+  const sellReached = sellPct != null && sellPct <= 0;
+  const sortKey = sellReached
+    ? -2
+    : buyReached
+      ? -1
+      : Math.min(buyPct == null ? Infinity : Math.abs(buyPct), sellPct == null ? Infinity : Math.abs(sellPct));
+  return {
+    kind: "range",
+    buyPct,
+    sellPct,
+    buyReached,
+    sellReached,
+    tooltip: tooltipParts.join(" / "),
+    sortKey,
+  };
+}
+
+/** 보유 중에는 매수(좌)~매도(우) 구간 안 현재가 위치 게이지를, 미보유 시에는 1호 매수까지 남은 시간을 그린다. */
+function TradeUntilCell({ item, nowMs }: { item: TradeUntil | undefined; nowMs: number }) {
+  if (!item) {
+    return <div style={{ width: "100%", textAlign: "right", color: "var(--text-muted)" }}>-</div>;
   }
-  if (buyPct != null && buyPct >= 0) {
-    return { kind: "pct", side: "buy", reached: true, pct: buyPct, tooltip, sortKey: -1 };
+  if (item.kind === "entry") {
+    const { text } = formatFirstEntryUntil(item, nowMs);
+    return (
+      <div
+        style={{
+          width: "100%",
+          textAlign: "right",
+          color: item.open ? BUY_BADGE_COLOR : "var(--text-muted)",
+          fontWeight: item.open ? 700 : 500,
+        }}
+      >
+        {text}
+      </div>
+    );
   }
-  const showSell =
-    sellPct != null &&
-    (buyPct == null ||
-      (dailyChangePct != null && dailyChangePct !== 0
-        ? dailyChangePct > 0
-        : Math.abs(sellPct) <= Math.abs(buyPct)));
-  if (showSell) {
-    return { kind: "pct", side: "sell", reached: false, pct: sellPct, tooltip, sortKey: Math.abs(sellPct) };
+  const { buyPct, sellPct, buyReached, sellReached } = item;
+  if (buyPct == null || sellPct == null) {
+    const isSell = sellPct != null;
+    const color = isSell ? SELL_BADGE_COLOR : BUY_BADGE_COLOR;
+    const reached = isSell ? sellReached : buyReached;
+    const pct = (isSell ? sellPct : buyPct)!;
+    const text = reached
+      ? (isSell ? "매도 도달" : "매수 도달")
+      : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${isSell ? "매도" : "매수"}`;
+    return <div style={{ width: "100%", textAlign: "right", color, fontWeight: 700 }}>{text}</div>;
   }
-  const pct = buyPct!;
-  return { kind: "pct", side: "buy", reached: false, pct, tooltip, sortKey: Math.abs(pct) };
+  const buyDist = buyReached ? 0 : Math.abs(buyPct);
+  const sellDist = sellReached ? 0 : Math.abs(sellPct);
+  const total = buyDist + sellDist;
+  const ratio = total > 0 ? Math.min(1, Math.max(0, buyDist / total)) : 0.5;
+  const dotColor = ratio <= 0.35 ? BUY_BADGE_COLOR : ratio >= 0.65 ? SELL_BADGE_COLOR : "var(--text-muted)";
+  const buyText = buyReached ? "도달" : `${buyPct.toFixed(1)}%`;
+  const sellText = sellReached ? "도달" : `+${sellPct.toFixed(1)}%`;
+  const labelStyle: React.CSSProperties = { fontSize: "calc(var(--fs-sm) * 0.75)", fontWeight: 500, opacity: 0.85 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 3, width: "100%", height: "100%", lineHeight: 1.1 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: "calc(var(--fs-sm) * 0.85)", fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>
+        <span style={{ color: BUY_BADGE_COLOR }}>
+          <span style={{ ...labelStyle, marginRight: 3 }}>매수</span>
+          {buyText}
+        </span>
+        <span style={{ color: SELL_BADGE_COLOR }}>
+          {sellText}
+          <span style={{ ...labelStyle, marginLeft: 3 }}>매도</span>
+        </span>
+      </div>
+      <div
+        style={{
+          position: "relative",
+          height: 5,
+          borderRadius: 999,
+          background: `linear-gradient(90deg, ${BUY_BADGE_COLOR} 0%, rgba(148,163,184,0.28) 50%, ${SELL_BADGE_COLOR} 100%)`,
+        }}
+      >
+        <span
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: 0,
+            bottom: 0,
+            width: 1,
+            background: "rgba(148,163,184,0.65)",
+          }}
+        />
+        <span
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: `${(ratio * 100).toFixed(1)}%`,
+            width: 9,
+            height: 9,
+            borderRadius: "50%",
+            background: dotColor,
+            border: "1.5px solid var(--panel, #fff)",
+            boxShadow: "0 0 0 1px rgba(15,23,42,0.18)",
+            transform: "translate(-50%, -50%)",
+          }}
+        />
+      </div>
+    </div>
+  );
 }
 
 function sumTradeCounts(
@@ -1046,7 +1137,7 @@ function AccountSettingsCard({
         recentTradeCount: status?.recent_buy_count != null && status?.recent_sell_count != null
           ? { buy: status.recent_buy_count, sell: status.recent_sell_count }
           : undefined,
-        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status, quote?.change_pct),
+        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status),
         memo: memos[row.ticker] ?? "",
         statusRounds: validStrategy ? validStrategy.rounds.filter(hasRoundStatus) : [],
         current_price: price == null ? undefined : String(price),
@@ -1229,44 +1320,6 @@ function AccountSettingsCard({
         } as ColDef<TradeListRow>,
         ...(column.field === "pct"
           ? [
-            {
-              colId: "tradeUntil",
-              headerName: "거래까지",
-              headerTooltip: "보유 중이면 일간(+) 매도·일간(-) 매수·0%일 때 더 가까운 목표까지 남은 %, 보유 0주이면 다음 1호 매수까지 남은 시간",
-              width: 152,
-              type: "rightAligned",
-              valueGetter: ({ data }) => {
-                const item = data?.tradeUntil;
-                if (!item) return null;
-                if (item.kind === "pct") return item.sortKey;
-                if (item.open) return -1;
-                const ms = Date.parse(item.entryAt);
-                return Number.isFinite(ms) ? 10_000 + Math.max(0, (ms - nowMs) / 60_000) : 99_999;
-              },
-              tooltipValueGetter: ({ data }) => {
-                const item = data?.tradeUntil;
-                if (!item) return undefined;
-                return item.kind === "entry" ? formatFirstEntryUntil(item, nowMs).tooltip : item.tooltip;
-              },
-              cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
-                if (!data || data.is_group || node?.rowPinned) return null;
-                const item = data.tradeUntil;
-                if (!item) return <span style={{ color: "var(--text-muted)" }}>-</span>;
-                if (item.kind === "entry") {
-                  const { text } = formatFirstEntryUntil(item, nowMs);
-                  return (
-                    <span style={{ color: item.open ? BUY_BADGE_COLOR : "var(--text-muted)", fontWeight: item.open ? 700 : 500 }}>
-                      {text}
-                    </span>
-                  );
-                }
-                const color = item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR;
-                const text = item.reached
-                  ? (item.side === "sell" ? "매도 도달" : "매수 도달")
-                  : `${formatSigned(item.pct)} ${item.side === "sell" ? "오르면 매도" : "내리면 매수"}`;
-                return <span style={{ color, fontWeight: 700 }}>{text}</span>;
-              },
-            } satisfies ColDef<TradeListRow>,
             tradeCountColumn(
               "todayTradeCount",
               view.country_code === "us" ? "거래(최근24시간)" : "거래(오늘)",
@@ -1282,6 +1335,31 @@ function AccountSettingsCard({
               }),
             } satisfies ColDef<TradeListRow>,
             volatilityColumn<TradeListRow>(),
+            {
+              colId: "tradeUntil",
+              headerName: "거래까지",
+              headerTooltip: "보유 중이면 매수선(좌)~매도선(우) 사이 현재가 위치, 보유 0주이면 다음 1호 매수까지 남은 시간",
+              width: 176,
+              minWidth: 160,
+              cellStyle: { display: "flex", alignItems: "center" },
+              valueGetter: ({ data }) => {
+                const item = data?.tradeUntil;
+                if (!item) return null;
+                if (item.kind === "range") return item.sortKey;
+                if (item.open) return -1;
+                const ms = Date.parse(item.entryAt);
+                return Number.isFinite(ms) ? 10_000 + Math.max(0, (ms - nowMs) / 60_000) : 99_999;
+              },
+              tooltipValueGetter: ({ data }) => {
+                const item = data?.tradeUntil;
+                if (!item) return undefined;
+                return item.kind === "entry" ? formatFirstEntryUntil(item, nowMs).tooltip : item.tooltip;
+              },
+              cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
+                if (!data || data.is_group || node?.rowPinned) return null;
+                return <TradeUntilCell item={data.tradeUntil} nowMs={nowMs} />;
+              },
+            } satisfies ColDef<TradeListRow>,
           ]
           : []),
         // 회차금액 옆 읽기 전용 — 지금 현재가로 그 금액이 몇 주인지.
