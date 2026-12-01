@@ -735,11 +735,12 @@ def _modify_remaining(record: dict[str, Any], quantity: int, price: int | float)
 
 
 def auto_follow_orders() -> list[dict[str, Any]]:
-    """같은 쪽 1호가를 따라 정정할 대상 — 증권사가 접수한 자동 신호 주문 중 대기·부분체결 건."""
+    """같은 쪽 1호가를 따라 정정할 대상 — 증권사가 접수한 자동·화면 수동 신호 주문 중 대기·부분체결 건."""
     return list(
         _orders().find(
             {
-                "slack.auto": True,
+                "$or": [{"slack.auto": True}, {"signal_origin": SOURCE_MANUAL_ORDER}],
+                "slack": {"$ne": None},
                 "status": {"$in": ["pending", "partial"]},
                 "order_no": {"$ne": None},
                 "round": {"$ne": None},

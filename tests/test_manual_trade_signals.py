@@ -897,6 +897,21 @@ class ManualOrdersTest(TestCase):
         first = record("buy", 1, 100)
         self.assertEqual(follow(first, 130, 131)[0]["price"], 130)
 
+    def test_auto_follow_orders_includes_manual_orders_and_excludes_confirmed_or_non_round(self):
+        base = {
+            "account_id": "a1",
+            "status": "pending",
+            "order_no": "1",
+            "round": 1,
+            "slack": {"auto": False, "thread_ts": "1", "message_ts": "2", "channel": "C1"},
+        }
+        self.orders.insert_one({**base, "_id": "auto", "slack": {**base["slack"], "auto": True}})
+        self.orders.insert_one({**base, "_id": "manual", "signal_origin": orders.SOURCE_MANUAL_ORDER})
+        self.orders.insert_one({**base, "_id": "confirmed", "signal_origin": orders.SOURCE_CONFIRMED})
+        self.orders.insert_one({**base, "_id": "api", "signal_origin": orders.SOURCE_MANUAL_ORDER, "round": None})
+        self.orders.insert_one({**base, "_id": "no_slack", "signal_origin": orders.SOURCE_MANUAL_ORDER, "slack": None})
+        self.assertEqual([doc["_id"] for doc in orders.auto_follow_orders()], ["auto", "manual"])
+
     def test_different_account_or_side_can_have_separate_signal(self):
         self.manual()
         entry = self.sent["s1:1-buy"]
