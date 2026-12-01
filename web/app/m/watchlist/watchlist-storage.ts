@@ -4,8 +4,16 @@ export type WatchStock = { id: string; symbol: string; name?: string | null };
 export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
 export type Watchlist = { id: string; name: string; country: string; stocks: WatchStock[]; groups: WatchGroup[] };
 export type ReferenceItem = { symbol: string; name: string; price_unit: ReferencePriceUnit };
-export type WatchlistCountry = { value: string; label: string; emoji: string; input_label: string; placeholder: string; show_extended: boolean };
-export type StoredWatchlists = { lists: Watchlist[]; revision: number; country_options: WatchlistCountry[]; quote_refresh_seconds: number; quote_stale_seconds: number; reference_options: ReferenceItem[] };
+export type PoolOption = { ticker: string; name: string };
+export type WatchlistCountry = {
+  value: string; label: string; emoji: string; input_label: string; placeholder: string;
+  show_extended: boolean; use_pool: boolean;
+};
+export type StoredWatchlists = {
+  lists: Watchlist[]; revision: number; country_options: WatchlistCountry[];
+  quote_refresh_seconds: number; quote_stale_seconds: number;
+  reference_options: ReferenceItem[]; pool_options: Record<string, PoolOption[]>;
+};
 type Payload = { lists: Watchlist[]; revision: number } | null;
 export type WatchlistRequest = (method: "GET" | "PUT", payload: Payload) => Promise<StoredWatchlists>;
 
@@ -19,7 +27,7 @@ export async function requestWatchlists(method: "GET" | "PUT", payload: Payload)
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "관심목록 요청에 실패했습니다.");
-    if (!Number.isInteger(result.quote_stale_seconds) || result.quote_stale_seconds <= 0 || !Array.isArray(result.reference_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || !Array.isArray(result.country_options) || result.country_options.length === 0 || result.lists.some((list: Watchlist) => !result.country_options.some((option: WatchlistCountry) => option.value === list.country && typeof option.show_extended === "boolean")) || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
+    if (!Number.isInteger(result.quote_stale_seconds) || result.quote_stale_seconds <= 0 || !Array.isArray(result.reference_options) || !result.pool_options || typeof result.pool_options !== "object" || Array.isArray(result.pool_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || !Array.isArray(result.country_options) || result.country_options.length === 0 || result.country_options.some((option: WatchlistCountry) => typeof option.show_extended !== "boolean" || typeof option.use_pool !== "boolean") || result.lists.some((list: Watchlist) => !result.country_options.some((option: WatchlistCountry) => option.value === list.country)) || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
       throw new Error("관심목록 응답 형식이 올바르지 않습니다.");
     }
     return result;

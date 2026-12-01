@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
-import { commitWatchlistChange, requestWatchlists, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
+import { commitWatchlistChange, requestWatchlists, type PoolOption, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
 export type { WatchStock, WatchGroup, Watchlist } from "./watchlist-storage";
 
 type WatchlistState = {
@@ -14,6 +14,7 @@ type WatchlistState = {
   refreshSeconds: number | null;
   staleSeconds: number | null;
   referenceOptions: ReferenceItem[];
+  poolOptions: Record<string, PoolOption[]>;
   loading: boolean;
   ready: boolean;
   saving: boolean;
@@ -31,6 +32,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [countryOptions, setCountryOptions] = useState<WatchlistCountry[]>([]);
   const [referenceOptions, setReferenceOptions] = useState<ReferenceItem[]>([]);
+  const [poolOptions, setPoolOptions] = useState<Record<string, PoolOption[]>>({});
   const [staleSeconds, setStaleSeconds] = useState<number | null>(null);
   const [refreshSeconds, setRefreshSeconds] = useState<number | null>(null);
   const stored = useRef<StoredWatchlists | null>(null);
@@ -47,7 +49,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       const data = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
       stored.current = data;
-      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setStaleSeconds(data.quote_stale_seconds); setReferenceOptions(data.reference_options);
+      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setStaleSeconds(data.quote_stale_seconds); setReferenceOptions(data.reference_options); setPoolOptions(data.pool_options);
       let savedId: string | null = null;
       try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
       catch { setError("이 브라우저에서 마지막 선택 목록을 불러올 수 없습니다."); }
@@ -78,7 +80,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     try {
       const data = await commitWatchlistChange(stored.current, update, requestWatchlists);
       stored.current = data;
-      setLists(data.lists);
+      setLists(data.lists); setPoolOptions(data.pool_options);
       return true;
     } catch (error) {
       setError(error instanceof Error ? error.message : "관심목록 저장 실패");
@@ -90,7 +92,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
+  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, poolOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
 }
 
 export function useWatchlists() {

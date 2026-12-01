@@ -39,8 +39,30 @@ METRIC_WINDOW_MONTHS = 12
 CACHE_TTL_LIVE = 60  # 실시간성 필요 — 시세·설정·목록
 # 관심목록 국가 선택지는 저장 검증과 화면이 공유한다.
 WATCHLIST_COUNTRIES = (
-    {"value": "us", "label": "미국", "emoji": "🇺🇸", "input_label": "미국 티커", "placeholder": "VOO / QQQ"},
-    {"value": "kor", "label": "한국", "emoji": "🇰🇷", "input_label": "한국 종목코드", "placeholder": "005930 / 0234N0"},
+    {
+        "value": "us",
+        "label": "미국",
+        "emoji": "🇺🇸",
+        "input_label": "미국 티커",
+        "placeholder": "VOO / QQQ",
+        "use_pool": False,
+    },
+    {
+        "value": "kor",
+        "label": "한국",
+        "emoji": "🇰🇷",
+        "input_label": "한국 종목코드",
+        "placeholder": "005930 / 0234N0",
+        "use_pool": False,
+    },
+    {
+        "value": "au",
+        "label": "호주",
+        "emoji": "🇦🇺",
+        "input_label": "호주 ETF",
+        "placeholder": "티커·이름 검색 (예: VAS, ACDC)",
+        "use_pool": True,
+    },
 )
 WATCHLIST_QUOTE_STALE_SECONDS = 30  # 마지막 정상 응답 이후 갱신 지연 표시 기준
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도

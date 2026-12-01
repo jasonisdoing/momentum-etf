@@ -28,10 +28,11 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, poolOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState<NameDraft | null>(null);
   const [stockDraft, setStockDraft] = useState<StockDraft | null>(null);
+  const [poolQuery, setPoolQuery] = useState("");
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -46,9 +47,25 @@ export function MobileWatchlistClient() {
     return <><span>{emoji || option?.emoji}</span><span>{text}</span></>;
   };
 
-  const stockCount = selected ? selected.stocks.length + selected.groups.reduce((sum, group) => sum + group.stocks.length, 0) : 0;
-  const symbols = selected ? [...new Set([...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)].map((stock) => stock.symbol))].sort().join(",") : "";
+  const allListStocks = selected ? [...selected.stocks, ...selected.groups.flatMap((group) => group.stocks)] : [];
+  const stockCount = allListStocks.length;
+  const symbols = selected ? [...new Set(allListStocks.map((stock) => stock.symbol))].sort().join(",") : "";
   const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null);
+
+  const countryPool = country ? (poolOptions[country] ?? []) : [];
+  const normalizedPoolQuery = poolQuery.trim().toLowerCase();
+  const filteredPool = countryPool.filter((item) => {
+    if (!normalizedPoolQuery) return true;
+    const shortTicker = item.ticker.replace(/^ASX:/, "").toLowerCase();
+    return (
+      shortTicker.includes(normalizedPoolQuery)
+      || item.ticker.toLowerCase().includes(normalizedPoolQuery)
+      || item.name.toLowerCase().includes(normalizedPoolQuery)
+    );
+  });
+  const registeredElsewhere = new Set(
+    allListStocks.filter((item) => item.id !== stockDraft?.stock.id).map((item) => item.symbol),
+  );
 
   const updateList = (update: (list: Watchlist) => Watchlist) => {
     return changeLists((current) => {
@@ -56,9 +73,10 @@ export function MobileWatchlistClient() {
       return current.map((list) => list.id === selectedId ? update(list) : list);
     });
   };
-  const close = () => { if (saving) return; resolveRequest.current?.abort(); resolveRequest.current = null; setResolving(false); setNameDraft(null); setStockDraft(null); setFormError(null); };
+  const close = () => { if (saving) return; resolveRequest.current?.abort(); resolveRequest.current = null; setResolving(false); setNameDraft(null); setStockDraft(null); setPoolQuery(""); setFormError(null); };
   const addStock = (groupId: string | null) => {
     setFormError(null);
+    setPoolQuery("");
     setStockDraft({ kind: "stock", stock: { id: crypto.randomUUID(), symbol: "" }, groupId, originalGroupId: groupId, existing: false });
   };
   const saveName = async (event: FormEvent) => {
@@ -111,7 +129,11 @@ export function MobileWatchlistClient() {
       const response = await fetch(`/api/watchlists/resolve?${query}`, { signal: controller.signal, cache: "no-store" });
       const meta = await response.json();
       if (!response.ok) throw new Error(meta.error ?? "종목코드를 확인하지 못했습니다.");
-      if (meta.country_code !== country || meta.ticker !== stock.symbol) throw new Error("선택한 국가의 종목만 등록할 수 있습니다.");
+      if (meta.country_code !== country || typeof meta.ticker !== "string" || !meta.ticker) throw new Error("선택한 국가의 종목만 등록할 수 있습니다.");
+      stock.symbol = meta.ticker;
+      if (allStocks.some((item) => item.id !== stock.id && item.symbol === stock.symbol)) {
+        throw new Error("이 관심목록에 이미 등록된 항목입니다.");
+      }
       } else if (!referenceOptions.some((item) => item.symbol === stock.symbol)) {
         throw new Error("지원하지 않는 고정 항목입니다.");
       }
@@ -148,17 +170,24 @@ export function MobileWatchlistClient() {
 
   const renderStocks = (stocks: WatchStock[], groupId: string | null) => stocks.map((stock, index) => {
     const reference = referenceOptions.find((item) => item.symbol === stock.symbol);
-    const label = reference ? reference.name : country === "kor" ? (stock.name ?? "종목명 확인 불가") : stock.symbol;
+    const label = reference
+      ? reference.name
+      : country === "kor"
+        ? (stock.name ?? "종목명 확인 불가")
+        : country === "au"
+          ? stock.symbol.replace(/^ASX:/, "")
+          : stock.symbol;
+    const title = reference ? `${reference.name} (${stock.symbol})` : stock.name ? `${stock.name} (${stock.symbol})` : stock.symbol;
     const quote = quotes[stock.symbol];
     const change = reference ? quote?.change_pct : quote?.regular_change_pct;
     const refreshDelay = staleSymbols.has(stock.symbol) ? <span className={styles.refreshDelay} role="img" aria-label="시세 갱신 지연" title={`${staleSeconds}초 넘게 시세를 갱신하지 못했습니다.`}>❌</span> : null;
     const identity = <><strong>{label}</strong>{quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}</>;
     return (
     <div key={stock.id} className={styles.stockRow}>
-      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={`${label} (${stock.symbol})`} onClick={() => {
-        setFormError(null); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
+      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={title} onClick={() => {
+        setFormError(null); setPoolQuery(""); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
       }}>{identity}</button>
-        : <div className={styles.stockIdentity} title={`${label} (${stock.symbol})`}>{identity}</div>}
+        : <div className={styles.stockIdentity} title={title}>{identity}</div>}
       <span className={styles.price}>{quote?.price == null ? "—" : reference
         ? formatReferencePrice(quote.price, reference.price_unit)
         : formatCurrencyPrice(quote.price, selected!.country)}{refreshDelay}</span>
@@ -240,10 +269,32 @@ export function MobileWatchlistClient() {
       <form id="watchlist-stock-form" onSubmit={(event) => void saveStock(event)} className={styles.form}>
         <label className={styles.field}>등록 항목<select disabled={resolving} className="form-select" value={stockDraft?.kind === "reference" ? stockDraft.stock.symbol : "stock"} onChange={(event) => {
           if (!stockDraft) return;
+          setPoolQuery("");
           setStockDraft({ ...stockDraft, kind: event.target.value === "stock" ? "stock" : "reference", stock: { ...stockDraft.stock, symbol: event.target.value === "stock" ? "" : event.target.value } });
           setFormError(null);
         }}><option value="stock">{countryOption?.input_label}</option>{referenceOptions.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>)}</select></label>
-        {stockDraft?.kind === "stock" ? <label className={styles.field}>{countryOption?.input_label}<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder={countryOption?.placeholder} value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label> : null}
+        {stockDraft?.kind === "stock" ? (countryOption?.use_pool ? <>
+          <label className={styles.field}>종목풀 검색<input type="search" disabled={resolving} autoFocus className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder={countryOption.placeholder} value={poolQuery} onChange={(event) => {
+            const nextQuery = event.target.value;
+            setPoolQuery(nextQuery);
+            setFormError(null);
+            if (!stockDraft) return;
+            const trimmed = nextQuery.trim().toUpperCase();
+            const exact = countryPool.find((item) => item.ticker === trimmed || item.ticker.replace(/^ASX:/, "") === trimmed);
+            if (exact) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: exact.ticker } });
+          }} /></label>
+          <label className={styles.field}>{countryOption.input_label}<select required disabled={resolving} className="form-select" value={stockDraft.stock.symbol} onChange={(event) => {
+            if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } });
+            setFormError(null);
+          }}>
+            <option value="" disabled>{filteredPool.length === 0 ? "검색 결과 없음" : `종목 선택 (${filteredPool.length}개)`}</option>
+            {filteredPool.map((item) => (
+              <option key={item.ticker} value={item.ticker}>
+                {item.ticker.replace(/^ASX:/, "")} · {item.name}{registeredElsewhere.has(item.ticker) ? " (등록됨)" : ""}
+              </option>
+            ))}
+          </select></label>
+        </> : <label className={styles.field}>{countryOption?.input_label}<input disabled={resolving} autoFocus required className="form-control" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder={countryOption?.placeholder} value={stockDraft?.stock.symbol ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, stock: { ...stockDraft.stock, symbol: event.target.value } }); setFormError(null); }} /></label>) : null}
 
         {stockDraft?.kind === "reference" ? <p className={styles.notice}>환율은 원화 기준이며 원유·금은 선물 가격입니다. 시세는 지연될 수 있습니다.</p> : null}
         <label className={styles.field}>소그룹<select disabled={resolving} className="form-select" value={stockDraft?.groupId ?? ""} onChange={(event) => { if (stockDraft) setStockDraft({ ...stockDraft, groupId: event.target.value || null }); }}>

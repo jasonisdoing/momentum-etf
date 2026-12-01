@@ -13,6 +13,7 @@ from config import (
     WATCHLIST_QUOTE_STALE_SECONDS,
     WATCHLIST_REFERENCE_ITEMS,
 )
+from utils.asx_ticker import ensure_asx_prefix
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
 
@@ -31,6 +32,17 @@ def _collection():
     return db[COLLECTION]
 
 
+def _au_pool_map() -> dict[str, str]:
+    """호주 ETF 종목풀의 티커→종목명 매핑(`ASX:` 표준 접두사 기준)을 돌려준다."""
+    from utils.stock_list_io import get_etfs
+
+    return {
+        ensure_asx_prefix(item["ticker"]): str(item.get("name") or "").strip()
+        for item in get_etfs("aus_etf")
+        if item.get("ticker")
+    }
+
+
 def _public(document: dict | None) -> dict:
     from services.price_service import quote_session_changes
 
@@ -40,9 +52,17 @@ def _public(document: dict | None) -> dict:
         else {"lists": deepcopy(document["lists"]), "revision": document["revision"]}
     )
     reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
+    au_pool = _au_pool_map()
     names: dict[str, str | None] = {}
     for item in state["lists"]:
         country = _country(item.get("country"))
+        if country == "au":
+            for stock in _stocks_in_list(item):
+                symbol = stock["symbol"]
+                if symbol in reference_symbols:
+                    continue
+                stock["name"] = au_pool.get(symbol) or None
+            continue
         if country != "kor":
             continue
         from utils.data_loader import resolve_security_name
@@ -65,6 +85,7 @@ def _public(document: dict | None) -> dict:
         "reference_options": [
             {key: item[key] for key in ("symbol", "name", "price_unit")} for item in WATCHLIST_REFERENCE_ITEMS
         ],
+        "pool_options": {"au": [{"ticker": ticker, "name": name} for ticker, name in sorted(au_pool.items())]},
     }
 
 
@@ -96,6 +117,12 @@ def resolve_watchlist_stock(ticker: str, country: str) -> dict:
     symbol = _text(ticker, "종목코드").upper()
     if country == "us":
         return {"ticker": resolve_toss_us_ticker(symbol), "country_code": country}
+    if country == "au":
+        au_pool = _au_pool_map()
+        normalized = ensure_asx_prefix(symbol)
+        if normalized not in au_pool:
+            raise ValueError(f"{symbol}은 호주 ETF 종목풀에 없는 종목입니다.")
+        return {"ticker": normalized, "name": au_pool[normalized], "country_code": country}
     if not re.fullmatch(r"[0-9A-Z]{6}", symbol):
         raise ValueError("한국 종목코드는 영문·숫자 6자리로 입력하세요.")
     from utils.stock_meta_updater import fetch_stock_info
@@ -127,6 +154,8 @@ def _validate_lists(raw: object, previous: list) -> list:
         for row in _array(rows, "종목 목록"):
             key = identity(row)
             symbol = _text(row.get("symbol"), "종목코드").upper()
+            if country == "au" and symbol not in reference_symbols:
+                symbol = ensure_asx_prefix(symbol)
             if symbol in symbols:
                 raise ValueError(f"{symbol}은 같은 관심목록에 이미 있습니다.")
             symbols.add(symbol)
