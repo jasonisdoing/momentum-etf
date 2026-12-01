@@ -912,6 +912,59 @@ class ManualOrdersTest(TestCase):
         self.orders.insert_one({**base, "_id": "no_slack", "signal_origin": orders.SOURCE_MANUAL_ORDER, "slack": None})
         self.assertEqual([doc["_id"] for doc in orders.auto_follow_orders()], ["auto", "manual"])
 
+    def test_open_confirm_modal_skips_db_lookup_and_handle_block_action_fills(self):
+        client = Mock()
+        client.views_open.return_value = {"view": {"id": "V1"}}
+        payload = {
+            "trigger_id": "T1",
+            "channel": {"id": "C1"},
+            "message": {"ts": "2", "thread_ts": "1"},
+            "actions": [
+                {
+                    "action_id": slack.OPEN_ACTION_ID,
+                    "value": slack.json.dumps(
+                        {
+                            "request": {
+                                "env": "live",
+                                "round": 1,
+                                "account_id": "a1",
+                                "pool": "test",
+                                "strategy_id": "s1",
+                                "side": "buy",
+                                "label": "종목",
+                                "ticker": "ETF",
+                                "quantity": 10,
+                            }
+                        }
+                    ),
+                }
+            ],
+        }
+        with (
+            patch.object(slack, "_slack_client", return_value=client),
+            patch.object(slack, "account_env", side_effect=AssertionError("모달 오픈 시 DB 조회 금지")),
+            patch.object(slack, "fill_confirm_modal") as fill,
+        ):
+            slack.handle_block_action(payload)
+        client.views_open.assert_called_once()
+        fill.assert_called_once()
+        self.assertEqual(fill.call_args.args[0]["view_id"], "V1")
+
+    def test_reserve_signal_for_order_recovers_stale_reservation_after_ttl(self):
+        from datetime import UTC
+
+        self.messages.insert_one({"thread_ts": "1", "ts": "1"})
+        self.assertTrue(threads.reserve_signal_for_order("1", "1"))
+        # 3분 이내 중복 선점은 막는다.
+        self.assertFalse(threads.reserve_signal_for_order("1", "1"))
+        # 시각이 3분 이상 지난 고착 선점은 다시 선점할 수 있다.
+        stale = datetime.now(UTC).replace(tzinfo=None) - threads._ORDER_RESERVE_TTL - timedelta(seconds=1)
+        self.messages.docs[0]["order_reserved_at"] = stale
+        self.assertTrue(threads.reserve_signal_for_order("1", "1"))
+        # order_reserved_at 이 없는 구형 고착 문서도 재선점 가능하다.
+        self.messages.docs[0].pop("order_reserved_at", None)
+        self.assertTrue(threads.reserve_signal_for_order("1", "1"))
+
     def test_different_account_or_side_can_have_separate_signal(self):
         self.manual()
         entry = self.sent["s1:1-buy"]

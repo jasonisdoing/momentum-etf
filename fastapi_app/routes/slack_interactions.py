@@ -11,8 +11,7 @@ from pydantic import BaseModel
 from fastapi_app.dependencies import require_internal_token
 from services.broker_api_service import BrokerApiError
 from utils.slack_mock_orders import (
-    fill_confirm_modal,
-    open_confirm_modal,
+    handle_block_action,
     parse_payload,
     run_submission,
     submitted_request,
@@ -38,8 +37,7 @@ def post_interaction(
         verify_signature(body.raw_body, body.timestamp, body.signature)
         payload = parse_payload(body.raw_body)
         if payload["type"] == "block_actions":
-            if (job := open_confirm_modal(payload)) is not None:
-                background.add_task(fill_confirm_modal, job)
+            background.add_task(handle_block_action, payload)
         elif payload["type"] == "view_submission":
             background.add_task(run_submission, submitted_request(payload))
         else:

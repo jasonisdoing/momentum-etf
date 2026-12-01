@@ -590,6 +590,13 @@ def fill_confirm_modal(job: dict[str, Any]) -> None:
     """
     target, view_id = job["target"], job["view_id"]
     request = target["request"]
+    try:
+        request = {**request, "env": account_env(request["account_id"])}
+        target = {**target, "request": request}
+    except Exception as exc:
+        logger.exception("슬랙 확인 모달 계좌 구분 조회 실패")
+        _update_view(view_id, _status_view(request, target, f"❌ 계좌 설정을 확인할 수 없습니다: {exc}"))
+        return
     if job.get("kind") == "cancel":
         try:
             refreshed = refreshed_order(request["account_id"], target["order_id"])
@@ -642,12 +649,12 @@ def fill_confirm_modal(job: dict[str, Any]) -> None:
 def open_confirm_modal(payload: dict[str, Any]) -> dict[str, Any] | None:
     """버튼을 누른 사용자에게 확인 모달을 연다 — trigger_id 는 3초 안에 써야 한다.
 
-    주문 버튼은 계산 없이 버튼에 담긴 주문 내용으로 「확인 중」 모달을 바로 열고, 호가·수량을 채울 일
-    (`fill_confirm_modal` 에 넘길 {target, view_id})을 돌려준다. 취소 버튼은 계산할 것이 없어 바로 연다.
+    모달을 여는 단계에서는 DB 조회 없이 버튼에 담긴 요청으로 「확인 중」 모달을 바로 열고,
+    계좌 구분·호가·수량 확인은 이어서 `fill_confirm_modal` 이 처리한다.
     """
     action = payload["actions"][0]
     value = json.loads(action["value"])
-    request = {**value["request"], "env": account_env(value["request"]["account_id"])}
+    request = dict(value["request"])
     message = payload["message"]
     target = {
         "request": request,
@@ -676,6 +683,17 @@ def open_confirm_modal(payload: dict[str, Any]) -> dict[str, Any] | None:
         )
         return {"kind": "cancel", "target": {**target, "order_id": value["order_id"]}, "view_id": opened["view"]["id"]}
     raise BrokerApiError(f"알 수 없는 슬랙 버튼입니다: {action['action_id']}")
+
+
+def handle_block_action(payload: dict[str, Any]) -> None:
+    """슬랙 200 응답 직후 백그라운드에서 모달을 열고 상세 확인 내용을 채운다."""
+    try:
+        job = open_confirm_modal(payload)
+    except Exception:
+        logger.exception("슬랙 확인 모달 열기 실패")
+        return
+    if job is not None:
+        fill_confirm_modal(job)
 
 
 def submitted_request(payload: dict[str, Any]) -> dict[str, Any]:

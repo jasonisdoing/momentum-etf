@@ -25,6 +25,8 @@ COLLECTION = "strategy_trade_slack_messages"
 # 자동 신호의 일반 답글 보존 기간. 신호 원본과 수동 신호 답글은 주문 검증·회수를 위해 보존한다.
 SIGNAL_RETENTION_DAYS = 7
 _RETENTION_SECONDS = SIGNAL_RETENTION_DAYS * 24 * 3600
+# 주문 선점이 중간 중단(서버 재시작 등)으로 남았을 때 자동 만료시키는 제한 시간.
+_ORDER_RESERVE_TTL = timedelta(minutes=3)
 # 이미 지워진 메시지는 실패로 보지 않는다(사용자가 슬랙에서 직접 지웠을 수 있다).
 _ALREADY_GONE = "message_not_found"
 
@@ -103,22 +105,30 @@ def reserve_signal_for_order(signal_ts: str, message_ts: str) -> bool:
         if terminal["status"] == "filled" and signal_is_manual(signal_ts):
             complete_signal_thread(signal_ts)
         return False
+    now = datetime.now(UTC).replace(tzinfo=None)
+    stale_before = now - _ORDER_RESERVE_TTL
     updated = _messages().update_one(
         {
             **root,
             "withdrawal_text": {"$exists": False},
             "signal_completed": {"$ne": True},
             "signal_expired": {"$ne": True},
-            "order_reserved": {"$ne": True},
+            "$or": [
+                {"order_reserved": {"$ne": True}},
+                {"order_reserved_at": {"$lt": stale_before}},
+                {"order_reserved_at": {"$exists": False}},
+            ],
         },
-        {"$set": {"signal_used": True, "order_reserved": True}},
+        {"$set": {"signal_used": True, "order_reserved": True, "order_reserved_at": now}},
     )
     return bool(updated.matched_count)
 
 
 def finish_order_reservation(signal_ts: str) -> None:
     """동시 주문 선점만 해제한다. 완료·회수 표시는 그대로 남긴다."""
-    _messages().update_one({"thread_ts": signal_ts, "ts": signal_ts}, {"$unset": {"order_reserved": ""}})
+    _messages().update_one(
+        {"thread_ts": signal_ts, "ts": signal_ts}, {"$unset": {"order_reserved": "", "order_reserved_at": ""}}
+    )
 
 
 def signal_is_manual(signal_ts: str) -> bool:
