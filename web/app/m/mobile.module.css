@@ -220,8 +220,8 @@
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  min-height: calc(40px + env(safe-area-inset-bottom));
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  min-height: 40px;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   border-top: 1px solid var(--border-color, #e9ecef);
   background: var(--bg);
 }

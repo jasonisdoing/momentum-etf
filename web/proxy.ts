@@ -6,6 +6,7 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/login" ||
     pathname === "/api/live" ||
+    pathname === "/api/app-version" ||
     pathname.startsWith("/api/auth/") ||
     // 슬랙 인터랙션 웹훅 — 로그인 없이 오며, 서명 검증은 FastAPI 가 한다.
     pathname === "/api/slack/interactions"
