@@ -250,11 +250,17 @@ export function MobileWatchlistClient() {
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
             onClick={() => setSelectedId(list.id)}>{listLabel(list)}</button>)}
         </nav>
-        <PwaInstallButton />
-        {editing ? <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}><IconPlus size={21} /></button> : null}
-        {selected ? <><select className={styles.viewSelect} aria-label="종목 표시 모드" value={viewMode} onChange={(event) => changeViewMode(event.target.value)}>
-          <option value="list">목록</option><option value="cards">카드</option>
-        </select><button type="button" className={styles.editButton} aria-label="관심목록 설정" title="관심목록 설정" aria-pressed={editing} onClick={() => setEditing((current) => !current)}><span aria-hidden="true">⚙️</span></button></> : null}
+        <button type="button" className={styles.editButton} aria-label="관심목록 설정" title="관심목록 설정" aria-pressed={editing} aria-expanded={editing} aria-controls="watchlist-settings" onClick={() => setEditing((current) => !current)}><span aria-hidden="true">⚙️</span></button>
+      </div>
+      {/* 설치 이벤트는 처음부터 수신하고 설정을 열 때만 컨트롤을 표시한다. */}
+      <div id="watchlist-settings" hidden={!editing}>
+        <div className={styles.actions} aria-label="미니앱 설정">
+          <PwaInstallButton />
+          <select className={styles.viewSelect} aria-label="종목 표시 모드" value={viewMode} onChange={(event) => changeViewMode(event.target.value)}>
+            <option value="list">목록</option><option value="cards">카드</option>
+          </select>
+          <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}><IconPlus size={21} /></button>
+        </div>
       </div>
       {!selected ? <div className={styles.emptyState}>
         <p>자주 보는 종목을 관심목록으로 모아보세요.</p>

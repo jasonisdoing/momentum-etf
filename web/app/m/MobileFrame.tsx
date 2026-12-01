@@ -119,7 +119,7 @@ export function MobileFrame({
           const active = pathname === href || (href !== "/m" && pathname.startsWith(`${href}/`));
           return (
             <Link key={href} href={href} className={styles.bottomTab} aria-current={active ? "page" : undefined}>
-              <Icon size={22} stroke={1.8} aria-hidden="true" />
+              <Icon size={18} stroke={1.8} aria-hidden="true" />
               <span>{label}</span>
             </Link>
           );

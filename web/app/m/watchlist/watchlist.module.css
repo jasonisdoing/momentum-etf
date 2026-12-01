@@ -129,19 +129,19 @@ button.stockIdentity { min-height: 44px; cursor: pointer; }
 .viewSelect { flex: 0 0 auto; width: auto; min-height: 36px; max-width: 78px; border: 1px solid var(--border-color); border-radius: 8px; padding: 4px 6px; color: var(--text); background: var(--bg); font: inherit; font-size: var(--fs-sm); }
 .editButton { min-width: 36px; font-size: var(--fs-xl); border-radius: 8px; }
 .editButton[aria-pressed="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); }
-.cardGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
-.stockCard { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 4px; min-width: 0; border: 1px solid var(--border-color); border-radius: 16px; padding: 12px; background: linear-gradient(160deg, color-mix(in srgb, var(--card-color) 8%, var(--bg)), var(--bg)); border-color: color-mix(in srgb, var(--card-color) 22%, var(--border-color)); }
+.cardGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 6px; }
+.stockCard { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; border: 1px solid var(--border-color); border-radius: 12px; padding: 8px; background: linear-gradient(160deg, color-mix(in srgb, var(--card-color) 8%, var(--bg)), var(--bg)); border-color: color-mix(in srgb, var(--card-color) 22%, var(--border-color)); }
 .stockCard .stockIdentity { grid-column: 1 / -1; display: block; min-width: 0; white-space: normal; overflow: visible; }
 .stockCard .stockIdentity strong { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.cardHeading { display: flex; flex-direction: column; gap: 3px; min-height: 54px; line-height: 1.35; }
-.stockCard .cardTicker { font-size: var(--fs-xl); -webkit-line-clamp: 1; }
+.cardHeading { display: flex; flex-direction: column; gap: 1px; min-height: 40px; line-height: 1.25; }
+.stockCard .cardTicker { font-size: var(--fs-lg); -webkit-line-clamp: 1; }
 .stockCard .cardNameTitle { font-size: var(--fs-base); }
-.cardName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-muted); font-size: var(--fs-sm); white-space: normal; }
+.cardName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; color: var(--text-muted); font-size: var(--fs-sm); white-space: normal; }
 .stockCard .price { grid-column: 1 / -1; text-align: left; font-size: var(--fs-base); font-weight: 700; }
 .stockCard .change { font-size: var(--fs-sm); }
 .stockCard .price + .change { text-align: left; }
 .cardValueLabel { display: block; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; }
-.cardChart { grid-column: 1 / -1; min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--card-color); font-size: var(--fs-sm); }
-.cardChart svg { display: block; width: 100%; height: 76px; overflow: visible; }
+.cardChart { grid-column: 1 / -1; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--card-color); font-size: var(--fs-sm); }
+.cardChart svg { display: block; width: 100%; height: 44px; overflow: visible; }
 .cardChart small, .cardChart > span { color: var(--text-muted); font-size: var(--fs-sm); }
 .stockCard .orderControls { grid-column: 1 / -1; justify-content: flex-end; }

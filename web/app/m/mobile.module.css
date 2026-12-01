@@ -27,6 +27,9 @@
   width: 100%;
 }
 
+/* 종목 메뉴 위의 틈으로 스크롤 내용이 보이지 않게 상단 여백을 없앤다. */
+.withoutHeader .page { padding-top: 0; }
+
 .page > * { flex-shrink: 0; }
 
 /* 헤더 — 홈 화면에 추가한 앱(standalone)에서는 화면이 상태바 아래까지 올라온다.
@@ -217,19 +220,19 @@
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  min-height: calc(64px + env(safe-area-inset-bottom));
-  padding: 4px env(safe-area-inset-right) calc(4px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  min-height: calc(40px + env(safe-area-inset-bottom));
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   border-top: 1px solid var(--border-color, #e9ecef);
   background: var(--bg);
 }
 
 .bottomTab {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 56px;
+  min-height: 40px;
   color: var(--text-muted);
   text-decoration: none;
   font-size: var(--fs-sm);
