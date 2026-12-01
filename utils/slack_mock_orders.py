@@ -165,8 +165,6 @@ def _order_text(request: dict[str, Any]) -> str:
 
 def _action_word(request: dict[str, Any]) -> str:
     """메시지·모달 제목의 주문 구분 — 매수·매도, 또는 매도 후 재매수."""
-    if request.get("arbitrary_id"):
-        return "임의 매도"
     return "매도 후 재매수" if _is_swap(request) else _SIDE_LABELS[request["side"]]
 
 
@@ -305,7 +303,6 @@ def send_order_message(
     *,
     rebuy: bool,
     auto: bool,
-    arbitrary_id: str | None = None,
 ) -> dict[str, Any]:
     """주문 메시지를 슬랙으로 보낸다(thread_ts 가 있으면 그 스레드에) — 주문은 슬랙에서 버튼과 모달 확인을 거쳐야 나간다.
 
@@ -317,10 +314,8 @@ def send_order_message(
             raise BrokerApiError("매도 후 재매수는 회차 매도 신호에만 보냅니다.")
         order = resolve_swap(account_id, pool, strategy_id, round_no, fresh=False)
     else:
-        order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=False, arbitrary_id=arbitrary_id)
-    return _send_order_request(
-        account_id, pool, strategy_id, side, round_no, thread_ts, rebuy, arbitrary_id, order, auto=auto
-    )
+        order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=False)
+    return _send_order_request(account_id, pool, strategy_id, side, round_no, thread_ts, rebuy, order, auto=auto)
 
 
 def _send_order_request(
@@ -331,7 +326,6 @@ def _send_order_request(
     round_no: int | None,
     thread_ts: str | None,
     rebuy: bool,
-    arbitrary_id: str | None,
     order: dict[str, Any],
     *,
     auto: bool,
@@ -351,7 +345,6 @@ def _send_order_request(
             {key: order[key] for key in ("sell_quantity", "buy_quantity")} if rebuy else {"quantity": order["quantity"]}
         ),
         "rebuy": rebuy,
-        "arbitrary_id": arbitrary_id,
         "auto": auto,
     }
     return send_order_request(request, thread_ts)
@@ -567,7 +560,6 @@ def _resolve_request(request: dict[str, Any], thread_ts: str, *, fresh: bool) ->
         request["side"],
         request["round"],
         fresh=fresh,
-        arbitrary_id=request.get("arbitrary_id"),
     )
 
 
@@ -856,7 +848,6 @@ def _place(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] |
                 request["side"],
                 request["round"],
                 slack,
-                arbitrary_id=request.get("arbitrary_id"),
             )
     except OrderUncertainError as exc:
         text = "⚠️ 증권사 접수 여부를 확인 중입니다. 주문내역을 확인하세요."
@@ -1014,7 +1005,6 @@ def _request_of(record: dict[str, Any]) -> dict[str, Any]:
         "ticker": record["ticker"],
         "quantity": record["quantity"],
         "rebuy": swap,
-        "arbitrary_id": record.get("arbitrary_id"),
         # 자동 주문 표시가 생기기 전 주문 기록에는 키가 없다 — 그것들은 모두 수동 주문이다.
         "auto": record["slack"].get("auto") is True,
         "venue": record["venue"],
@@ -1198,7 +1188,6 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
                     trigger["round"],
                     signal_ts,
                     False,
-                    None,
                     {
                         "strategy_label": strategy_view["label"],
                         "ticker": trigger["ticker"],
@@ -1218,7 +1207,6 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
                 signal_ts,
                 rebuy=trigger["rebuy"],
                 auto=is_auto_trigger(strategy_view, trigger),
-                arbitrary_id=trigger.get("arbitrary_id"),
             )
             messages.append(message)
             if message["request"]["auto"]:

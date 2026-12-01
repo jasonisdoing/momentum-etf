@@ -239,7 +239,7 @@ def _require_rounds_cover_held(account_id: str, kept: dict[str, dict[str, Any]])
         ledger = ledgers[entry["ticker"]]
         if isinstance(ledger, LedgerError):
             raise ValueError(f"{entry['name']}: 보유 회차를 확인할 수 없어 저장하지 않습니다 — {ledger}")
-        held = sum(1 for lot in ledger.lots if lot.arbitrary_id is None)
+        held = len(ledger.lots)
         if entry["rounds"] < held:
             raise ValueError(f"{entry['name']}: 회차 수는 보유 회차({held}) 이상이어야 합니다.")
 
@@ -671,10 +671,7 @@ def _attach_trade_history(
     first = next((row for row in view["rounds"] if row["round"] == 1 and row["held"]), None)
     from utils.strategy_trade_orders import _fill_source, _order_date
 
-    sources = {
-        (_order_date(order), str(int(order["order_no"]))): (_fill_source(order), order.get("arbitrary_id") or "regular")
-        for order in orders
-    }
+    sources = {(_order_date(order), str(int(order["order_no"]))): _fill_source(order) for order in orders}
     history = recent_trades(ledger, view["ticker"], cached_days, sources)
     cycle_start, cycle_end_days = _trade_cycles(history, ledger.quantity)
     if first is not None:
@@ -745,7 +742,7 @@ def _history_buy_positions(
     )
     # 오래된 기초 보유의 회차 수는 추정하지 않고, 남은 로트가 원장과 일치할 때 현재 회차에 연결한다.
     known = [(index, lot) for index, lot in layout.held_buys if index is not None]
-    regular = [lot for lot in ledger.lots if lot.arbitrary_id is None]
+    regular = list(ledger.lots)
     if known and [lot for _, lot in known] == regular[-len(known) :]:
         current.update({index: number for number, (index, _) in enumerate(known, start=len(regular) - len(known) + 1)})
     return {index: round_positions[number] for index, number in current.items() if number in round_positions}
@@ -756,7 +753,7 @@ def _positioned_trade_badges(
     trade: Trade,
     position: int,
     buy_positions: dict[int, int],
-    sold_lots: list[tuple[int | None, bool, int]],
+    sold_lots: list[tuple[int | None, int]],
     pair_numbers: dict[int, int],
 ) -> list[tuple[int, dict[str, Any]]]:
     """매수는 해당 회차, 매도는 실제 차감한 매수의 회차에 표시한다."""
@@ -765,14 +762,13 @@ def _positioned_trade_badges(
             (buy_positions.get(index, position), badge)
             for badge in _trade_badges(trade, pair_numbers.get(index), sold_lots, pair_numbers)
         ]
-    targets = defaultdict(list)
-    for origin, arbitrary, shares in sold_lots:
-        target = position if arbitrary else buy_positions.get(origin, position)
-        targets[(target, arbitrary)].append((origin, arbitrary, shares))
+    targets: dict[int, list[tuple[int | None, int]]] = defaultdict(list)
+    for origin, shares in sold_lots:
+        target = buy_positions.get(origin, position)
+        targets[target].append((origin, shares))
     badges = []
-    for (target, arbitrary), taken in targets.items():
-        shares = sum(shares for _, _, shares in taken)
-        part = replace(trade, shares=shares, arbitrary_shares=shares if arbitrary else 0)
+    for target, taken in targets.items():
+        part = replace(trade, shares=sum(shares for _, shares in taken))
         badges.extend((target, badge) for badge in _trade_badges(part, None, taken, pair_numbers))
     return badges
 
@@ -781,18 +777,18 @@ def _history_summary(
     view: dict[str, Any],
     ledger: Ledger,
     history: list[Trade],
-    sold_lots: list[list[tuple[int | None, bool, int]]],
+    sold_lots: list[list[tuple[int | None, int]]],
 ) -> dict[str, Any]:
     """회차 표 범위(최근 체결 전부)의 손익 요약(종목 통화) — 평가 금액·실현손익·평가손익·합계.
 
     실현손익은 범위 안에서 사고판 몫만 — 매도를 짝 매수(`trade_layout`) 체결가와 비교한다. 범위 이전에 산 몫은 넣지
-    않는다. 평가는 지금 보유 로트(임의 매수 포함) 전체다.
+    않는다. 평가는 지금 보유 로트 전체다.
     """
     close = float(view["index"]["close"])
     realized = sum(
         shares * (sell.price - history[origin].price)
         for sell, taken in zip(history, sold_lots, strict=True)
-        for origin, _, shares in taken
+        for origin, shares in taken
         if origin is not None
     )
     unrealized = sum(lot.shares * (close - lot.price) for lot in ledger.lots)
@@ -807,33 +803,29 @@ def _history_summary(
 def _trade_badges(
     trade: Trade,
     number: int | None,
-    sold_lots: list[tuple[int | None, bool, int]],
+    sold_lots: list[tuple[int | None, int]],
     pair_numbers: dict[int, int],
 ) -> list[dict[str, Any]]:
     """체결 한 건의 회차 표 뱃지 — 방향(`side`)·짝 번호(`pairs`). 범위 이전에 산 매수를 판 몫은 번호가 없다.
 
-    매수는 자기 번호, 매도는 차감한 매수의 번호다. 일반 몫과 임의 몫은 뱃지를 나눈다.
+    매수는 자기 번호, 매도는 차감한 매수의 번호다.
     """
     side = "buy" if trade.buy else "sell"
-    badges: list[dict[str, Any]] = []
-    for arbitrary, shares in ((False, trade.shares - trade.arbitrary_shares), (True, trade.arbitrary_shares)):
-        if not shares:
-            continue
-        if trade.buy:
-            pairs = [number] if number is not None else []
-        else:
-            origins = [origin for origin, lot_arbitrary, _ in sold_lots if lot_arbitrary == arbitrary]
-            pairs = list(dict.fromkeys(pair_numbers[o] for o in origins if o is not None))
-        badges.append(
-            {
-                "side": f"arbitrary_{side}" if arbitrary else side,
-                "pairs": pairs,
-                "source": trade.source,
-                "price": trade.price,
-                "shares": shares,
-            }
-        )
-    return badges
+    if not trade.shares:
+        return []
+    if trade.buy:
+        pairs = [number] if number is not None else []
+    else:
+        pairs = list(dict.fromkeys(pair_numbers[origin] for origin, _ in sold_lots if origin is not None))
+    return [
+        {
+            "side": side,
+            "pairs": pairs,
+            "source": trade.source,
+            "price": trade.price,
+            "shares": trade.shares,
+        }
+    ]
 
 
 def _is_recent_24h(trade: Trade, *, cutoff: datetime) -> bool:
@@ -900,7 +892,7 @@ def _build_strategy_view(
         raise ValueError("이 종목의 거래소가 저장돼 있지 않습니다 — 전략을 다시 저장하세요.")
 
     quantity = ledger.quantity
-    regular_lots = [lot for lot in ledger.lots if lot.arbitrary_id is None]
+    regular_lots = list(ledger.lots)
     live_close = account_closes.get(ticker) or _load_unheld_closes([ticker], pool, country).get(ticker)
     index_status = _load_ticker_status(pool, ticker, name, trigger_pct, live_close, kind=kind, country=country)
     close = float(index_status["close"])
@@ -1107,21 +1099,10 @@ def _build_strategy_view(
             {
                 "cursor": [trade.day, int(trade.order_no)],
                 "buy": trade.buy,
-                "quantity": trade.shares - trade.arbitrary_shares,
+                "quantity": trade.shares,
             }
             for trade in ledger.trades
             if trade.order_no is not None
-        ],
-        "arbitrary_lots": [
-            {
-                "id": lot.arbitrary_id,
-                "quantity": lot.shares,
-                "fill_price": lot.price,
-                "bought_on": lot.day,
-                "sell_limit": ladder.sell_limit(lot.price, trigger_pct, kind=kind, country=country),
-            }
-            for lot in ledger.lots
-            if lot.arbitrary_id is not None
         ],
         "rounds": rows,
     }
@@ -1311,17 +1292,14 @@ def load_views_where(keep: Callable[[dict[str, Any]], bool], *, fresh: bool) -> 
     }
 
 
-def withdrawal_level(
-    strategy: dict[str, Any], side: str, round_no: int | None, arbitrary_id: str | None
-) -> float | None:
-    """회차(임의 건)의 신호 회수 기준가 — 매수는 앞 보유 회차, 매도는 그 보유 회차(임의 건)의 체결가가 기준이다.
+def withdrawal_level(strategy: dict[str, Any], side: str, round_no: int | None) -> float | None:
+    """회차의 신호 회수 기준가 — 매수는 앞 보유 회차, 매도는 그 보유 회차의 체결가가 기준이다.
 
     기준 체결가가 없으면(앞 회차가 없는 1호 매수, 이미 정리된 회차) None.
     """
+    if round_no is None:
+        return None
     gap_pct = strategy["config"]["trigger_pct"]
-    if arbitrary_id is not None:
-        lot = next((item for item in strategy["arbitrary_lots"] if item["id"] == arbitrary_id), None)
-        return None if lot is None else ladder.withdrawal_price(lot["fill_price"], gap_pct, buy=False)
     base_round = round_no - 1 if side == "buy" else round_no
     row = next((r for r in strategy["rounds"] if r["round"] == base_round and r["held"]), None)
     return None if row is None else ladder.withdrawal_price(row["fill_price"], gap_pct, buy=side == "buy")

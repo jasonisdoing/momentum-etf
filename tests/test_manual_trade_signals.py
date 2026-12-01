@@ -139,7 +139,6 @@ class ManualOrdersTest(TestCase):
             "label": "종목",
             "country": "kor",
             "instrument_kind": "etf",
-            "arbitrary_lots": [],
             "config": {"trigger_pct": 8},
             "index": {"close": 100, "prev_close": 110, "name": "지수"},
             "status": {"held_count": 0, "last_buy_price": None, "first_entry_time": "09:20"},
@@ -1109,7 +1108,7 @@ class ManualOrdersTest(TestCase):
             }
             for i in range(1, 4)
         ]
-        sources = {("20300102", "2"): ("manual_order", "regular"), ("20300102", "3"): ("confirmed", "regular")}
+        sources = {("20300102", "2"): "manual_order", ("20300102", "3"): "confirmed"}
         with patch("utils.strategy_trade_ledger.is_buy", return_value=True):
             trades = _day_trades(rows, "ETF", datetime(2030, 1, 2).date(), sources)
         self.assertEqual([t.source for t in trades], ["hts", "manual_order", "confirmed"])
@@ -1148,8 +1147,8 @@ class TradeLedgerRecoveryTest(TestCase):
                 self.cache.insert_one({"_id": f"a1:{day:%Y%m%d}", "rows": self.rows.get(day, [])})
             day += timedelta(days=1)
         self.sources = {
-            ("20261113", "6"): (ledger.SOURCE_AUTO, ledger.REGULAR_SELL),
-            ("20261120", "8"): (ledger.SOURCE_API, ledger.REGULAR_SELL),
+            ("20261113", "6"): ledger.SOURCE_AUTO,
+            ("20261120", "8"): ledger.SOURCE_API,
         }
         self.history = ledger._History("a1", self.today, [], self.sources)
         self.collection = Mock()
@@ -1229,7 +1228,9 @@ class TradeLedgerRecoveryTest(TestCase):
         trades, closing = ledger._from_window(self.history, "ETF", 113)
         lots = ledger._replay(closing, [])
         self.assertEqual(sum(lot.shares for lot in lots), 113)
-        self.assertEqual([(lot.shares, lot.price) for lot in lots], [(37, 16750), (63, 15980), (13, 15740)])
+        self.assertEqual(
+            [(lot.shares, lot.price) for lot in lots], [(37, 16750), (39, 16750), (24, 15980), (13, 15740)]
+        )
         self.assertEqual(trades[0].day, "2026-10-21")
         later = ledger._History("a1", date(2026, 12, 31), [], self.sources)
         _, carried = ledger._from_anchor(
@@ -1265,11 +1266,30 @@ class TradeLedgerRecoveryTest(TestCase):
         with self.assertRaises(ledger.LedgerError):
             ledger._from_window(self.history, "ETF", 112)
 
-    def test_sell_target_bought_before_window_is_recovered_from_original_trade(self):
-        self.rows[date(2026, 11, 9)][0]["filled_quantity"] = 39
-        self.sources[("20261109", "4")] = (ledger.SOURCE_AUTO, "2026-10-22:2")
-        _, closing = ledger._from_window(self.history, "ETF", 124)
-        self.assertEqual([(lot.shares, lot.price) for lot in closing], [(37, 16750), (74, 15980), (13, 15740)])
+    def test_price_reversed_buys_sort_descending_and_sell_consumes_cheapest_first(self):
+        # NVDA 사례처럼 중간 가격 매수가 섞여도 가격 내림차순으로 1~N호가 정렬되고 가장 싼 로트부터 매도된다.
+        buys = [
+            ledger.Trade("2026-11-12", True, 15, 168.60, ledger.SOURCE_HTS, "1"),
+            ledger.Trade("2026-11-16", True, 6, 157.93, ledger.SOURCE_HTS, "2"),
+            ledger.Trade("2026-11-18", True, 1, 154.08, ledger.SOURCE_API, "3"),
+            ledger.Trade("2026-11-23", True, 3, 132.61, ledger.SOURCE_API, "4"),
+            ledger.Trade("2026-11-23", True, 1, 136.15, ledger.SOURCE_API, "5"),
+            ledger.Trade("2026-11-23", True, 1, 136.90, ledger.SOURCE_API, "6"),
+        ]
+        lots = ledger._replay([], buys)
+        self.assertEqual(
+            [(lot.shares, lot.price) for lot in lots],
+            [(15, 168.60), (6, 157.93), (1, 154.08), (1, 136.90), (1, 136.15), (3, 132.61)],
+        )
+        recorded: list[ledger.Trade] = []
+        after_sell = ledger._replay(
+            lots, [ledger.Trade("2026-11-24", False, 4, 152.26, ledger.SOURCE_AUTO, "7")], recorded
+        )
+        self.assertEqual(
+            [(lot.shares, lot.price) for lot in after_sell],
+            [(15, 168.60), (6, 157.93), (1, 154.08), (1, 136.90)],
+        )
+        self.assertAlmostEqual(recorded[0].realized, 3 * (152.26 - 132.61) + 1 * (152.26 - 136.15))
 
     def test_intraday_flat_point_excludes_prior_unknown_holdings(self):
         row = {
@@ -1813,7 +1833,7 @@ class TradeHistoryRoundPlacementTest(TestCase):
             market_date="2026-11-24",
             average_price=0,
         )
-        regular = [lot for lot in lots if lot.arbitrary_id is None]
+        regular = list(lots)
         positions = trade_service.ladder.ladder_positions([lot.price for lot in regular], 10)
         rows = [
             {"round": number, "position": position, "held": True, "fill_price": lot.price}
@@ -1841,7 +1861,7 @@ class TradeHistoryRoundPlacementTest(TestCase):
 
     @staticmethod
     def sell(price, shares, day="2026-11-24"):
-        return ledger.Trade(day, False, shares, price, ledger.SOURCE_AUTO, None, ledger.REGULAR_SELL)
+        return ledger.Trade(day, False, shares, price, ledger.SOURCE_AUTO, None)
 
     @staticmethod
     def positions_for(view, side, pair):
@@ -1887,13 +1907,17 @@ class TradeHistoryRoundPlacementTest(TestCase):
         view, _ = self.attach([self.buy(90)], initial)
         self.assertEqual(self.positions_for(view, "buy", 1), [3])
 
-    def test_old_cycle_and_arbitrary_trades_keep_price_positions(self):
-        trades = [self.buy(200), self.buy(180), self.sell(190, 10), self.buy(100), self.buy(95), self.buy(105)]
-        view, _ = self.attach(trades)
-        self.assertEqual(self.positions_for(view, "buy", 2), [trade_service.ladder.ladder_position(180, 100, 10)])
-        self.assertEqual(self.positions_for(view, "buy", 4), [2])
+    def test_old_cycle_and_price_sorted_trades_keep_price_positions(self):
+        trades = [self.buy(200), self.buy(180), self.sell(190, 10), self.buy(100), self.buy(90), self.buy(105)]
+        view, snapshot = self.attach(trades)
+        self.assertEqual([lot.price for lot in snapshot.lots], [105, 100, 90])
+        self.assertEqual(self.positions_for(view, "buy", 2), [trade_service.ladder.ladder_position(180, 105, 10)])
+        self.assertEqual(self.positions_for(view, "buy", 6), [1])
         self.assertEqual(
-            self.positions_for(view, "arbitrary_buy", 5), [trade_service.ladder.ladder_position(105, 100, 10)]
+            self.positions_for(view, "buy", 4), [next(r["position"] for r in view["rounds"] if r["round"] == 2)]
+        )
+        self.assertEqual(
+            self.positions_for(view, "buy", 5), [next(r["position"] for r in view["rounds"] if r["round"] == 3)]
         )
 
     def test_paired_orders_use_us_order_date_after_korean_midnight(self):

@@ -14,10 +14,8 @@ from utils.strategy_trade_service import load_views_where
 
 
 def _lots(view: dict[str, Any]) -> list[tuple[int, float]]:
-    """보유 로트(회차 + 임의 매수) — (수량, 체결가)."""
-    regular = [(row["quantity"], row["fill_price"]) for row in view["rounds"] if row["held"]]
-    arbitrary = [(lot["quantity"], lot["fill_price"]) for lot in view["arbitrary_lots"]]
-    return regular + arbitrary
+    """보유 로트 — (수량, 체결가)."""
+    return [(row["quantity"], row["fill_price"]) for row in view["rounds"] if row["held"]]
 
 
 def _add_view(summary: dict[str, Any], view: dict[str, Any]) -> None:

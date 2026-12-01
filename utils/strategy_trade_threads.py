@@ -214,12 +214,8 @@ WITHDRAW_REASONS: dict[str, str] = {
 def withdrawal_line(entries: list[dict[str, Any]], reason: str, detail: str | None, now: datetime) -> str:
     """회수 표준 한 줄 — `↩️ 회수 · 종목 1호 매수 · 사유[ · 상세] · MM-DD HH:MM`(한국시간)."""
     items = ", ".join(
-        "임의 매도"
-        if entry.get("arbitrary_id")
-        else (
-            (f"{entry['round']}호 " if entry["round"] is not None else "")
-            + ("매수" if entry["action"] == "buy" else "매도")
-        )
+        (f"{entry['round']}호 " if entry["round"] is not None else "")
+        + ("매수" if entry["action"] == "buy" else "매도")
         for entry in entries
     )
     parts = ["↩️ 회수", f"{entries[0]['name']} {items}", WITHDRAW_REASONS[reason], *([detail] if detail else [])]

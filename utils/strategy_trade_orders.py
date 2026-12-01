@@ -43,7 +43,6 @@ from utils.market_session import is_instrument_trading_time, trading_time_closed
 from utils.portfolio_io import return_pct_from_avg_price
 from utils.strategy_trade_config import round_buy_quantity
 from utils.strategy_trade_ledger import (
-    REGULAR_SELL,
     SOURCE_API,
     SOURCE_AUTO,
     SOURCE_CONFIRMED,
@@ -162,26 +161,20 @@ def thread_has_filled_order(thread_ts: str) -> bool:
     return _orders().find_one({"slack.thread_ts": thread_ts, "filled_quantity": {"$gt": 0}}, {"_id": 1}) is not None
 
 
-def _signal_order_keys(strategy_ids: list[str], status_filter: dict[str, Any]) -> set[tuple[str, int | str, str]]:
+def _signal_order_keys(strategy_ids: list[str], status_filter: dict[str, Any]) -> set[tuple[str, int, str]]:
     records = _orders().find(
-        {
-            "strategy_id": {"$in": strategy_ids},
-            **status_filter,
-            "$or": [{"round": {"$ne": None}}, {"arbitrary_id": {"$ne": None}}],
-        },
-        {"strategy_id": 1, "round": 1, "side": 1, "arbitrary_id": 1},
+        {"strategy_id": {"$in": strategy_ids}, **status_filter, "round": {"$ne": None}},
+        {"strategy_id": 1, "round": 1, "side": 1},
     )
-    return {
-        (record["strategy_id"], record.get("arbitrary_id") or record["round"], record["side"]) for record in records
-    }
+    return {(record["strategy_id"], record["round"], record["side"]) for record in records}
 
 
-def active_order_keys(strategy_ids: list[str]) -> set[tuple[str, int | str, str]]:
+def active_order_keys(strategy_ids: list[str]) -> set[tuple[str, int, str]]:
     """이 전략들의 아직 끝나지 않은 신호 주문 — (전략, 회차, 구분) 집합(화면 표시용)."""
     return _signal_order_keys(strategy_ids, {"status": {"$in": list(ACTIVE_STATUSES)}})
 
 
-def finished_since_keys(strategy_ids: list[str], since: str) -> set[tuple[str, int | str, str]]:
+def finished_since_keys(strategy_ids: list[str], since: str) -> set[tuple[str, int, str]]:
     """``since``(KST ISO) 이후에 끝난 신호 주문 — (전략, 회차, 구분) 집합.
 
     그 시각 전에 계산한 원장은 이 주문의 체결을 아직 모를 수 있어, 그 원장으로 낸 트리거를 거르는 데 쓴다.
@@ -316,7 +309,6 @@ def resolve_order(
     round_no: int | None,
     *,
     fresh: bool,
-    arbitrary_id: str | None = None,
 ) -> dict[str, Any]:
     """주문 내용 — 가격은 **그 순간의 같은 쪽 1호가 지정가**(매수는 매수 1호가, 매도는 매도 1호가), 매수 수량은 회차 금액과 지정가로, 매도 수량은 해당 회차의 실제 잔여 주수로 정한다.
 
@@ -337,19 +329,11 @@ def resolve_order(
     _require_no_manual_order(strategy, side)
     signal_price = None
     target_round = round_no
-    if arbitrary_id is not None:
-        if side != "sell" or round_no is not None:
-            raise BrokerApiError("임의 매도는 임의 매수 건만 지정할 수 있습니다.")
-        row = next((lot for lot in strategy["arbitrary_lots"] if lot["id"] == arbitrary_id), None)
-        if row is None:
-            raise RoundNotOrderableError(f"{strategy['label']} 임의 매수 건의 잔여 수량이 없습니다.", done=True)
-        signal_price = row["sell_limit"]
-    elif side == "sell" and target_round is None:
+    if side == "sell" and target_round is None:
         target_round = strategy["status"]["held_count"]
         if not target_round:
             raise RoundNotOrderableError(f"{strategy['label']}에 매도할 보유 회차가 없습니다.", done=True)
-    if arbitrary_id is None:
-        row = _require_round_state(strategy, side, target_round) if target_round is not None else None
+    row = _require_round_state(strategy, side, target_round) if target_round is not None else None
     if round_no is not None:
         signal_price = row["sell_limit"] if side == "sell" else (None if row["close_entry"] else row["buy_limit"])
     if side == "buy":
@@ -374,7 +358,6 @@ def resolve_order(
         "venue": venue,
         "country": strategy["country"],
         "instrument_kind": strategy["instrument_kind"],
-        "arbitrary_id": arbitrary_id,
         **_profit_metrics(strategy, row, price),
     }
 
@@ -481,8 +464,6 @@ def place_order(
     side: str,
     round_no: int | None,
     slack: dict[str, str] | None,
-    *,
-    arbitrary_id: str | None = None,
 ) -> dict[str, Any]:
     """전략 종목을 같은 쪽 1호가 지정가로 계좌에 주문하고 기록한다.
 
@@ -495,7 +476,7 @@ def place_order(
     env = account_env(account_id)
     # 주문 직전이라 저장된 원장이 아니라 지금 증권사 기준으로 다시 계산한다.
     with order_precheck(account_id, strategy_id, side):
-        order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=True, arbitrary_id=arbitrary_id)
+        order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=True)
         _require_no_duplicate(account_id, strategy_id, side)
         sign = 1 if side == "buy" else -1
         _require_order_allowed(account_id, env, sign * order["price"] * order["quantity"], 1)
@@ -572,7 +553,6 @@ def _record_base(
         "pool": pool,
         "strategy_id": strategy_id,
         "round": round_no,
-        "arbitrary_id": order.get("arbitrary_id"),
         "strategy_label": order["strategy_label"],
         "ticker": order["ticker"],
         "quantity": order["quantity"],
@@ -685,7 +665,6 @@ def read_trade_history_orders(account_id: str, start: date, as_of: date) -> list
                 "average_fill_price": 1,
                 "signal_origin": 1,
                 "country": 1,
-                "arbitrary_id": 1,
             },
         )
     )
@@ -763,7 +742,7 @@ def auto_follow_orders() -> list[dict[str, Any]]:
                 "slack.auto": True,
                 "status": {"$in": ["pending", "partial"]},
                 "order_no": {"$ne": None},
-                "$or": [{"round": {"$ne": None}}, {"arbitrary_id": {"$ne": None}}],
+                "round": {"$ne": None},
             }
         )
     )
@@ -771,9 +750,9 @@ def auto_follow_orders() -> list[dict[str, Any]]:
 
 def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float | None:
     """따라가기 한계(신호 회수 기준가) — 앞 회차가 없는 1호 매수만 한계 없이 None."""
-    if record["side"] == "buy" and record["round"] == 1 and record.get("arbitrary_id") is None:
+    if record["side"] == "buy" and record["round"] == 1:
         return None
-    limit = withdrawal_level(strategy, record["side"], record["round"], record.get("arbitrary_id"))
+    limit = withdrawal_level(strategy, record["side"], record["round"])
     if limit is None:
         raise BrokerApiError(f"{record['strategy_label']}: 따라가기 한계의 기준 회차를 찾지 못했습니다.")
     return limit
@@ -940,7 +919,6 @@ def serialize_order(record: dict[str, Any]) -> dict[str, Any]:
         "message": record.get("message") or "",
         # 매도 후 재매수 한 짝이면 그 짝의 id — 단독 주문은 None.
         "pair_id": record.get("pair_id"),
-        "arbitrary_id": record.get("arbitrary_id"),
         # 주문을 낸 거래소(국장 KRX·NXT, 미장 거래소 코드) — 슬랙 주문 메시지 제목에 붙는다.
         "venue": record["venue"],
         "uncertain": bool(record.get("uncertain")),
@@ -1156,14 +1134,12 @@ def signal_thread_state(states: dict[str, str]) -> str | None:
 
 
 def round_done(strategy: dict[str, Any], request: dict[str, Any]) -> bool:
-    """주문 메시지가 노린 회차가 이미 처리됐는지 — 매수 N호는 보유 회차가 N 이상, 매도 N호는 N 미만, 임의 매도는 그 건이 없음.
+    """주문 메시지가 노린 회차가 이미 처리됐는지 — 매수 N호는 보유 회차가 N 이상, 매도 N호는 N 미만.
 
     매도 후 재매수는 보유 회차 수로 끝났는지 알 수 없어 그 메시지의 주문 결과로만 판정한다(여기서는 처리되지 않은 것이다).
     """
     if request.get("rebuy"):
         return False
-    if request.get("arbitrary_id") is not None:
-        return all(lot["id"] != request["arbitrary_id"] for lot in strategy["arbitrary_lots"])
     held = int(strategy["status"]["held_count"])
     round_no = request["round"]
     if round_no is None:
@@ -1223,38 +1199,24 @@ def broker_orders_today(account_id: str) -> list[dict[str, Any]]:
 
 def _fill_source(record: dict[str, Any]) -> str:
     """우리 주문 기록의 체결 출처(`strategy_trade_ledger.SOURCE_*`) — 회차 없는 주문은 API 주문 모달, 자동 주문 표시가 있으면 자동."""
-    if record["round"] is None and not record.get("arbitrary_id"):
+    if record["round"] is None:
         return SOURCE_API
     if (record.get("slack") or {}).get("auto") is True:
         return SOURCE_AUTO
     return record.get("signal_origin", SOURCE_CONFIRMED)
 
 
-def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[str, str]]:
-    """우리가 증권사에 낸 주문의 (날짜 YYYYMMDD, 주문번호) → 체결 출처와 매도 대상 — 회차 원장이 체결의 출처를 가릴 때 쓴다.
+def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    """우리가 증권사에 낸 주문의 (날짜 YYYYMMDD, 주문번호) → 체결 출처 — 회차 원장이 체결의 출처를 가릴 때 쓴다.
 
     증권사가 주문을 받은 뒤 우리 기록에 주문번호가 적히기 전(`submitting`)에 원장이 계산되면 우리 주문이 수동으로 잡힌다 —
     그 틈에는 오늘 증권사 주문(``today_rows``) 중 종목·구분·수량·가격이 같은 것을 그 기록의 주문으로 본다.
     """
     records = _orders().find(
         {"account_id": account_id, "order_no": {"$ne": None}},
-        {
-            "order_no": 1,
-            "round": 1,
-            "created_at": 1,
-            "arbitrary_id": 1,
-            "country": 1,
-            "signal_origin": 1,
-            "slack.auto": 1,
-        },
+        {"order_no": 1, "round": 1, "created_at": 1, "country": 1, "signal_origin": 1, "slack.auto": 1},
     )
-    sources = {
-        (_order_date(record), str(int(record["order_no"]))): (
-            _fill_source(record),
-            record.get("arbitrary_id") or REGULAR_SELL,
-        )
-        for record in records
-    }
+    sources = {(_order_date(record), str(int(record["order_no"]))): _fill_source(record) for record in records}
     today = _now()
     today_key = broker_order_date(account_country(account_id), today)
     submitting = _orders().find(
@@ -1264,16 +1226,7 @@ def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tup
             "status": "submitting",
             "created_at": {"$gte": f"{today:%Y-%m-%d}"},
         },
-        {
-            "ticker": 1,
-            "side": 1,
-            "quantity": 1,
-            "price": 1,
-            "round": 1,
-            "arbitrary_id": 1,
-            "signal_origin": 1,
-            "slack.auto": 1,
-        },
+        {"ticker": 1, "side": 1, "quantity": 1, "price": 1, "round": 1, "signal_origin": 1, "slack.auto": 1},
     )
     for record in submitting:
         match = next(
@@ -1289,9 +1242,5 @@ def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tup
             None,
         )
         if match is not None:
-            target = record.get("arbitrary_id")
-            sources[(today_key, match["order_no"])] = (
-                _fill_source(record),
-                target or REGULAR_SELL,
-            )
+            sources[(today_key, match["order_no"])] = _fill_source(record)
     return sources

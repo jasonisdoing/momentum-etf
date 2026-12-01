@@ -68,8 +68,7 @@ def _save_sent_log(sent_log: _SentLog) -> None:
 
 
 def _trigger_key(trigger: dict[str, Any]) -> str:
-    target = trigger.get("arbitrary_id") or trigger["round"]
-    return f"{trigger['strategy_id']}:{target}-{trigger['action']}"
+    return f"{trigger['strategy_id']}:{trigger['round']}-{trigger['action']}"
 
 
 def _matching_signal(sent_log: dict[str, dict[str, Any]], trigger: dict[str, Any]) -> dict[str, Any] | None:
@@ -80,12 +79,7 @@ def _matching_signal(sent_log: dict[str, dict[str, Any]], trigger: dict[str, Any
             and entry["account_id"] == trigger.get("account_id")
             and entry["ticker"] == trigger["ticker"]
         )
-        if (
-            same_target
-            and entry["round"] == trigger["round"]
-            and entry["action"] == trigger["action"]
-            and entry.get("arbitrary_id") == trigger.get("arbitrary_id")
-        ):
+        if same_target and entry["round"] == trigger["round"] and entry["action"] == trigger["action"]:
             return entry
     return None
 
@@ -154,8 +148,6 @@ def _entry_expired(pending: dict[str, Any]) -> bool:
     query = {"slack.thread_ts": root, "round": pending["round"]}
     if not pending.get("rebuy"):
         query["side"] = pending["action"]
-    if pending.get("arbitrary_id") is not None:
-        query["arbitrary_id"] = pending["arbitrary_id"]
     records = list(_orders().find(query))
     return any(record["status"] == "expired" for record in records) and not any(
         record["status"] in ACTIVE_STATUSES for record in records
@@ -200,7 +192,7 @@ def _entry_filled(
         if any(o["status"] == "filled" for o in orders):
             return True
     # 이전 형식의 기록은 회차 상태로 판정하고 새 신호는 주문번호로 사이클을 구분한다.
-    if "fill_cursor" in pending and not pending.get("rebuy") and not pending.get("arbitrary_id"):
+    if "fill_cursor" in pending and not pending.get("rebuy"):
         filled = sum(
             event["quantity"]
             for event in events
@@ -216,8 +208,6 @@ def _confirm_line(pending: dict[str, Any], index: dict[str, Any] | None, country
     now_text = _index_text(index, country) if index else "-"
     asked = pending.get("index_text")
     detail = f"요청 시 {asked} → 지금 {now_text}" if asked else now_text
-    if pending.get("arbitrary_id"):
-        return f"✅ {pending['name']} 임의 매도 확인 · {detail}"
     return build_confirm_line(f"{pending['round']}호 {pending['name']}", pending["action"], detail)
 
 
@@ -278,30 +268,6 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
                     "fill_price": None,
                 }
             )
-    triggers.extend(
-        {
-            "strategy_id": sid,
-            "account_id": strategy_view["account_id"],
-            "strategy_label": label,
-            "country": country,
-            "ticker": strategy_view["ticker"],
-            "name": label,
-            "action": "sell",
-            "round": None,
-            "arbitrary_id": lot["id"],
-            "quantity": lot["quantity"],
-            "limit_price": lot["sell_limit"],
-            "index_level": lot["sell_limit"],
-            "close": index["close"],
-            "index": index,
-            "index_name": index["name"],
-            "profit_pct": (index["close"] / lot["fill_price"] - 1) * 100,
-            "rebuy": False,
-            "fill_price": lot["fill_price"],
-        }
-        for lot in strategy_view["arbitrary_lots"]
-        if index["close"] >= lot["sell_limit"]
-    )
     for trigger in triggers:
         trigger["fill_cursor"] = max((event["cursor"] for event in strategy_view["fill_events"]), default=["", 0])
     return triggers
@@ -446,11 +412,6 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
         lines.extend([f"<!channel> {summary_line}", header_line])
     else:
         lines.append(summary_line)
-    for lot in strategy_view["arbitrary_lots"]:
-        word = "*임의 매도*" if any(t.get("arbitrary_id") == lot["id"] for t in triggers) else "임의 매수"
-        lines.append(
-            f"• {word} · {lot['quantity']:,}주 · 매수 {_level(lot['fill_price'], country)} · 매도 목표 {_level(lot['sell_limit'], country)}"
-        )
 
     # 1~6호 전부 나열 — 상태를 이모지로 즉시 구분한다.
     #   🔴 지금 팔 것 / 🔵 지금 살 것 / 🟢 보유 중 / ⏳ 다음 매수 대기 / ⚪ 이후 회차
@@ -550,7 +511,6 @@ def _log_entry(trigger: dict[str, Any], held_counts: dict[str, int], stamp: str,
         "ticker": trigger["ticker"],
         "name": trigger["name"],
         "round": trigger["round"],
-        "arbitrary_id": trigger.get("arbitrary_id"),
         "quantity": trigger["quantity"],
         "limit_price": trigger["limit_price"],
         "index_text": _index_text(trigger["index"], trigger["country"]),
@@ -617,19 +577,16 @@ def _send_confirms(
 
 def _entry_withdrawal_bounds(entry: dict[str, Any], strategy: dict[str, Any]) -> tuple[float, float] | None:
     """현재 전략 설정(`trigger_pct`)과 회차 현황 기준으로 (회수 기준가, 신호 기준가)를 실시간 계산한다."""
-    threshold = withdrawal_level(strategy, entry["action"], entry["round"], entry.get("arbitrary_id"))
+    threshold = withdrawal_level(strategy, entry["action"], entry["round"])
     if threshold is None:
         return None
-    if entry.get("arbitrary_id") is not None:
-        lot = next(item for item in strategy["arbitrary_lots"] if item["id"] == entry["arbitrary_id"])
-        return threshold, lot["sell_limit"]
     if entry["action"] == "buy":
         row = next((r for r in strategy["rounds"] if r["round"] == entry["round"]), None)
         if row is None or row["close_entry"] or row["buy_limit"] is None:
             return None
         return threshold, row["buy_limit"]
-    row = next(r for r in strategy["rounds"] if r["round"] == entry["round"] and r["held"])
-    if row["sell_limit"] is None:
+    row = next((r for r in strategy["rounds"] if r["round"] == entry["round"] and r["held"]), None)
+    if row is None or row["sell_limit"] is None:
         return None
     return threshold, row["sell_limit"]
 
@@ -711,14 +668,12 @@ def _settle_unused_signals(
         held = strategy["status"]["held_count"]
         fills = {row["round"]: row["fill_price"] for row in strategy["rounds"] if row["held"]}
         held_quantities = {row["round"]: row["quantity"] for row in strategy["rounds"] if row["held"]}
-        held_quantities.update({lot["id"]: lot["quantity"] for lot in strategy["arbitrary_lots"]})
         if any(
             _round_filled(entry, held, fills)
-            or (entry.get("arbitrary_id") is not None and entry["arbitrary_id"] not in held_quantities)
             or (
                 entry["action"] == "sell"
                 and entry.get("quantity") is not None
-                and held_quantities.get(entry.get("arbitrary_id") or entry["round"], 0) < entry["quantity"]
+                and held_quantities.get(entry["round"], 0) < entry["quantity"]
             )
             for entry in entries
         ):
@@ -884,8 +839,7 @@ def _notify_prepared_view(
         triggers = [
             trigger
             for trigger in triggers
-            if (trigger["strategy_id"], trigger.get("arbitrary_id") or trigger["round"], trigger["action"])
-            not in in_flight
+            if (trigger["strategy_id"], trigger["round"], trigger["action"]) not in in_flight
             and not (trigger["rebuy"] and (trigger["strategy_id"], trigger["round"], "buy") in in_flight)
         ]
 
@@ -899,23 +853,16 @@ def _notify_prepared_view(
     held_counts = _held_counts({"strategies": open_strategies})
     held_fills = _held_fills({"strategies": open_strategies})
     events = {s["strategy_id"]: s["fill_events"] for s in open_strategies}
-    arbitrary_ids = {
-        strategy["strategy_id"]: {lot["id"] for lot in strategy["arbitrary_lots"]} for strategy in open_strategies
-    }
     confirmed = pop_filled(
         sent_log,
         # 준비 이후 수동으로 보낸 신호는 이전 원장으로 체결 판정하지 않는다.
         lambda pending: str(pending.get("strategy_id")) in held_counts
         and pending.get("at", "") <= snapshot_at
-        and (
-            pending["arbitrary_id"] not in arbitrary_ids[pending["strategy_id"]]
-            if pending.get("arbitrary_id")
-            else _entry_filled(
-                pending,
-                held_counts[pending["strategy_id"]],
-                held_fills[pending["strategy_id"]],
-                events[pending["strategy_id"]],
-            )
+        and _entry_filled(
+            pending,
+            held_counts[pending["strategy_id"]],
+            held_fills[pending["strategy_id"]],
+            events[pending["strategy_id"]],
         ),
     )
     dropped = _drop_closed_session_signals(sent_log, {strategy["strategy_id"] for strategy in open_strategies})
@@ -1019,7 +966,6 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
     if row["quantity"] <= 0 or (side == "buy" and (row["cash_short"] or row["budget_short"])):
         raise ValueError("주문 가능한 수량 또는 예수금이 부족합니다.")
     forced = deepcopy(strategy)
-    forced["arbitrary_lots"] = []
     for item in forced["rounds"]:
         item["buy_reached"] = item["round"] == round_no and side == "buy"
         item["sell_reached"] = item["round"] == round_no and side == "sell"

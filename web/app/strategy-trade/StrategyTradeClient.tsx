@@ -81,7 +81,7 @@ type Status = {
   last_buy_price: number | null;
 };
 
-type TradeSide = "buy" | "sell" | "arbitrary_buy" | "arbitrary_sell";
+type TradeSide = "buy" | "sell";
 /** 회차 표의 체결 뱃지 — 짝 번호(`pairs`)는 매수는 자기 번호, 매도는 판 매수의 번호다(최근 30일 안 매수만). */
 /** 체결 출처 — 백엔드 `strategy_trade_ledger.SOURCE_*`. */
 type FillSource = "auto" | "confirmed" | "manual_order" | "api" | "hts";
@@ -90,8 +90,6 @@ type TradeBadge = { side: TradeSide; pairs: number[]; source: FillSource; seq?: 
 const FILL_LABELS = {
   buy: "매수",
   sell: "매도",
-  arbitrary_buy: "임의 매수",
-  arbitrary_sell: "임의 매도",
 } as const;
 
 export type RoundRow = {
@@ -152,7 +150,6 @@ export type StrategyView = {
   config: StrategyConfig;
   index: IndexStatus;
   status: Status;
-  arbitrary_lots: Array<{ id: string; quantity: number; fill_price: number; bought_on: string; sell_limit: number }>;
   /** 사다리 위치별 · 날짜별 매수·매도(체결 순서) — 최근 30일. */
   trades_by_position: Record<string, Record<string, TradeBadge[]>>;
   /** 사다리 위치별 가격 — 지금 1호 체결가 × (1 − 간격%)^(위치−1)을 호가로 맞춘 값. 보유가 없으면 비어 있다. */
@@ -526,7 +523,7 @@ function DailyTradeBadges({ badges }: { badges: TradeBadge[] }) {
         ].filter((value) => value !== null).join("\n");
         return (
           <span key={idx} className="strategyTradeHistoryMark" title={description}
-            style={{ color: FILL_COLORS[badge.side.endsWith("buy") ? "buy" : "sell"] }}>
+            style={{ color: FILL_COLORS[badge.side] }}>
             {label}·{source.short}
           </span>
         );
@@ -1312,7 +1309,13 @@ function AccountSettingsCard({
       }
       // 이어서 운용하는 전략은 보유 회차보다 적게 줄일 수 없다(서버도 같은 검사를 한다).
       const strategy = row.strategy_id ? strategiesById.get(row.strategy_id) : undefined;
-      if (strategy && !("error" in strategy) && strategy.ticker === row.ticker && rounds < strategy.status.held_count) {
+      if (
+        strategy &&
+        !("error" in strategy) &&
+        strategy.ticker === row.ticker &&
+        rounds < strategy.config.rounds &&
+        rounds < strategy.status.held_count
+      ) {
         return void toast.error(`${label}: 회차 수는 보유 회차(${strategy.status.held_count}) 이상이어야 합니다.`);
       }
       strategies.push({
@@ -1895,14 +1898,6 @@ function StrategySection({
         ) : null}
         <HistorySummary summary={view.history_summary} krwRate={krwRate} />
       </TradeMetricsLine>
-
-      {view.arbitrary_lots.map((lot) => (
-        <div key={lot.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: "var(--fs-sm)" }}>
-          <StatusBadge color={FILL_COLORS.buy}>임의 매수</StatusBadge>
-          <span>{lot.bought_on} · {formatCurrencyPrice(lot.fill_price, currency)} · {formatNumber(lot.quantity)}주</span>
-          <span style={{ color: SELL_BADGE_COLOR }}>임의 매도 목표 {formatCurrencyPrice(lot.sell_limit, currency)}</span>
-        </div>
-      ))}
 
       {/* 회차 표 */}
       <div ref={scrollRef} className="strategyTradeHistoryScroll">

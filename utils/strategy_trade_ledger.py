@@ -10,8 +10,8 @@
   2. **최근 `LOOKBACK_DAYS` 일** — 그 전의 보유(`잔고 − 기간 순매수`)를 체결가를 모르는 기초분으로 맨 아래에 두고 재생한다.
      기초분이 남으면 이전 날짜의 연속된 저장 캐시를 거슬러 보유가 0이던 시점부터 복구한다. 캐시가 끊기면 오류다.
   재생 결과가 잔고와 다르면 평균단가로 대신하지 않고 `LedgerError` 로 알린다.
-- 재생은 주식 단위다. 가격 순서가 역전되는 매수는 임의 매수로 보관하고, 전략 주문은 기록된 매도 대상에서 뺀다.
-  회차는 원주문(정정 포함) 단위 매수 로트 하나다.
+- 재생은 주식 단위다. 모든 매수는 체결가 내림차순(비싼 것=1호, 가장 싼 것=마지막 회차)으로 두고,
+  매도는 항상 가장 싼 보유 로트(맨 뒤)부터 뺀다. 회차는 원주문(정정 포함) 단위 매수 로트 하나다.
 - 지난 날짜의 조회 결과는 바뀌지 않아 DB(`strategy_trade_day_fills`)에 한 번만 받아 둔다. 오늘은 매번 조회한다.
 - 계산은 증권사를 여러 번 불러 느리다(약 8초). 사고팔기 알림 배치가 `refresh_ledgers` 로 계산해 DB(`strategy_trade_ledgers`)에
   저장하고, 화면은 `read_ledgers` 로 저장된 값만 읽는다. 주문 직전 확인만 그 순간 다시 계산한다.
@@ -70,8 +70,6 @@ class Trade:
     price: float
     source: str
     order_no: str | None
-    sell_target: str | None = None
-    arbitrary_shares: int = 0
     #: 매도 체결의 실현손익(종목 통화, 수수료·세금 제외) — 팔린 로트의 체결가와 비교한다. 매수이거나
     #: 체결가를 모르는 기초분을 판 경우, 이 필드가 생기기 전에 저장된 체결은 None(모름)이다.
     realized: float | None = None
@@ -85,7 +83,6 @@ class Lot:
     price: float
     day: str
     source: str
-    arbitrary_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,16 +155,13 @@ def _past_fills(account_id: str, day: date) -> list[dict[str, Any]]:
     return rows
 
 
-def _day_trades(
-    rows: list[dict[str, Any]], ticker: str, day: date, sources: dict[tuple[str, str], tuple[str, str | None]]
-) -> list[Trade]:
+def _day_trades(rows: list[dict[str, Any]], ticker: str, day: date, sources: dict[tuple[str, str], str]) -> list[Trade]:
     """그날 그 종목의 체결 — 주문번호 순(같은 날 안의 순서)."""
     trades: list[tuple[int, Trade]] = []
     for row in rows:
         if row["ticker"] != ticker:
             continue
-        order = sources.get((f"{day:%Y%m%d}", row["order_no"]))
-        source = order[0] if order else SOURCE_HTS
+        source = sources.get((f"{day:%Y%m%d}", row["order_no"])) or SOURCE_HTS
         trade = Trade(
             day.isoformat(),
             is_buy(row),
@@ -175,7 +169,6 @@ def _day_trades(
             row["average_fill_price"],
             source,
             row["order_no"],
-            order[1] if order else None,
             filled_at=row.get("filled_at"),
         )
         trades.append((int(row["order_no"]), trade))
@@ -199,7 +192,7 @@ def recent_trades(
     ledger: Ledger,
     ticker: str,
     cached_days: dict[date, list[dict[str, Any]]],
-    sources: dict[tuple[str, str], tuple[str, str]],
+    sources: dict[tuple[str, str], str],
 ) -> list[Trade]:
     """`history_start` 부터의 체결(오래된 순) — 원장 체결 앞에 일별 캐시의 과거 체결을 이어 붙인다.
 
@@ -229,16 +222,38 @@ def recent_trades(
     return [*reversed(past), *trades]
 
 
-REGULAR_SELL = "regular"
-
-
 @dataclass
 class TradeLayout:
     """원장 재생으로 확인한 매도 대상·매수 회차·현재 남은 매수 로트."""
 
-    sold_lots: list[list[tuple[int | None, bool, int]]]
+    sold_lots: list[list[tuple[int | None, int]]]
     buy_rounds: dict[int, int]
     held_buys: list[tuple[int | None, Lot]]
+
+
+def _insert_index(lots: list[Lot], price: float) -> int:
+    """체결가 내림차순 위치 — 기초분(`_SOURCE_UNKNOWN`)은 맨 앞에 두고, 같은 가격은 나중 체결을 뒤에 둔다."""
+    for idx, lot in enumerate(lots):
+        if lot.source != _SOURCE_UNKNOWN and price > lot.price:
+            return idx
+    return len(lots)
+
+
+def _lot_from_doc(raw: dict[str, Any]) -> Lot:
+    return Lot(shares=int(raw["shares"]), price=float(raw["price"]), day=str(raw["day"]), source=str(raw["source"]))
+
+
+def _trade_from_doc(raw: dict[str, Any]) -> Trade:
+    return Trade(
+        day=str(raw["day"]),
+        buy=bool(raw["buy"]),
+        shares=int(raw["shares"]),
+        price=float(raw["price"]),
+        source=str(raw["source"]),
+        order_no=raw.get("order_no"),
+        realized=raw.get("realized"),
+        filled_at=raw.get("filled_at"),
+    )
 
 
 def _replay(
@@ -247,7 +262,7 @@ def _replay(
     recorded: list[Trade] | None = None,
     layout: TradeLayout | None = None,
 ) -> list[Lot]:
-    """실제 체결을 순서대로 반영한다. 수동 매도는 가장 최근 임의 매수부터 차감한다.
+    """실제 체결을 순서대로 반영한다 — 보유 로트는 가격 내림차순이며 매도는 가장 싼 로트부터 차감한다.
 
     ``layout`` 을 주면 체결 연결과 회차를 같은 재생 과정에서 수집한다. 초기 보유의 회차 수는 추정하지 않는다.
     """
@@ -255,53 +270,38 @@ def _replay(
     # 로트마다 그 로트를 만든 매수 체결의 순번 — 처음 받은 로트는 None. `lots` 와 같은 순서로 움직인다.
     origins: list[int | None] = [None] * len(lots)
     for index, trade in enumerate(trades):
-        taken: list[tuple[int | None, bool, int]] = []
-        arbitrary_shares = 0
+        taken: list[tuple[int | None, int]] = []
         if trade.buy:
-            last = next((lot for lot in reversed(lots) if lot.arbitrary_id is None), None)
-            arbitrary_id = None
-            if last is not None and last.price > 0 and trade.price >= last.price:
-                order = trade.order_no if trade.order_no is not None else f"legacy-{index}"
-                arbitrary_id = f"{trade.day}:{order}"
-                arbitrary_shares = trade.shares
-            lots.append(Lot(trade.shares, trade.price, trade.day, trade.source, arbitrary_id))
-            origins.append(index)
-            if layout is not None and arbitrary_id is None:
-                layout.buy_rounds[index] = sum(lot.arbitrary_id is None for lot in lots)
+            pos = _insert_index(lots, trade.price)
+            lots.insert(pos, Lot(trade.shares, trade.price, trade.day, trade.source))
+            origins.insert(pos, index)
+            if layout is not None:
+                layout.buy_rounds[index] = sum(lot.source != _SOURCE_UNKNOWN for lot in lots[: pos + 1])
         remaining = 0 if trade.buy else trade.shares
         realized: float | None = None if trade.buy else 0.0
         while remaining > 0:
-            indices = range(len(lots) - 1, -1, -1)
-            if trade.sell_target is None:
-                target = next((i for i in indices if lots[i].arbitrary_id is not None), len(lots) - 1)
-            else:
-                lot_id = None if trade.sell_target == REGULAR_SELL else trade.sell_target
-                target = next((i for i in indices if lots[i].arbitrary_id == lot_id), -1)
-            if target < 0:
+            if not lots:
                 raise LedgerError(f"{trade.day} 매도가 대상 보유 수량을 넘습니다 — 체결 이력을 확인하세요.")
-            top = lots[target]
+            top = lots[-1]
+            origin = origins[-1]
             take = min(remaining, top.shares)
             if top.source == _SOURCE_UNKNOWN:
                 realized = None
             elif realized is not None:
                 realized += take * (trade.price - top.price)
-            if top.arbitrary_id is not None:
-                arbitrary_shares += take
-            taken.append((origins[target], top.arbitrary_id is not None, take))
+            taken.append((origin, take))
             if take == top.shares:
-                lots.pop(target)
-                origins.pop(target)
+                lots.pop()
+                origins.pop()
             else:
-                lots[target] = replace(top, shares=top.shares - take)
+                lots[-1] = replace(top, shares=top.shares - take)
             remaining -= take
         if recorded is not None:
-            recorded.append(replace(trade, arbitrary_shares=arbitrary_shares, realized=realized))
+            recorded.append(replace(trade, realized=realized))
         if layout is not None:
             layout.sold_lots.append(taken)
     if layout is not None:
-        layout.held_buys = [
-            (origin, lot) for origin, lot in zip(origins, lots, strict=True) if lot.arbitrary_id is None
-        ]
+        layout.held_buys = list(zip(origins, lots, strict=True))
     return lots
 
 
@@ -316,15 +316,15 @@ def trade_layout(trades: list[Trade], opening: int) -> TradeLayout:
 
 
 def _anchor_lots(rows: list[dict[str, Any]]) -> list[Lot]:
-    lots = []
-    last_regular = 0.0
-    for index, row in enumerate(rows):
-        lot = Lot(**row)
-        if "arbitrary_id" not in row and 0 < last_regular <= lot.price:
-            lot = replace(lot, arbitrary_id=f"{lot.day}:anchor-{index}")
-        if lot.arbitrary_id is None:
-            last_regular = lot.price
-        lots.append(lot)
+    """기준점·저장본 로트를 기초분 우선 + 체결가 내림차순으로 정렬한다."""
+    lots: list[Lot] = []
+    for row in rows:
+        lot = _lot_from_doc(row)
+        if lot.source == _SOURCE_UNKNOWN:
+            unknown_end = sum(1 for item in lots if item.source == _SOURCE_UNKNOWN)
+            lots.insert(unknown_end, lot)
+        else:
+            lots.insert(_insert_index(lots, lot.price), lot)
     return lots
 
 
@@ -377,7 +377,7 @@ def _from_window(history: _History, ticker: str, quantity: int) -> tuple[list[Tr
         closing = _replay([Lot(base, 0.0, "", _SOURCE_UNKNOWN)] if base else [], past, recorded)
         lots = _replay(closing, today)
     except LedgerError:
-        # 조회 기간 이전 임의 보유를 지정한 매도도 실제 매수 기록부터 복구해야 한다.
+        # 기초 보유가 있는데 매도가 겹친 경우도 실제 매수 기록부터 복구한다.
         if base > 0:
             return _from_cached_history(history, ticker, quantity, past, today, base)
         raise
@@ -433,7 +433,7 @@ def _replay_known_history(past: list[Trade], today: list[Trade], quantity: int) 
 def _manual_orders(
     today_rows: list[dict[str, Any]],
     tickers: list[str],
-    sources: dict[tuple[str, str], tuple[str, str | None]],
+    sources: dict[tuple[str, str], str],
     account_id: str,
 ) -> dict[str, list[dict[str, Any]]]:
     from utils.strategy_trade_orders import ACTIVE_STATUSES, _order_date, _orders
@@ -530,7 +530,7 @@ def compute_ledgers(
         today_iso = today.isoformat()
         replay_start = trades[0].day if trades else today_iso
         prior = [trade for trade in stored.get(ticker, {}).get("trades", []) if cutoff <= trade["day"] < replay_start]
-        recorded = [Trade(**{"order_no": None, **trade}) for trade in prior]
+        recorded = [_trade_from_doc(trade) for trade in prior]
         recorded.extend(trade for trade in trades if trade.day < today_iso)
         lots = _replay(closing, [trade for trade in trades if trade.day == today_iso], recorded)
         ledger = Ledger(
@@ -589,7 +589,7 @@ def _from_doc(doc: dict[str, Any]) -> Ledger | LedgerError:
     return Ledger(
         quantity=doc["quantity"],
         lots=tuple(_anchor_lots(doc["lots"])),
-        trades=tuple(Trade(**{"order_no": None, **trade}) for trade in doc["trades"]),
+        trades=tuple(_trade_from_doc(trade) for trade in doc["trades"]),
         manual_orders=tuple(doc["manual_orders"]),
         computed_at=doc["computed_at"],
         country=doc["country"],
@@ -639,33 +639,9 @@ def forget_ledgers(account_id: str, keep: list[str], *, before: str) -> None:
 def read_ledgers(account_id: str, tickers: list[str]) -> dict[str, Ledger | LedgerError]:
     """배치가 저장해 둔 원장을 읽는다 — 아직 계산된 적이 없는 종목은 `LedgerError` 로 알린다."""
     stored = {doc["ticker"]: doc for doc in _snapshots().find({"account_id": account_id, "ticker": {"$in": tickers}})}
-    result = {
+    return {
         ticker: _from_doc(stored[ticker])
         if ticker in stored
         else LedgerError("아직 계산되지 않았습니다 — 사고팔기 알림 배치가 한 번 돈 뒤에 표시됩니다.")
         for ticker in tickers
     }
-    for ticker, ledger in result.items():
-        if isinstance(ledger, LedgerError) or all("arbitrary_shares" in trade for trade in stored[ticker]["trades"]):
-            continue
-        # 갱신 전 저장본도 직전 마감 기준점이 있으면 당일 임의 체결을 확인할 수 있다.
-        anchor = _anchors().find_one(
-            {"_id": stored[ticker]["_id"], "as_of": (ledger.as_of - timedelta(days=1)).isoformat()}
-        )
-        if anchor is None:
-            continue
-        day = ledger.as_of.isoformat()
-        recorded = [trade for trade in ledger.trades if trade.day < day]
-        today = [
-            replace(trade, sell_target=REGULAR_SELL) if not trade.buy and trade.source in SIGNAL_SOURCES else trade
-            for trade in ledger.trades
-            if trade.day == day
-        ]
-        try:
-            lots = _replay(_anchor_lots(anchor["lots"]), today, recorded)
-            _require_held(lots, ledger.quantity)
-        except LedgerError as error:
-            result[ticker] = error
-        else:
-            result[ticker] = replace(ledger, lots=tuple(lots), trades=tuple(recorded))
-    return result

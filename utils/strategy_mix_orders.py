@@ -239,7 +239,6 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
         "ticker": ticker,
         "quantity": quantity,
         "rebuy": False,
-        "arbitrary_id": None,
         "mix_action_key": action_key,
     }
     account_name = get_account_settings(account_id).get("name") or account_id
