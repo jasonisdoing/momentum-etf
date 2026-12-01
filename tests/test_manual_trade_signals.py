@@ -1305,7 +1305,7 @@ class TradeLedgerRecoveryTest(TestCase):
         self.assertEqual(sum(lot.shares for lot in closing), 113)
 
     def test_invalid_remaining_buy_price_is_not_replaced_with_average(self):
-        self.cache.docs[0]["rows"][0]["average_fill_price"] = 0
+        self.rows[date(2026, 11, 18)][0]["average_fill_price"] = 0
         with self.assertRaises(ledger.LedgerError):
             ledger._from_window(self.history, "ETF", 113)
 
@@ -1912,12 +1912,12 @@ class TradeHistoryRoundPlacementTest(TestCase):
         view, snapshot = self.attach(trades)
         self.assertEqual([lot.price for lot in snapshot.lots], [105, 100, 90])
         self.assertEqual(self.positions_for(view, "buy", 2), [trade_service.ladder.ladder_position(180, 105, 10)])
-        self.assertEqual(self.positions_for(view, "buy", 6), [1])
+        self.assertEqual(self.positions_for(view, "buy", 5), [1])
         self.assertEqual(
-            self.positions_for(view, "buy", 4), [next(r["position"] for r in view["rounds"] if r["round"] == 2)]
+            self.positions_for(view, "buy", 3), [next(r["position"] for r in view["rounds"] if r["round"] == 2)]
         )
         self.assertEqual(
-            self.positions_for(view, "buy", 5), [next(r["position"] for r in view["rounds"] if r["round"] == 3)]
+            self.positions_for(view, "buy", 4), [next(r["position"] for r in view["rounds"] if r["round"] == 3)]
         )
 
     def test_paired_orders_use_us_order_date_after_korean_midnight(self):
