@@ -692,10 +692,10 @@ function formatFirstEntryUntil(
 ): { text: string; tooltip: string } {
   const targetMs = Date.parse(item.entryAt);
   if (item.open) {
-    return { text: "지금 매수", tooltip: `지금 1호 매수 구간 (${item.entryTime})` };
+    return { text: "지금 1호 매수", tooltip: `지금 1호 매수 구간 (${item.entryTime})` };
   }
   if (!Number.isFinite(targetMs)) {
-    return { text: item.entryTime, tooltip: `${item.entryTime} 1호 매수 예정` };
+    return { text: `${item.entryTime} 매수`, tooltip: `${item.entryTime} 1호 매수 예정` };
   }
   const target = kstDateParts(targetMs);
   const today = kstDateParts(nowMs);
@@ -705,16 +705,19 @@ function formatFirstEntryUntil(
     const remainMin = Math.max(1, Math.ceil((targetMs - nowMs) / 60_000));
     const h = Math.floor(remainMin / 60);
     const m = remainMin % 60;
-    const text = h > 0 ? (m > 0 ? `${h}시간 ${m}분 후` : `${h}시간 후`) : `${m}분 후`;
+    const text = h > 0 ? (m > 0 ? `${h}시간 ${m}분 후 매수` : `${h}시간 후 매수`) : `${m}분 후 매수`;
     return { text, tooltip };
   }
   if (target.dayKey === tomorrow.dayKey) {
-    return { text: `내일 ${item.entryTime}`, tooltip };
+    return { text: `내일 ${item.entryTime} 매수`, tooltip };
   }
-  return { text: `${target.weekday} ${item.entryTime}`, tooltip };
+  return { text: `${target.weekday} ${item.entryTime} 매수`, tooltip };
 }
 
-function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
+function buildTradeUntil(
+  status: Status | undefined,
+  dailyChangePct: number | null | undefined,
+): TradeUntil | undefined {
   if (!status) return undefined;
   if (status.waiting_first_entry && status.first_entry_at) {
     return {
@@ -741,7 +744,13 @@ function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
   if (buyPct != null && buyPct >= 0) {
     return { kind: "pct", side: "buy", reached: true, pct: buyPct, tooltip, sortKey: -1 };
   }
-  if (sellPct != null && (buyPct == null || Math.abs(sellPct) <= Math.abs(buyPct))) {
+  const showSell =
+    sellPct != null &&
+    (buyPct == null ||
+      (dailyChangePct != null && dailyChangePct !== 0
+        ? dailyChangePct > 0
+        : Math.abs(sellPct) <= Math.abs(buyPct)));
+  if (showSell) {
     return { kind: "pct", side: "sell", reached: false, pct: sellPct, tooltip, sortKey: Math.abs(sellPct) };
   }
   const pct = buyPct!;
@@ -1037,7 +1046,7 @@ function AccountSettingsCard({
         recentTradeCount: status?.recent_buy_count != null && status?.recent_sell_count != null
           ? { buy: status.recent_buy_count, sell: status.recent_sell_count }
           : undefined,
-        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status),
+        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status, quote?.change_pct),
         memo: memos[row.ticker] ?? "",
         statusRounds: validStrategy ? validStrategy.rounds.filter(hasRoundStatus) : [],
         current_price: price == null ? undefined : String(price),
@@ -1223,8 +1232,8 @@ function AccountSettingsCard({
             {
               colId: "tradeUntil",
               headerName: "거래까지",
-              headerTooltip: "보유 중이면 매수·매도 중 더 가까운 목표까지 남은 %, 보유 0주이면 다음 1호 매수까지 남은 시간",
-              width: 102,
+              headerTooltip: "보유 중이면 일간(+) 매도·일간(-) 매수·0%일 때 더 가까운 목표까지 남은 %, 보유 0주이면 다음 1호 매수까지 남은 시간",
+              width: 152,
               type: "rightAligned",
               valueGetter: ({ data }) => {
                 const item = data?.tradeUntil;
@@ -1252,7 +1261,9 @@ function AccountSettingsCard({
                   );
                 }
                 const color = item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR;
-                const text = item.reached ? (item.side === "sell" ? "매도 도달" : "매수 도달") : formatSigned(item.pct);
+                const text = item.reached
+                  ? (item.side === "sell" ? "매도 도달" : "매수 도달")
+                  : `${formatSigned(item.pct)} ${item.side === "sell" ? "오르면 매도" : "내리면 매수"}`;
                 return <span style={{ color, fontWeight: 700 }}>{text}</span>;
               },
             } satisfies ColDef<TradeListRow>,
