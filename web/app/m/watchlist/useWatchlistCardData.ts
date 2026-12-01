@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 export type ChartPoint = { time: number; value: number };
-export type CardChart = { points: ChartPoint[]; trading_date: string; interval_minutes: number };
+export type CardChart = { points: ChartPoint[]; trading_date: string; interval_minutes: number; window: "session" | "24h" };
 type ChartState = { key: string; charts: Record<string, CardChart>; errors: Record<string, string>; names: Record<string, string | null>; nameError: string | null };
 
 /** 차트·종목명은 가격과 독립적으로 가져오고, 차트 실패 시 마지막 정상 차트를 유지한다. */
@@ -51,7 +51,7 @@ export function useWatchlistCardData(country: string | null, symbols: string, en
           const symbol = queue.shift()!;
           try {
             const data = await request(`/api/watchlists/chart?${new URLSearchParams({ country, ticker: symbol })}`, 15000);
-            if (!Array.isArray(data.points) || data.points.length === 0 || typeof data.trading_date !== "string" || !Number.isInteger(data.interval_minutes)
+            if (!Array.isArray(data.points) || data.points.length === 0 || typeof data.trading_date !== "string" || (data.window !== "session" && data.window !== "24h") || !Number.isInteger(data.interval_minutes)
               || data.points.some((point: ChartPoint) => !Number.isFinite(point.time) || !Number.isFinite(point.value))) throw new Error("차트 응답 오류");
             update((previous) => {
               const errors = { ...previous.errors }; delete errors[symbol];

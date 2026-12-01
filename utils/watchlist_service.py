@@ -90,7 +90,8 @@ def _public(document: dict | None) -> dict:
         "quote_stale_seconds": WATCHLIST_QUOTE_STALE_SECONDS,
         "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
         "reference_options": [
-            {key: item[key] for key in ("symbol", "name", "price_unit")} for item in WATCHLIST_REFERENCE_ITEMS
+            {**{key: item[key] for key in ("symbol", "name", "price_unit")}, "charts_supported": True}
+            for item in WATCHLIST_REFERENCE_ITEMS
         ],
         "pool_options": {"au": [{"ticker": ticker, "name": name} for ticker, name in sorted(au_pool.items())]},
     }

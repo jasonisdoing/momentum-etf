@@ -254,13 +254,23 @@ def get_yahoo_symbol_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, flo
     return {**cached_result, **fetched_filtered}
 
 
+def reference_quote_source_symbol(symbol: str) -> str:
+    """참고 시세·차트가 같은 원천 심볼을 사용한다. 환율 매핑은 공통 환율 설정을 따른다."""
+    from config import WATCHLIST_REFERENCE_ITEMS
+
+    item = next((item for item in WATCHLIST_REFERENCE_ITEMS if item["symbol"] == symbol), None)
+    if item is None:
+        raise ValueError(f"지원하지 않는 참고 항목입니다: {symbol}")
+    return _FX_SYMBOL_BY_CODE[item["currency"]] if item["currency"] is not None else item["source_symbol"]
+
+
 def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
     """관심목록 참고 항목도 기존 공통 환율·지연 선물 시세로 확정한다."""
     from config import WATCHLIST_REFERENCE_ITEMS
 
     selected = [item for item in WATCHLIST_REFERENCE_ITEMS if item["symbol"] in symbols]
     currencies = [item["currency"] for item in selected if item["currency"] is not None]
-    yahoo_symbols = [item["source_symbol"] for item in selected if item["currency"] is None]
+    yahoo_symbols = [reference_quote_source_symbol(item["symbol"]) for item in selected if item["currency"] is None]
     rates = get_exchange_rates(currencies) if currencies else {}
     futures = get_yahoo_symbol_snapshot(yahoo_symbols) if yahoo_symbols else {}
     result = {}
@@ -270,7 +280,7 @@ def get_reference_quote_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, 
             if row is not None:
                 result[item["symbol"]] = {"nowVal": row.get("rate"), "changeRate": row.get("change_pct")}
         else:
-            row = futures.get(item["source_symbol"])
+            row = futures.get(reference_quote_source_symbol(item["symbol"]))
             if row is not None:
                 result[item["symbol"]] = {"nowVal": row.get("nowVal"), "changeRate": row.get("changeRate")}
         if item["symbol"] in result:

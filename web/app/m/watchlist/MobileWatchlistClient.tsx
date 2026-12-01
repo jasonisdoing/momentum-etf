@@ -73,8 +73,12 @@ export function MobileWatchlistClient() {
   const symbols = selected ? [...new Set(allListStocks.map((stock) => stock.symbol))].sort().join(",") : "";
   const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null);
 
-  const chartSymbols = allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
-  const cardData = useWatchlistCardData(country, chartSymbols, viewMode === "cards" && countryOption?.charts_supported === true, chartRefreshSeconds);
+  const supportsChart = (stock: WatchStock) => {
+    const reference = referenceOptions.find((item) => item.symbol === stock.symbol);
+    return reference ? reference.charts_supported : countryOption?.charts_supported === true;
+  };
+  const chartSymbols = allListStocks.filter(supportsChart).map((stock) => stock.symbol).sort().join(",");
+  const cardData = useWatchlistCardData(country, chartSymbols, viewMode === "cards" && chartSymbols.length > 0, chartRefreshSeconds);
 
   const countryPool = country ? (poolOptions[country] ?? []) : [];
   const normalizedPoolQuery = poolQuery.trim().toLowerCase();
@@ -227,7 +231,7 @@ export function MobileWatchlistClient() {
       {showExtended && (viewMode === "list" || !reference) ? <span className={styles.change} style={{ color: signColor(quote?.extended_change_pct) }}>
         {reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(quote?.extended_change_pct)}{refreshDelay}</>}
       </span> : null}
-      {viewMode === "cards" && !reference && countryOption?.charts_supported ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
+      {viewMode === "cards" && supportsChart(stock) ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
       {editing ? <OrderControls label={label} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
         onDelete={() => setRemoval({ title: "항목 삭제", description: `${label}을 관심목록에서 삭제합니다.`, remove: () => {

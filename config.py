@@ -89,6 +89,14 @@ WATCHLIST_REFERENCE_ITEMS = (
         "delay_label": "지연",
     },
     {
+        "symbol": "SP500_FUT",
+        "name": "S&P500 선물",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "ES=F",
+        "delay_label": "지연",
+    },
+    {
         "symbol": "VIX",
         "name": "VIX 변동성지수",
         "price_unit": "POINT",

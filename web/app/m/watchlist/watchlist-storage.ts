@@ -3,7 +3,7 @@ import type { ReferencePriceUnit } from "@/lib/price-format";
 export type WatchStock = { id: string; symbol: string; name?: string | null };
 export type WatchGroup = { id: string; name: string; stocks: WatchStock[] };
 export type Watchlist = { id: string; name: string; country: string; stocks: WatchStock[]; groups: WatchGroup[] };
-export type ReferenceItem = { symbol: string; name: string; price_unit: ReferencePriceUnit };
+export type ReferenceItem = { symbol: string; name: string; price_unit: ReferencePriceUnit; charts_supported: boolean };
 export type PoolOption = { ticker: string; name: string };
 export type WatchlistCountry = {
   value: string; label: string; emoji: string; input_label: string; placeholder: string;

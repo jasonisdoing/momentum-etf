@@ -23,12 +23,12 @@ export function WatchlistCardChart({ chart, error, label }: { chart: CardChart |
   if (!chart) return <div className={styles.cardChart}><span role={error ? "status" : undefined}>{error ?? "차트 조회 중"}</span></div>;
   const geometry = chartGeometry(chart.points);
   return <div className={styles.cardChart}>
-    <svg viewBox="0 0 240 72" preserveAspectRatio="none" role="img" aria-label={`${label} ${chart.trading_date} 장중 가격 흐름`}>
+    <svg viewBox="0 0 240 72" preserveAspectRatio="none" role="img" aria-label={`${label} ${chart.trading_date} ${chart.window === "24h" ? "최근 24시간" : "장중"} 가격 흐름`}>
       <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity="0.25" /><stop offset="100%" stopColor="currentColor" stopOpacity="0" /></linearGradient></defs>
       <path d={geometry.area} fill={`url(#${gradient})`} />
       <path d={geometry.line} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       {chart.points.length === 1 ? <circle cx={geometry.coordinates[0].x} cy={geometry.coordinates[0].y} r="3" fill="currentColor" /> : null}
     </svg>
-    <small>{chart.trading_date.slice(5).replace("-", "/")} · {chart.interval_minutes}분봉{error ? " · 갱신 지연" : ""}</small>
+    <small>{chart.window === "24h" ? "24시간 · " : ""}{chart.trading_date.slice(5).replace("-", "/")} · {chart.interval_minutes}분봉{error ? " · 갱신 지연" : ""}</small>
   </div>;
 }
