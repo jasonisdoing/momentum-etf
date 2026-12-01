@@ -12,6 +12,8 @@ const proxy = createFastApiProxy({
     path: "/internal/strategy-trade/signal-action",
     error: "슬랙 발송 주문 요청을 처리하지 못했습니다.",
     forwardBody: true,
+    // 슬랙 신호 주문·정정·취소도 원장 재계산·증권사 호출·상태 재조회로 30초 기본값을 넘길 수 있다.
+    timeoutMs: 120_000,
   },
 });
 
