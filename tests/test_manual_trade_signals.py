@@ -1883,7 +1883,7 @@ class TradeHistoryRoundPlacementTest(TestCase):
             "country": "us",
             "index": {"close": 32},
         }
-        with patch.object(trade_service, "_day_change_pcts", return_value={}):
+        with patch.object(trade_service, "_history_calendar", return_value=([], {})):
             trade_service._attach_trade_history(view, snapshot, {}, [])
         return view, snapshot
 
@@ -2047,3 +2047,72 @@ class PoolTickersCountryFilterTest(TestCase):
                 trade_service._pool_tickers("kor_stock", "stock", "kor"),
                 {"005930": "삼성전자", "247540": "에코프로비엠"},
             )
+
+
+class HistoryCalendarTest(TestCase):
+    """요약 30일 거래일 목록과 상세 이전 체결일 등락률 계산을 검증한다."""
+
+    @staticmethod
+    def _closes_series():
+        import pandas as pd
+
+        dates = pd.to_datetime(["2026-10-15", "2026-10-16", "2026-11-01", "2026-11-02", "2026-11-03"])
+        return pd.Series([100.0, 102.0, 110.0, 115.5, 113.19], index=dates)
+
+    def test_summary_days_includes_untraded_days_and_today_and_excludes_old_trades(self):
+        view = {
+            "pool": "kor_etf",
+            "ticker": "229200",
+            "label": "KODEX 코스닥150",
+            "country": "kor",
+            "index": {"change_pct": 1.25},
+        }
+        as_of = date(2026, 12, 1)
+        trade_days = {"2026-10-16", "2026-11-03"}
+        with (
+            patch.object(trade_service, "_cached_closes", return_value=self._closes_series()),
+            patch("utils.market_session.market_today", return_value=as_of),
+            patch("utils.market_session.trading_day_today", return_value=as_of),
+        ):
+            summary_days, pcts = trade_service._history_calendar(view, as_of, trade_days)
+
+        # 2026-11-01(window_start) ~ 2026-12-01 안의 확정 종가 거래일(미체결 11-02 포함) + 오늘(12-01)
+        self.assertEqual(summary_days, ["2026-11-01", "2026-11-02", "2026-11-03", "2026-12-01"])
+        # 30일 이전 체결일(2026-10-16)은 요약 열에서 빠지지만 상세 등락률에는 포함된다.
+        self.assertNotIn("2026-10-16", summary_days)
+        self.assertEqual(pcts["2026-10-16"], 2.0)
+        self.assertEqual(pcts["2026-11-02"], 5.0)
+        self.assertEqual(pcts["2026-12-01"], 1.25)
+
+    def test_empty_holdings_still_populates_summary_days(self):
+        snapshot = ledger.Ledger(
+            quantity=0,
+            lots=(),
+            trades=(),
+            manual_orders=(),
+            computed_at="2026-12-01T10:00:00+09:00",
+            country="kor",
+            market_date="2026-12-01",
+            average_price=0.0,
+        )
+        view = {
+            "pool": "kor_etf",
+            "ticker": "229200",
+            "label": "KODEX 코스닥150",
+            "country": "kor",
+            "instrument_kind": "etf",
+            "config": {"trigger_pct": 4},
+            "rounds": [{"round": 1, "position": 1, "held": False}],
+            "index": {"close": 12000, "change_pct": -0.5},
+        }
+        as_of = date(2026, 12, 1)
+        with (
+            patch.object(trade_service, "_cached_closes", return_value=self._closes_series()),
+            patch("utils.market_session.market_today", return_value=as_of),
+            patch("utils.market_session.trading_day_today", return_value=as_of),
+        ):
+            trade_service._attach_trade_history(view, snapshot, {}, [])
+
+        self.assertEqual(view["summary_days"], ["2026-11-01", "2026-11-02", "2026-11-03", "2026-12-01"])
+        self.assertEqual(view["trade_day_change_pcts"]["2026-12-01"], -0.5)
+        self.assertEqual(view["trade_day_change_pcts"]["2026-11-02"], 5.0)

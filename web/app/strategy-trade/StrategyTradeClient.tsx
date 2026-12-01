@@ -150,8 +150,10 @@ export type StrategyView = {
   config: StrategyConfig;
   index: IndexStatus;
   status: Status;
-  /** 사다리 위치별 · 날짜별 매수·매도(체결 순서) — 최근 30일. */
+  /** 사다리 위치별 · 날짜별 매수·매도(체결 순서) — 최근 30일(및 진행 중 사이클). */
   trades_by_position: Record<string, Record<string, TradeBadge[]>>;
+  /** 요약 표에 표시할 최근 30일 거래일 목록(오래된 순). */
+  summary_days: string[];
   /** 사다리 위치별 가격 — 지금 1호 체결가 × (1 − 간격%)^(위치−1)을 호가로 맞춘 값. 보유가 없으면 비어 있다. */
   position_prices: Record<string, number>;
   /** 회차 표 범위(최근 30일)의 손익 요약(종목 통화) — 실현손익은 30일 안에서 사고판 몫만. */
@@ -1698,20 +1700,77 @@ type HistorySlot = {
   trades: Record<string, TradeBadge[]>;
 };
 
-/** 요약·상세의 날짜와 일별 등락률은 같은 형식으로 표시한다. */
-function TradeDayHeading({ day, changePct }: { day: string; changePct: number | null | undefined }) {
-  return <>
-    <div>{day.slice(5).replace("-", "/")}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
-    <div style={{ color: signColor(changePct), fontWeight: 700 }}>{formatSigned(changePct)}</div>
-  </>;
+const MONTH_DIVIDER = "1px solid rgba(148, 163, 184, 0.35)";
+
+type MonthHeaderGroup = { key: string; label: string; colSpan: number };
+
+/** 날짜 목록을 연속된 월(YYYY-MM) 단위로 묶어 2단 헤더 상단 월 행에 쓸 그룹을 만든다. */
+function groupDaysByMonth(days: string[], spanForDay: (day: string) => number): MonthHeaderGroup[] {
+  const multiYear = new Set(days.map((day) => day.slice(0, 4))).size > 1;
+  const groups: MonthHeaderGroup[] = [];
+  for (const day of days) {
+    const ym = day.slice(0, 7);
+    const month = Number(day.slice(5, 7));
+    const span = spanForDay(day);
+    const last = groups.at(-1);
+    if (last && last.key === ym) {
+      last.colSpan += span;
+    } else {
+      groups.push({ key: ym, label: multiYear ? `${day.slice(2, 4)}.${month}월` : `${month}월`, colSpan: span });
+    }
+  }
+  return groups;
+}
+
+/** 요약·상세 테이블이 공유하는 2단 헤더 상단 월 행 셀. */
+function TradeMonthHeaderCells({ groups }: { groups: MonthHeaderGroup[] }) {
+  return (
+    <>
+      {groups.map((group, idx) => (
+        <th
+          key={group.key}
+          colSpan={group.colSpan}
+          className="strategyTradeMonthCell"
+          style={idx < groups.length - 1 ? { borderRight: MONTH_DIVIDER } : undefined}
+        >
+          {group.label}
+        </th>
+      ))}
+    </>
+  );
+}
+
+/** 요약·상세의 날짜와 일별 등락률은 같은 형식으로 표시한다(월은 상단 행에 표시). */
+function TradeDayHeading({
+  day,
+  changePct,
+  dimmed = false,
+}: {
+  day: string;
+  changePct: number | null | undefined;
+  dimmed?: boolean;
+}) {
+  return (
+    <div style={dimmed ? { opacity: 0.55 } : undefined}>
+      <div>{day.slice(8, 10)}({WEEKDAY_NAMES[new Date(`${day}T00:00:00Z`).getUTCDay()]})</div>
+      <div style={{ color: signColor(changePct), fontWeight: 700 }}>{formatSigned(changePct)}</div>
+    </div>
+  );
 }
 
 const HISTORY_DENSITIES = ["normal", "compact", "dense"] as const;
 
 /** 요약과 상세는 동일한 회차 위치를 쓰고, 요약에서는 하루 매매 방향만 압축한다. */
-function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
+function TradeHistorySummary({
+  slots,
+  summaryDays,
+  today,
+  prices,
+  dayChangePcts,
+}: {
   slots: HistorySlot[];
-  tradeDays: string[];
+  summaryDays: string[];
+  today: string;
   prices: StrategyView["position_prices"];
   dayChangePcts: StrategyView["trade_day_change_pcts"];
 }) {
@@ -1719,21 +1778,47 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
   const { headRowRef, stickyCell } = useStickyLefts(4);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  useFitDensity(scrollRef, tableRef, HISTORY_DENSITIES, [slots, tradeDays, prices, dayChangePcts, currency]);
+  useFitDensity(scrollRef, tableRef, HISTORY_DENSITIES, [slots, summaryDays, prices, dayChangePcts, currency]);
+  const hasDayCols = summaryDays.length > 0;
+  const monthGroups = groupDaysByMonth(summaryDays, () => 1);
+  const tradedDaySet = new Set(
+    slots.flatMap((slot) => Object.entries(slot.trades).filter(([, badges]) => badges.length > 0).map(([day]) => day)),
+  );
   return (
     <div ref={scrollRef} className="strategyTradeHistoryScroll">
       <table ref={tableRef} className="strategyTradeSummaryTable">
-        <thead><tr ref={headRowRef}>
-          <th style={stickyCell(0)}>회차</th>
-          <th style={stickyCell(1)}>가격</th>
-          <th style={stickyCell(2)}>체결가</th>
-          <th style={stickyCell(3)}>손익%</th>
-          {tradeDays.map((day) => (
-            <th key={day} title={day}>
-              <TradeDayHeading day={day} changePct={dayChangePcts[day]} />
-            </th>
-          ))}
-        </tr></thead>
+        <thead>
+          <tr ref={headRowRef} className="strategyTradeMonthRow">
+            <th rowSpan={hasDayCols ? 2 : undefined} style={stickyCell(0)}>회차</th>
+            <th rowSpan={hasDayCols ? 2 : undefined} style={stickyCell(1)}>가격</th>
+            <th rowSpan={hasDayCols ? 2 : undefined} style={stickyCell(2)}>체결가</th>
+            <th rowSpan={hasDayCols ? 2 : undefined} style={stickyCell(3)}>손익%</th>
+            <TradeMonthHeaderCells groups={monthGroups} />
+          </tr>
+          {hasDayCols ? (
+            <tr className="strategyTradeDayRow">
+              {summaryDays.map((day, idx) => {
+                const isMonthEnd = idx < summaryDays.length - 1 && day.slice(0, 7) !== summaryDays[idx + 1].slice(0, 7);
+                return (
+                  <th
+                    key={day}
+                    title={day}
+                    style={{
+                      ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
+                      ...(isMonthEnd ? { borderRight: MONTH_DIVIDER } : null),
+                    }}
+                  >
+                    <TradeDayHeading
+                      day={day}
+                      changePct={dayChangePcts[day]}
+                      dimmed={!tradedDaySet.has(day) && day !== today}
+                    />
+                  </th>
+                );
+              })}
+            </tr>
+          ) : null}
+        </thead>
         <tbody>
           {slots.map(({ position, row, trades }) => (
             <tr key={position}>
@@ -1746,14 +1831,14 @@ function TradeHistorySummary({ slots, tradeDays, prices, dayChangePcts }: {
               <td style={{ ...stickyCell(3), color: row?.held ? signColor(row.profit_pct) : undefined, fontWeight: 700 }}>
                 {row?.held ? formatSigned(row.profit_pct) : "—"}
               </td>
-              {tradeDays.map((day) => (
+              {summaryDays.map((day) => (
                 <td key={day}><DailyTradeBadges badges={trades[day] ?? []} /></td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      {tradeDays.length === 0 ? <p className="tableMuted">표시할 체결 이력이 없습니다.</p> : null}
+      {summaryDays.length === 0 ? <p className="tableMuted">표시할 거래일이 없습니다.</p> : null}
     </div>
   );
 }
@@ -1837,7 +1922,15 @@ function StrategySection({
     cycleEnds.has(day) ? { borderRight: "2px solid var(--text-muted)" } : {};
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
   // 사다리 위치마다 한 행 — 회차가 없는 위치(건너뛴 칸)도 그 가격대의 매매와 함께 행으로 둬 간격을 보여 준다.
-  const positions = [...view.rounds.map((row) => row.position), ...Object.keys(view.trades_by_position).map(Number)];
+  // 요약 탭에서는 최근 30일(summary_days) 안에 체결이 있는 위치만 포함해 30일 이전 체결 때문에 빈 행이 끼지 않게 한다.
+  const summaryDaySet = new Set(view.summary_days);
+  const tradedPositions =
+    mode === "summary"
+      ? Object.entries(view.trades_by_position)
+          .filter(([, byDay]) => Object.keys(byDay).some((day) => summaryDaySet.has(day)))
+          .map(([position]) => Number(position))
+      : Object.keys(view.trades_by_position).map(Number);
+  const positions = [...view.rounds.map((row) => row.position), ...tradedPositions];
   const firstPosition = Math.min(...positions);
   const lastPosition = Math.max(...positions);
   const slots = Array.from({ length: lastPosition - firstPosition + 1 }, (_, idx) => ({
@@ -1849,7 +1942,13 @@ function StrategySection({
     return (
       <div className="strategyTradeDetailContent" style={cardStyle}>
         <TradeMetricsLine view={view} />
-        <TradeHistorySummary slots={slots} tradeDays={tradeDays} prices={view.position_prices} dayChangePcts={view.trade_day_change_pcts} />
+        <TradeHistorySummary
+          slots={slots}
+          summaryDays={view.summary_days}
+          today={today}
+          prices={view.position_prices}
+          dayChangePcts={view.trade_day_change_pcts}
+        />
       </div>
     );
   }
@@ -1911,34 +2010,43 @@ function StrategySection({
             )))}
           </colgroup>
           <thead>
-            <tr ref={headRowRef} style={{ color: "var(--text-muted)" }}>
-              <th style={{ ...thStyle, textAlign: "left", ...stickyCell(0) }}>위치</th>
-              <th style={{ ...thStyle, textAlign: "left", ...stickyCell(1) }}>회차</th>
-              <th style={{ ...thStyle, textAlign: "left", ...stickyCell(2) }}>상태</th>
-              <th style={{ ...thStyle, ...stickyCell(3) }}>위치 가격</th>
-              <th style={{ ...thStyle, ...stickyCell(4) }}>체결가</th>
-              <th style={{ ...thStyle, ...stickyCell(5) }}>수량</th>
-              <th style={{ ...thStyle, ...stickyCell(6) }} title="체결가 × 수량">금액</th>
-              <th style={{ ...thStyle, ...stickyCell(7) }} title="(현재가 − 체결가) × 수량">평가손익</th>
-              <th style={{ ...thStyle, ...stickyCell(8) }}>손익</th>
-              {tradeDays.map((day) => (
-                <th
-                  key={day}
-                  colSpan={dayColSpan(day)}
-                  title={cycleEnds.has(day) ? `${day} · 보유가 모두 비었습니다(사이클 종료)` : day}
-                  style={{
-                    ...thStyle,
-                    textAlign: "center",
-                    whiteSpace: "nowrap",
-                    minWidth: "var(--trade-table-day-width)",
-                    ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
-                    ...cycleEndStyle(day),
-                  }}
-                >
-                  <TradeDayHeading day={day} changePct={view.trade_day_change_pcts[day]} />
-                </th>
-              ))}
+            <tr ref={headRowRef} className="strategyTradeMonthRow" style={{ color: "var(--text-muted)" }}>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, textAlign: "left", ...stickyCell(0) }}>위치</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, textAlign: "left", ...stickyCell(1) }}>회차</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, textAlign: "left", ...stickyCell(2) }}>상태</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(3) }}>위치 가격</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(4) }}>체결가</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(5) }}>수량</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(6) }} title="체결가 × 수량">금액</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(7) }} title="(현재가 − 체결가) × 수량">평가손익</th>
+              <th rowSpan={tradeDays.length > 0 ? 2 : undefined} style={{ ...thStyle, ...stickyCell(8) }}>손익</th>
+              <TradeMonthHeaderCells groups={groupDaysByMonth(tradeDays, dayColSpan)} />
             </tr>
+            {tradeDays.length > 0 ? (
+              <tr className="strategyTradeDayRow" style={{ color: "var(--text-muted)" }}>
+                {tradeDays.map((day, idx) => {
+                  const isMonthEnd = idx < tradeDays.length - 1 && day.slice(0, 7) !== tradeDays[idx + 1].slice(0, 7);
+                  return (
+                    <th
+                      key={day}
+                      colSpan={dayColSpan(day)}
+                      title={cycleEnds.has(day) ? `${day} · 보유가 모두 비었습니다(사이클 종료)` : day}
+                      style={{
+                        ...thStyle,
+                        textAlign: "center",
+                        whiteSpace: "nowrap",
+                        minWidth: "var(--trade-table-day-width)",
+                        ...(isMonthEnd ? { borderRight: MONTH_DIVIDER } : null),
+                        ...(day === today ? { color: TODAY_COLOR, fontWeight: 800 } : null),
+                        ...cycleEndStyle(day),
+                      }}
+                    >
+                      <TradeDayHeading day={day} changePct={view.trade_day_change_pcts[day]} />
+                    </th>
+                  );
+                })}
+              </tr>
+            ) : null}
           </thead>
           <tbody>
             <RecentPriceRow index={index} columnCount={columnCount} kind="high" />

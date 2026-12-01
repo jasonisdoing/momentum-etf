@@ -31,6 +31,7 @@ from utils.strategy_trade_config import (
     validate_strategy_trade_config,
 )
 from utils.strategy_trade_ledger import (
+    LOOKBACK_DAYS,
     REALIZED_RECORDED_SINCE,
     SIGNAL_SOURCES,
     Ledger,
@@ -494,26 +495,39 @@ def _cached_closes(pool: str, ticker: str, name: str) -> Any:
     return close
 
 
-def _day_change_pcts(view: dict[str, Any], days: set[str]) -> dict[str, float | None]:
-    """체결 날짜별 그 종목의 일간 등락률(%) — 그 시장의 오늘은 현재가 등락률(`index.change_pct`), 지난 날은 확정 종가로 계산한다.
+def _history_calendar(
+    view: dict[str, Any], as_of: date, trade_days: set[str]
+) -> tuple[list[str], dict[str, float | None]]:
+    """요약 30일 거래일과 날짜별 일간 등락률(%) — 요약은 30일 안의 모든 거래일, 등락률은 상세의 이전 체결일까지 계산한다.
 
-    직전 거래일 종가가 캐시에 없는 날은 값이 없다(None).
+    그 시장의 오늘은 현재가 등락률(`index.change_pct`), 지난 날은 확정 종가(직전 종가가 없으면 None)로 계산한다.
     """
-    from utils.market_session import market_today
+    from utils.market_session import market_today, trading_day_today
 
     today = market_today(view["country"]).isoformat()
     close = _cached_closes(view["pool"], view["ticker"], view["label"])
     closes = {stamp.strftime("%Y-%m-%d"): float(value) for stamp, value in close.items()}
     ordered = sorted(closes)
-    result: dict[str, float | None] = {}
-    for day in days:
+
+    window_start = (as_of - timedelta(days=LOOKBACK_DAYS)).isoformat()
+    window_end = as_of.isoformat()
+    summary_set = {day for day in ordered if window_start <= day <= window_end}
+    today_trading = trading_day_today(view["country"])
+    if today_trading is not None and window_start <= (today_iso := today_trading.isoformat()) <= window_end:
+        summary_set.add(today_iso)
+    # 종가 캐시에 없는 당일/오버나이트 체결일도 30일 창 안이면 요약 열에 포함한다.
+    summary_set.update(day for day in trade_days if window_start <= day <= window_end)
+    summary_days = sorted(summary_set)
+
+    change_pcts: dict[str, float | None] = {}
+    for day in summary_set | trade_days:
         if day == today:
-            result[day] = view["index"]["change_pct"]
+            change_pcts[day] = view["index"]["change_pct"]
         elif day in closes and (position := ordered.index(day)) > 0:
-            result[day] = round((closes[day] / closes[ordered[position - 1]] - 1.0) * 100.0, 2)
+            change_pcts[day] = round((closes[day] / closes[ordered[position - 1]] - 1.0) * 100.0, 2)
         else:
-            result[day] = None
-    return result
+            change_pcts[day] = None
+    return summary_days, change_pcts
 
 
 def _load_ticker_status(
@@ -656,6 +670,7 @@ def _attach_trade_history(
     """
     trades: dict[int, dict[str, list[dict[str, Any]]]] = {}
     view["trades_by_position"] = trades
+    view["summary_days"] = []
     view["trade_day_change_pcts"] = {}
     view["cycle_end_days"] = []
     view["position_prices"] = {}
@@ -673,6 +688,7 @@ def _attach_trade_history(
     else:
         # 기준이 될 1호 체결이 없다 — 요약도 보유(없음) 기준으로만 낸다.
         view["history_summary"] = _history_summary(view, ledger, [], [])
+        view["summary_days"], view["trade_day_change_pcts"] = _history_calendar(view, ledger.as_of, set())
         return
     # 지금 사이클 시작 — 보유가 없으면 없고(목록 끝), 목록 이전부터 이어졌으면 목록 처음이다.
     if first is None:
@@ -708,7 +724,8 @@ def _attach_trade_history(
             day_seq[trade.day] = seq + 1
             trades.setdefault(target, {}).setdefault(trade.day, []).append({**badge, "seq": seq})
     view["history_summary"] = _history_summary(view, ledger, history, sold_lots)
-    view["trade_day_change_pcts"] = _day_change_pcts(view, {day for by_day in trades.values() for day in by_day})
+    trade_days = {day for by_day in trades.values() for day in by_day}
+    view["summary_days"], view["trade_day_change_pcts"] = _history_calendar(view, ledger.as_of, trade_days)
     # 위치 가격 — 회차·매매가 있는 위치 범위 전체(빈 칸 포함). 1호 체결가 × (1 − 간격%)^(k−1) 를 호가로 맞춘 값.
     positions = [row["position"] for row in view["rounds"]] + list(trades)
     view["position_prices"] = {

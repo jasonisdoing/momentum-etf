@@ -5713,7 +5713,7 @@ a {
 
 .strategyTradeSummaryTable {
   --summary-cell-padding: 6px;
-  --summary-day-min-width: 64px;
+  --summary-day-min-width: 54px;
   --summary-marks-width: 14ch;
   --summary-row-height: 30px;
   width: max-content;
@@ -5726,13 +5726,13 @@ a {
 .strategyTradeSummaryTable[data-fit-density="compact"],
 .strategyTradeSummaryTable[data-fit-density="dense"] {
   --summary-cell-padding: 2px;
-  --summary-day-min-width: 56px;
+  --summary-day-min-width: 48px;
   --summary-marks-width: 11ch;
 }
 
 .strategyTradeSummaryTable[data-fit-density="dense"] {
   --summary-cell-padding: 1px;
-  --summary-day-min-width: 48px;
+  --summary-day-min-width: 42px;
   --summary-marks-width: 9ch;
   --summary-row-height: 26px;
   font-size: calc(var(--fs-sm) * 0.875);
@@ -5749,14 +5749,30 @@ a {
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
-.strategyTradeSummaryTable tr > :nth-child(-n+4) {
+.strategyTradeSummaryTable .strategyTradeMonthCell,
+.strategyTradeDetailedTable .strategyTradeMonthCell {
+  height: auto;
+  padding: 2px 4px;
+  font-size: calc(var(--fs-sm) * 0.9);
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: center;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+/* 2단 헤더의 2행(strategyTradeDayRow)은 날짜 열만 있으므로 첫 행과 본문의 앞 4개 고정 열에만 적용한다. */
+.strategyTradeSummaryTable thead tr:first-child > :nth-child(-n+4),
+.strategyTradeSummaryTable tbody tr > :nth-child(-n+4) {
   min-width: 0;
   box-sizing: border-box;
 }
 
-.strategyTradeSummaryTable tr > :nth-child(2),
-.strategyTradeSummaryTable tr > :nth-child(3),
-.strategyTradeSummaryTable tr > :nth-child(4) {
+.strategyTradeSummaryTable thead tr:first-child > :nth-child(2),
+.strategyTradeSummaryTable thead tr:first-child > :nth-child(3),
+.strategyTradeSummaryTable thead tr:first-child > :nth-child(4),
+.strategyTradeSummaryTable tbody tr > :nth-child(2),
+.strategyTradeSummaryTable tbody tr > :nth-child(3),
+.strategyTradeSummaryTable tbody tr > :nth-child(4) {
   text-align: right;
 }
 
