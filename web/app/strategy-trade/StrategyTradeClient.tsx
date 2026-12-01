@@ -13,7 +13,6 @@ import {
   stockRowClass,
   tickerColumn,
   volatilityColumn,
-  PARTIAL_PERIOD_CELL_STYLE,
 } from "@/lib/grid-cells";
 import type { HoldingsGroup } from "@/lib/holdings-store";
 import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
@@ -199,19 +198,14 @@ type StrategyConfigRow = {
   /** 현재가·일간(%) — 공통 시세 경로 값. 못 받으면 null. */
   price: number | null;
   change_pct: number | null;
-  /** 확정 봉 최근 12개월 고점 이후 최대 하락(%) — 12개월치가 없으면 있는 기간, 종가가 2개 미만이면 null. */
-  drawdown_pct: number | null;
   /** 종목풀 순위(`/pools-rank`)와 같은 12개월 MDD(%, 음수). */
   mdd_pct: number | null;
   /** 종목풀 순위(`/pools-rank`)와 같은 최근 12개월 고점 대비 현재가(%). */
   high_drawdown_pct: number | null;
   /** 종목풀 순위(`/pools-rank`)와 같은 최근 20일 일간 수익률 표준편차(%). */
   volatility_pct: number | null;
-  /** 권장 간격(%) — 위 하락을 회차들이 복리로 덮는 간격(`rules.recommended_gap_pct`, 제한 없음). 참고값. */
-  recommended_gap_pct: number | null;
-  /** 계산에 쓴 거래일 수 — 3개월치가 없으면 있는 기간만 쓰고 `gap_partial` 이 참이다. */
-  gap_days: number | null;
-  gap_partial: boolean | null;
+  /** MDD 기준 기간(12개월) 미만 여부. */
+  mdd_partial: boolean | null;
 };
 
 type TickerOption = { ticker: string; name: string; pools: string[]; kind: "stock" | "etf" };
@@ -233,8 +227,6 @@ type View = {
   pct_max: number;
   rounds_min: number;
   rounds_max: number;
-  recommended_gap_months: number;
-  recommended_gap_rounds: number;
   /** 종목 통화→원 환율(국장 1) — 회차수량 컬럼용. 못 받았으면 null. */
   krw_rate: number | null;
   ticker_options: TickerOption[];
@@ -651,13 +643,10 @@ type TradeListRow = DraftRow & {
   held: boolean;
   heldRounds: string;
   heldFull: boolean;
-  drawdown_pct?: number | null;
   mdd_pct?: number | null;
   high_drawdown_pct?: number | null;
   volatility_pct?: number | null;
-  recommended_gap_pct?: number | null;
-  gap_days?: number | null;
-  gap_partial?: boolean | null;
+  mdd_partial?: boolean | null;
   roundQuantity?: number | null;
   is_label?: boolean;
   /** 상태(도달·슬랙·주문)가 있는 회차 — 아래 회차 표의 상태 칸과 같은 값. */
@@ -765,29 +754,6 @@ function sumTradeHoldings(rows: HoldingsRow[]) {
     valuation_krw: totals.valuation_krw,
     pnl_krw: totals.pnl_krw,
     return_pct: totals.buyAmount > 0 ? (totals.pnl_krw / totals.buyAmount) * 100 : undefined,
-  };
-}
-
-/** 권장 간격 컬럼 — 간격 입력을 돕는 참고값(전략에는 적용하지 않는다). */
-function recommendedGapColumn(gapMonths: number, gapRounds: number): ColDef<TradeListRow> {
-  return {
-    colId: "recommended_gap_pct",
-    field: "recommended_gap_pct",
-    headerName: "권장 간격",
-    width: 84,
-    minWidth: 72,
-    pinned: "left",
-    type: "numericColumn",
-    headerTooltip:
-      `최근 ${gapMonths}개월(확정 종가) 고점 이후 최대 하락을 ${gapRounds}회가 복리로 덮는 간격(최소·최대 제한 없음).`,
-    tooltipValueGetter: ({ data }) => {
-      if (data?.drawdown_pct == null) return undefined;
-      const period = data.gap_partial ? `최근 ${data.gap_days}거래일(${gapMonths}개월 미만)` : `${gapMonths}개월`;
-      return `${period} 최대 하락 ${data.drawdown_pct.toFixed(1)}%`;
-    },
-    valueFormatter: ({ value }) => (value == null ? "-" : `${Number(value).toFixed(1)}%`),
-    // 기준 기간이 없어 있는 기간으로 낸 값은 순위 화면의 기간 미달 값과 같은 색으로 칠한다.
-    cellStyle: ({ data }) => (data?.gap_partial ? PARTIAL_PERIOD_CELL_STYLE : { color: "var(--text-muted)" }),
   };
 }
 
@@ -980,13 +946,10 @@ function AccountSettingsCard({
         statusRounds: validStrategy ? validStrategy.rounds.filter(hasRoundStatus) : [],
         current_price: price == null ? undefined : String(price),
         daily_change_pct: quote?.change_pct,
-        drawdown_pct: quote?.drawdown_pct,
         mdd_pct: quote?.mdd_pct,
         high_drawdown_pct: quote?.high_drawdown_pct,
         volatility_pct: quote?.volatility_pct,
-        recommended_gap_pct: quote?.recommended_gap_pct,
-        gap_days: quote?.gap_days,
-        gap_partial: quote?.gap_partial,
+        mdd_partial: quote?.mdd_partial,
         currency,
         // 현재가 기준 회차 수량 — 서버 `round_buy_quantity` 와 같은 식(회차 금액 ÷ (현재가 × 환율), 내림).
         roundQuantity:
@@ -1175,6 +1138,7 @@ function AccountSettingsCard({
                 backgroundColor: data?.heldFull ? "color-mix(in srgb, var(--tblr-red, #d63939) 15%, transparent)" : "transparent",
               }),
             } satisfies ColDef<TradeListRow>,
+            volatilityColumn<TradeListRow>(),
           ]
           : []),
         // 회차금액 옆 읽기 전용 — 지금 현재가로 그 금액이 몇 주인지.
@@ -1212,14 +1176,12 @@ function AccountSettingsCard({
     returnPct, valuation, pnl,
     { ...pnl, colId: "realized_krw", headerName: "실현손익", headerTooltip: "회차 기준 — 아래 손익 요약과 같은 값", valueGetter: ({ data }) => data?.realized_krw },
     { ...pnl, colId: "total_krw", headerName: "합계 손익", headerTooltip: "평가손익 + 실현손익", valueGetter: ({ data }) => data?.total_krw },
-    volatilityColumn<TradeListRow>(),
-    { ...recommendedGapColumn(view.recommended_gap_months, view.recommended_gap_rounds), pinned: undefined },
     { ...highDrawdownColumn<TradeListRow>("high_drawdown_pct"), pinned: undefined },
     mddColumn<TradeListRow>({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
-      isPartial: (row) => Boolean(row?.gap_partial),
+      isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, updateRow, view.country_code, view.recommended_gap_months, view.recommended_gap_rounds]);
+  ], [saving, onOpenSignal, updateRow, view.country_code]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",

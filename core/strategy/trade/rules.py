@@ -131,16 +131,3 @@ def ladder_position(price: float, first_fill: float, trigger_pct: float) -> int:
     1호보다 비싸면 0 이하가 된다(그 위 칸).
     """
     return round(log(price / first_fill) / log(down_ratio(trigger_pct))) + 1
-
-
-def recommended_gap_pct(drawdown: float, rounds: int) -> float:
-    """``drawdown``(0~1)을 ``rounds − 1`` 번의 간격이 복리로 덮는 간격(%).
-
-    간격 = 1 − (1 − MDD)^(1 / (회차 수 − 1)).
-    """
-    if rounds < 2:
-        raise ValueError(f"권장 간격은 회차가 2개 이상일 때만 계산합니다: {rounds}")
-    if not 0.0 <= drawdown < 1.0:
-        raise ValueError(f"최대 하락은 0 이상 1 미만이어야 합니다: {drawdown}")
-    gap = (1.0 - (1.0 - drawdown) ** (1.0 / (rounds - 1))) * 100.0
-    return round(gap, 2)

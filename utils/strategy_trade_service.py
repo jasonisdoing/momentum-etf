@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import METRIC_WINDOW_MONTHS, RECOMMENDED_GAP_ROUNDS
+from config import METRIC_WINDOW_MONTHS
 from core.strategy.trade import rules as ladder
 from services.broker_trade_service import resolve_us_exchange
 from utils.logger import get_app_logger
@@ -1352,17 +1352,14 @@ def _trade_account_docs() -> list[dict[str, Any]]:
     return [doc for doc in load_live_account_docs() if doc.get("trade_enabled")]
 
 
-def recommended_gaps(
+def _strategy_metrics(
     entries: dict[str, dict[str, Any]], country: str, live_prices: dict[str, float] | None = None
 ) -> dict[str, dict[str, Any]]:
-    """같은 국가 전략들의 권장 간격·고점·MDD — 전략 id → {drawdown_pct, mdd_pct, high_drawdown_pct, recommended_gap_pct, gap_days, gap_partial}.
+    """같은 국가 전략들의 고점·MDD·변동성 지표 — 전략 id → {mdd_pct, high_drawdown_pct, volatility_pct, mdd_partial}.
 
     확정 봉(`bar_anchor` 까지, 진행 중인 세션 제외)의 최근 `METRIC_WINDOW_MONTHS`(12개월) MDD 를 종목풀 순위(`single_stock_backtest_stats`)와
-    동일한 방식으로 계산한다(`ladder.recommended_gap_pct`, 최소·최대 제한 없음).
-    기준 기간보다 짧으면 있는 기간으로 계산하고 기간 미달(`gap_partial`)로 표시하며, 종가가 2개 미만이면 비운다(None).
+    동일한 방식으로 계산한다. 기준 기간보다 짧으면 `mdd_partial` 로 표시하며, 종가가 2개 미만이면 비운다(None).
     """
-    import pandas as pd
-
     from core.strategy.momentum.signals import latest_volatility_pct
     from core.strategy.scoring import drawdown_from_high_pct
     from utils.cache_utils import load_cached_close_series_bulk_with_fallback
@@ -1376,7 +1373,7 @@ def recommended_gaps(
         sids_by_pool[entry["pool"]].append(sid)
     latest_day = get_latest_trading_day(country).normalize()
     last_bar = bar_anchor(country)
-    gaps: dict[str, dict[str, Any]] = {}
+    metrics: dict[str, dict[str, Any]] = {}
     for pool, sids in sids_by_pool.items():
         closes = load_cached_close_series_bulk_with_fallback(pool, sorted({entries[sid]["ticker"] for sid in sids}))
         for sid in sids:
@@ -1393,33 +1390,23 @@ def recommended_gaps(
             if confirmed is not None and len(confirmed) >= 2:
                 stats = single_stock_backtest_stats(confirmed, METRIC_WINDOW_MONTHS)
                 mdd_pct = float(stats["mdd"])
-                drawdown = min(max(-mdd_pct / 100.0, 0.0), 0.999999)
-                gap_partial = bool(stats["is_partial"])
-                cutoff = confirmed.index[-1] - pd.DateOffset(months=METRIC_WINDOW_MONTHS)
-                gap_days = int((confirmed.index >= cutoff).sum())
+                mdd_partial = bool(stats["is_partial"])
             else:
                 mdd_pct = None
-                drawdown = None
-                gap_partial = False
-                gap_days = None
-            gaps[sid] = {
-                "drawdown_pct": round(abs(mdd_pct), 2) if mdd_pct is not None else None,
+                mdd_partial = False
+            metrics[sid] = {
                 "mdd_pct": mdd_pct,
                 "high_drawdown_pct": round(high_drawdown_pct, 2) if high_drawdown_pct is not None else None,
                 "volatility_pct": latest_volatility_pct(confirmed)
                 if confirmed is not None and not confirmed.empty
                 else None,
-                "recommended_gap_pct": (
-                    ladder.recommended_gap_pct(drawdown, RECOMMENDED_GAP_ROUNDS) if drawdown is not None else None
-                ),
-                "gap_days": gap_days,
-                "gap_partial": gap_partial,
+                "mdd_partial": mdd_partial,
             }
-    return gaps
+    return metrics
 
 
 def _config_quotes(mine: dict[str, dict[str, Any]], country: str | None) -> dict[str, dict[str, Any]]:
-    """편집 표의 현재가·일간(공통 시세)과 고점·MDD·권장 간격(`recommended_gaps`)."""
+    """편집 표의 현재가·일간(공통 시세)과 고점·MDD·변동성 지표(`_strategy_metrics`)."""
     if country is None or not mine:
         return {}
     from services.price_service import get_realtime_snapshot
@@ -1430,15 +1417,15 @@ def _config_quotes(mine: dict[str, dict[str, Any]], country: str | None) -> dict
         for ticker, quote in snapshot.items()
         if isinstance(quote, dict) and isinstance(quote.get("nowVal"), (int, float)) and float(quote["nowVal"]) > 0
     }
-    gaps = recommended_gaps(mine, country, live_prices=live_prices)
+    metrics = _strategy_metrics(mine, country, live_prices=live_prices)
     quotes = {}
-    for sid, gap in gaps.items():
+    for sid, metric in metrics.items():
         ticker = mine[sid]["ticker"]
         quote = snapshot.get(ticker)
         quotes[ticker] = {
             "price": quote.get("nowVal") if isinstance(quote, dict) else None,
             "change_pct": quote.get("changeRate") if isinstance(quote, dict) else None,
-            **gap,
+            **metric,
         }
     return quotes
 
@@ -1499,8 +1486,6 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
         "pct_max": PCT_MAX,
         "rounds_min": ROUNDS_MIN,
         "rounds_max": ROUNDS_MAX,
-        "recommended_gap_months": METRIC_WINDOW_MONTHS,
-        "recommended_gap_rounds": RECOMMENDED_GAP_ROUNDS,
         "krw_rate": _view_krw_rate(country),
         # 편집 표의 행 — 저장된 전략 설정 그대로.
         "configs": [
@@ -1515,13 +1500,10 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
                 "mode": entry["mode"],
                 "price": quotes.get(entry["ticker"], {}).get("price"),
                 "change_pct": quotes.get(entry["ticker"], {}).get("change_pct"),
-                "drawdown_pct": quotes.get(entry["ticker"], {}).get("drawdown_pct"),
                 "mdd_pct": quotes.get(entry["ticker"], {}).get("mdd_pct"),
                 "high_drawdown_pct": quotes.get(entry["ticker"], {}).get("high_drawdown_pct"),
                 "volatility_pct": quotes.get(entry["ticker"], {}).get("volatility_pct"),
-                "recommended_gap_pct": quotes.get(entry["ticker"], {}).get("recommended_gap_pct"),
-                "gap_days": quotes.get(entry["ticker"], {}).get("gap_days"),
-                "gap_partial": quotes.get(entry["ticker"], {}).get("gap_partial"),
+                "mdd_partial": quotes.get(entry["ticker"], {}).get("mdd_partial"),
             }
             for sid, entry in configs
         ],
