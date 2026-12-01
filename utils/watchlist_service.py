@@ -53,29 +53,8 @@ def _public(document: dict | None) -> dict:
         if document is None
         else {"lists": deepcopy(document["lists"]), "revision": document["revision"]}
     )
-    reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
-    au_pool = _au_pool_map()
-    names: dict[str, str | None] = {}
     for item in state["lists"]:
-        country = _country(item.get("country"))
-        if country == "au":
-            for stock in _stocks_in_list(item):
-                symbol = stock["symbol"]
-                if symbol in reference_symbols:
-                    continue
-                stock["name"] = au_pool.get(symbol) or None
-            continue
-        if country != "kor":
-            continue
-        from utils.data_loader import resolve_security_name
-
-        for stock in _stocks_in_list(item):
-            symbol = stock["symbol"]
-            if symbol in reference_symbols:
-                continue
-            if symbol not in names:
-                names[symbol] = resolve_security_name(country, symbol) or None
-            stock["name"] = names[symbol]
+        _country(item.get("country"))
     return {
         **state,
         "country_options": [
@@ -93,12 +72,41 @@ def _public(document: dict | None) -> dict:
             {**{key: item[key] for key in ("symbol", "name", "price_unit")}, "charts_supported": True}
             for item in WATCHLIST_REFERENCE_ITEMS
         ],
-        "pool_options": {"au": [{"ticker": ticker, "name": name} for ticker, name in sorted(au_pool.items())]},
     }
 
 
 def load_watchlists() -> dict:
     return _public(_collection().find_one({"_id": _DOCUMENT_ID}))
+
+
+def load_watchlist_editor_options(country: str) -> dict:
+    country = _country(country)
+    option = next(option for option in WATCHLIST_COUNTRIES if option["value"] == country)
+    if not option["use_pool"]:
+        raise ValueError("이 국가는 종목풀 선택을 사용하지 않습니다.")
+    pool = _au_pool_map()
+    return {
+        "country": country,
+        "pool_options": [{"ticker": ticker, "name": name} for ticker, name in sorted(pool.items())],
+    }
+
+
+def load_watchlist_names(country: str, tickers: str) -> dict:
+    country = _country(country)
+    references = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
+    symbols = {value.strip().upper() for value in tickers.split(",") if value.strip()} - references
+    if not symbols:
+        return {"names": {}}
+    if country == "us":
+        from utils.watchlist_chart_service import load_watchlist_us_names
+
+        return load_watchlist_us_names(",".join(sorted(symbols)))
+    if country == "au":
+        pool = _au_pool_map()
+        return {"names": {symbol: pool.get(symbol) for symbol in symbols}}
+    from utils.data_loader import resolve_security_name
+
+    return {"names": {symbol: resolve_security_name(country, symbol) or None for symbol in symbols}}
 
 
 def _text(value: object, label: str) -> str:

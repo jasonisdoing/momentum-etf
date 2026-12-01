@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import type { CardChart, ChartPoint } from "./useWatchlistCardData";
+import type { CardChart, ChartPoint } from "./chart-cache";
 import styles from "./watchlist.module.css";
 
 /** 기존 TrendSparkline은 연도별 막대 전용이므로 장중 시간축 선·면적은 별도로 그린다. */

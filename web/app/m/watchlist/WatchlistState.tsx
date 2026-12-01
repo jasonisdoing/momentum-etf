@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
 import { commitWatchlistChange, requestWatchlists, type PoolOption, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
+import { requestWatchlistJson } from "./refresh-queue";
+import { loadWatchlistSnapshot, saveWatchlistSnapshot } from "./watchlist-cache";
 export type { WatchStock, WatchGroup, Watchlist } from "./watchlist-storage";
 
 type WatchlistState = {
@@ -16,6 +18,10 @@ type WatchlistState = {
   chartRefreshSeconds: number | null;
   referenceOptions: ReferenceItem[];
   poolOptions: Record<string, PoolOption[]>;
+  verified: boolean;
+  editorLoading: boolean;
+  editorError: string | null;
+  loadEditorOptions: (country: string) => Promise<void>;
   loading: boolean;
   ready: boolean;
   saving: boolean;
@@ -29,72 +35,106 @@ const WatchlistContext = createContext<WatchlistState | null>(null);
 
 /** 모든 변경을 DB에 확정한 뒤 반영한다. 화면 메모리를 저장본으로 취급하지 않는다. */
 export function WatchlistProvider({ children }: { children: ReactNode }) {
-  const [lists, setLists] = useState<Watchlist[]>([]);
+  const [data, setData] = useState<StoredWatchlists | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [countryOptions, setCountryOptions] = useState<WatchlistCountry[]>([]);
-  const [referenceOptions, setReferenceOptions] = useState<ReferenceItem[]>([]);
   const [poolOptions, setPoolOptions] = useState<Record<string, PoolOption[]>>({});
-  const [chartRefreshSeconds, setChartRefreshSeconds] = useState<number | null>(null);
-  const [staleSeconds, setStaleSeconds] = useState<number | null>(null);
-  const [refreshSeconds, setRefreshSeconds] = useState<number | null>(null);
+  const [editorLoading, setEditorLoading] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const pendingPools = useRef(new Set<string>());
   const stored = useRef<StoredWatchlists | null>(null);
   const savingRef = useRef(false);
+  const [verified, setVerified] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadSequence = useRef(0);
+  const selectSavedList = (lists: Watchlist[]) => {
+    let savedId: string | null = null;
+    try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
+    catch { setError("마지막 선택 목록을 불러올 수 없습니다."); }
+    setSelectedId((current) => {
+      const candidate = current ?? savedId;
+      return lists.some((list) => list.id === candidate) ? candidate : (lists[0]?.id ?? null);
+    });
+  };
+  const cacheSnapshot = (snapshot: StoredWatchlists) => {
+    try { saveWatchlistSnapshot(snapshot); }
+    catch { setError("관심목록은 서버에 저장됐지만 이 브라우저에 표시용 복사본을 저장하지 못했습니다."); }
+  };
   const reload = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    setLoading(true); setError(null);
+    stored.current = null;
+    setLoading(true); setVerified(false); setError(null);
     try {
-      const data = await requestWatchlists("GET", null);
+      const fresh = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
-      stored.current = data;
-      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setStaleSeconds(data.quote_stale_seconds); setChartRefreshSeconds(data.chart_refresh_seconds); setReferenceOptions(data.reference_options); setPoolOptions(data.pool_options);
-      let savedId: string | null = null;
-      try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
-      catch { setError("이 브라우저에서 마지막 선택 목록을 불러올 수 없습니다."); }
-      // 현재 선택을 우선하고, 재접속 때는 저장된 선택을 복원한다. 삭제된 목록은 첫 목록으로 이동한다.
-      setSelectedId((current) => {
-        const candidate = current ?? savedId;
-        return data.lists.some((list) => list.id === candidate) ? candidate : (data.lists[0]?.id ?? null);
-      });
-      setReady(true);
-    } catch (error) { if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "관심목록 조회 실패"); }
-    finally { if (sequence === loadSequence.current) setLoading(false); }
+      stored.current = fresh;
+      setData(fresh); selectSavedList(fresh.lists); cacheSnapshot(fresh);
+      setVerified(true);
+    } catch (error) {
+      if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "서버 목록 확인 실패");
+    } finally { if (sequence === loadSequence.current) setLoading(false); }
   }, []);
-  useEffect(() => { void reload(); return () => { loadSequence.current += 1; }; }, [reload]);
   useEffect(() => {
-    if (!ready || loading || (selectedId !== null && !lists.some((list) => list.id === selectedId))) return;
+    try {
+      const cached = loadWatchlistSnapshot();
+      if (cached) { setData(cached); selectSavedList(cached.lists); }
+    } catch (error) { console.warn("[미니앱] 저장 목록 복원 실패", error); }
+    void reload();
+    const resume = () => { if (!document.hidden && !savingRef.current) void reload(); };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      loadSequence.current += 1;
+      document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume);
+    };
+  }, [reload]);
+  useEffect(() => {
+    if (!data || (selectedId !== null && !data.lists.some((list) => list.id === selectedId))) return;
     try {
       if (selectedId === null) window.localStorage.removeItem(SELECTED_LIST_STORAGE_KEY);
       else window.localStorage.setItem(SELECTED_LIST_STORAGE_KEY, selectedId);
     } catch { setError("이 브라우저에서 마지막 선택 목록을 저장할 수 없습니다."); }
-  }, [selectedId, lists, ready, loading]);
+  }, [selectedId, data]);
   const changeLists = async (update: (lists: Watchlist[]) => Watchlist[]): Promise<boolean> => {
     if (stored.current === null || savingRef.current) {
-      setError("목록을 읽거나 저장 중입니다. 잠시 후 다시 시도하세요.");
+      setError("서버의 최신 목록을 확인한 뒤 편집할 수 있습니다.");
       return false;
     }
-    savingRef.current = true;
-    setSaving(true); setError(null);
+    savingRef.current = true; setSaving(true); setError(null);
     try {
-      const data = await commitWatchlistChange(stored.current, update, requestWatchlists);
-      stored.current = data;
-      setLists(data.lists); setPoolOptions(data.pool_options);
+      const fresh = await commitWatchlistChange(stored.current, update, requestWatchlists);
+      stored.current = fresh; setData(fresh); cacheSnapshot(fresh);
       return true;
     } catch (error) {
       setError(error instanceof Error ? error.message : "관심목록 저장 실패");
       return false;
     } finally { savingRef.current = false; setSaving(false); }
   };
+  const loadEditorOptions = useCallback(async (country: string) => {
+    if (poolOptions[country] || pendingPools.current.has(country)) return;
+    pendingPools.current.add(country); setEditorLoading(true); setEditorError(null);
+    const controller = new AbortController();
+    try {
+      const result = await requestWatchlistJson<{ country: string; pool_options: PoolOption[] }>(`/api/watchlists/editor-options?${new URLSearchParams({ country })}`, controller.signal, 15000);
+      if (result.country !== country || !Array.isArray(result.pool_options)
+        || result.pool_options.some((item: PoolOption) => typeof item.ticker !== "string" || typeof item.name !== "string")) throw new Error("종목풀 응답 오류");
+      setPoolOptions((current) => ({ ...current, [country]: result.pool_options }));
+    } catch (error) { setEditorError(error instanceof Error ? error.message : "편집용 종목풀 조회 실패"); }
+    finally { pendingPools.current.delete(country); setEditorLoading(false); }
+  }, [poolOptions]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (savingRef.current) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, chartRefreshSeconds, referenceOptions, poolOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
+  return <WatchlistContext.Provider value={{
+    lists: data?.lists ?? [], changeLists, selectedId, setSelectedId,
+    countryOptions: data?.country_options ?? [], refreshSeconds: data?.quote_refresh_seconds ?? null,
+    staleSeconds: data?.quote_stale_seconds ?? null, chartRefreshSeconds: data?.chart_refresh_seconds ?? null,
+    referenceOptions: data?.reference_options ?? [], poolOptions, loading, ready: data !== null,
+    verified, editorLoading, editorError, loadEditorOptions, saving, error, reload,
+  }}>{children}</WatchlistContext.Provider>;
 }
 
 export function useWatchlists() {

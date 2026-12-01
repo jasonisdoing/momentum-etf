@@ -37,8 +37,17 @@ def get_watchlist_chart(
     return load_watchlist_chart(country, ticker)
 
 
-@router.get("/us-names")
-def get_watchlist_us_names(tickers: str = Query(...), _: None = Depends(require_internal_token)) -> dict:
-    from utils.watchlist_chart_service import load_watchlist_us_names
+@router.get("/names")
+def get_watchlist_names(
+    country: str = Query(...), tickers: str = Query(...), _: None = Depends(require_internal_token)
+) -> dict:
+    from utils.watchlist_service import load_watchlist_names
 
-    return load_watchlist_us_names(tickers)
+    return load_watchlist_names(country, tickers)
+
+
+@router.get("/editor-options")
+def get_watchlist_editor_options(country: str = Query(...), _: None = Depends(require_internal_token)) -> dict:
+    from utils.watchlist_service import load_watchlist_editor_options
+
+    return load_watchlist_editor_options(country)
