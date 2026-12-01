@@ -455,3 +455,84 @@ class OverseasOrderStateTest(TestCase):
         strategy = {"manual_orders": result["DIVB"], "label": "DIVB"}
         with self.assertRaisesRegex(BrokerApiError, "미체결"):
             order_store._require_no_manual_order(strategy, "buy")
+
+
+class MeritzUsSymbolFormatTest(TestCase):
+    """메리츠 해외 심볼(BRK.B ↔ BRK-B) 요청 변환과 응답 파싱을 검증한다."""
+
+    def test_symbol_helpers_convert_between_hyphen_and_dot(self):
+        from services import meritz_api_service as meritz
+
+        self.assertEqual(meritz._to_meritz_us_symbol("BRK-B"), "BRK.B")
+        self.assertEqual(meritz._to_meritz_us_symbol("AAPL"), "AAPL")
+        self.assertEqual(meritz._from_meritz_us_iscd("BRK.B.NY"), "BRK-B")
+        self.assertEqual(meritz._from_meritz_us_iscd("BRK.B"), "BRK-B")
+        self.assertEqual(meritz._from_meritz_us_iscd("DIVB.AX"), "DIVB")
+
+    def test_us_requests_send_dot_symbol_and_responses_restore_hyphen(self):
+        from services import meritz_api_service as meritz
+
+        def fake_resolve(account_id, method, path, *, success=None, params=None, body=None):
+            self.assertEqual(params["iscd"], "BRK.B")
+            return {"data": {"iscd": "BRK.B" if params["mrkt_cls_code"] == "NY" else ""}}
+
+        with patch.object(meritz, "_request", side_effect=fake_resolve):
+            self.assertEqual(meritz.resolve_us_exchange("a1", "BRK-B"), "NY")
+
+        quote_payload = {
+            "askp1": "500.10",
+            "bidp1": "500.00",
+            "askp_rsqn1": "10",
+            "bidp_rsqn1": "12",
+            "korea_hour": "235000",
+            "prdy_clpr": "499.00",
+            **{f"askp{i}": "0" for i in range(2, 11)},
+            **{f"bidp{i}": "0" for i in range(2, 11)},
+        }
+        with patch.object(meritz, "_request", return_value={"data": quote_payload}) as mock_req:
+            quote = meritz.fetch_us_best_quote("a1", "BRK-B", "NY")
+            self.assertEqual(quote["ask"], 500.10)
+            self.assertEqual(mock_req.call_args.kwargs["params"]["iscd"], "BRK.B")
+
+        with patch.object(
+            meritz, "_request", return_value={"data": {"warn_cls_code": "0", "oder_no": 12345}, "rsp_msg": "ok"}
+        ) as mock_req:
+            meritz.place_us_limit_order("a1", "buy", "BRK-B", 1, 500.0, "NY")
+            self.assertEqual(mock_req.call_args.kwargs["body"]["ovrs_stck_symb_iscd"], "BRK.B")
+
+        history_row = {
+            "oder_date": "20261201",
+            "oder_no": 1001,
+            "orgl_oder_no": 0,
+            "iscd": "BRK.B.NY",
+            "kor_isnm": "버크셔 해서웨이 B",
+            "seln_byov_clcd": "2",
+            "oder_dqty": 1,
+            "ovrs_stck_oder_prc": 500.0,
+            "cntg_dqty": 1,
+            "cntg_crnc_prc": 500.0,
+            "cntg_ymdh": "2026-12-01 00:10:00",
+            "ovrs_stck_oder_stat_cls_code": "0",
+            "oder_rctf_cncl_cls_code": "0",
+            "aspr_type_code": "01",
+        }
+        self.assertEqual(meritz._us_row_from_history(history_row)["symbol"], "BRK-B")
+
+        today_row = {
+            "oder_date": "20261201",
+            "oder_no": 1001,
+            "orgl_oder_no": 0,
+            "iscd": "BRK.B.NY",
+            "iscd_name": "버크셔 해서웨이 B",
+            "seln_byov_clcd": "2",
+            "odqt": 1,
+            "cntg_qty": 0,
+            "ncnt_qty": 1,
+            "oder_able_qty": 1,
+            "cncl_cnfr_qty": 0,
+            "ovrs_stck_oder_stat_cls_code": "0",
+            "ovrs_stck_oder_prc": 500.0,
+            "cntg_crnc_prc": 0,
+            "oder_rctf_cncl_cls_code": "0",
+        }
+        self.assertEqual(meritz._us_today_order_row(today_row)["ticker"], "BRK-B")

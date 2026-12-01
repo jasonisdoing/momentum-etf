@@ -860,6 +860,21 @@ _US_MARKET_TIMEZONE = "America/New_York"
 _US_PRICE_ORDER_DIGITS = 4
 
 
+def _to_meritz_us_symbol(ticker: str) -> str:
+    """내부 표준 시세 심볼(BRK-B)을 메리츠 해외 API 심볼(BRK.B)로 변환한다."""
+    return str(ticker or "").strip().upper().replace("-", ".")
+
+
+def _from_meritz_us_iscd(value: Any) -> str:
+    """메리츠 해외 종목코드(DIVB.AX, BRK.B.NY, BRK.B)에서 거래소 접미사만 떼고 공통 심볼로 변환한다."""
+    from utils.normalization import normalize_exchange_symbol
+
+    raw = str(value or "").strip().upper()
+    head, dot, tail = raw.rpartition(".")
+    symbol = head if dot and tail in US_EXCHANGE_VENDORS else raw
+    return normalize_exchange_symbol(symbol, suffix="")
+
+
 def _require_us_exchange(exchange: str) -> str:
     if exchange not in US_EXCHANGE_VENDORS:
         raise BrokerApiError(f"지원하지 않는 미국 거래소 코드입니다: {exchange!r}")
@@ -871,6 +886,7 @@ def resolve_us_exchange(account_id: str, ticker: str) -> str:
 
     같은 심볼이 여러 거래소에 있으면(조회가 되는 곳이 둘 이상) 어느 쪽인지 알 수 없어 오류다.
     """
+    symbol = _to_meritz_us_symbol(ticker)
     found = []
     for exchange in US_EXCHANGE_VENDORS:
         data = (
@@ -882,13 +898,13 @@ def resolve_us_exchange(account_id: str, ticker: str) -> str:
                 params={
                     "mrkt_div_code": _OVERSEAS_MARKET,
                     "mrkt_cls_code": exchange,
-                    "iscd": ticker,
+                    "iscd": symbol,
                     "dely_rltm_cls_code": _REALTIME_QUOTE,
                 },
             ).get("data")
             or {}
         )
-        if str(data.get("iscd") or "").strip() == ticker:
+        if str(data.get("iscd") or "").strip().upper() == symbol:
             found.append(exchange)
     if not found:
         raise BrokerApiError(f"메리츠증권에서 {ticker} 를 찾을 수 없습니다(나스닥·뉴욕·아멕스).")
@@ -908,7 +924,7 @@ def fetch_us_best_quote(account_id: str, ticker: str, exchange: str) -> dict[str
             params={
                 "mrkt_div_code": _OVERSEAS_MARKET,
                 "mrkt_cls_code": _require_us_exchange(exchange),
-                "iscd": ticker,
+                "iscd": _to_meritz_us_symbol(ticker),
                 "dely_rltm_cls_code": _REALTIME_QUOTE,
             },
         ).get("data")
@@ -941,7 +957,7 @@ def place_us_limit_order(
         OVERSEAS_ORDER_PATH[side],
         success=_ORDER_CODES,
         body={
-            "ovrs_stck_symb_iscd": ticker,
+            "ovrs_stck_symb_iscd": _to_meritz_us_symbol(ticker),
             "ovrs_exch_vndr_idno": US_EXCHANGE_VENDORS[_require_us_exchange(exchange)],
             "oder_cls_code": _OVERSEAS_LIMIT_ORDER,
             "oder_cond_cls_code": _NO_CONDITION,
@@ -978,7 +994,7 @@ def _us_row_from_history(row: dict[str, Any]) -> dict[str, Any]:
         "date": str(row["oder_date"]),
         "order_no": int(row["oder_no"]),
         "origin_no": int(row["orgl_oder_no"]),
-        "symbol": str(row["iscd"]).split(".")[0].strip(),
+        "symbol": _from_meritz_us_iscd(row["iscd"]),
         "name": str(row.get("kor_isnm") or "").strip(),
         "side": str(row["seln_byov_clcd"]),
         "quantity": float(row["oder_dqty"]),
@@ -1059,7 +1075,7 @@ def us_day_order_rows(account_id: str, yyyymmdd: str) -> list[dict[str, Any]]:
 
 def _us_today_order_row(row: dict[str, Any]) -> dict[str, Any]:
     """당일 조회의 실제 미체결·정정취소 가능 수량으로만 활성 여부를 정한다."""
-    ticker = str(row["iscd"]).split(".")[0].strip()
+    ticker = _from_meritz_us_iscd(row["iscd"])
     order_no = str(int(row["oder_no"]))
     quantity, filled = float(row["odqt"]), float(row["cntg_qty"])
     remaining, amendable, canceled = float(row["ncnt_qty"]), float(row["oder_able_qty"]), float(row["cncl_cnfr_qty"])
