@@ -8,6 +8,8 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from config import (
+    CACHE_TTL_LIVE,
+    WATCHLIST_CHART_COUNTRIES,
     WATCHLIST_COUNTRIES,
     WATCHLIST_QUOTE_REFRESH_SECONDS,
     WATCHLIST_QUOTE_STALE_SECONDS,
@@ -77,9 +79,14 @@ def _public(document: dict | None) -> dict:
     return {
         **state,
         "country_options": [
-            {**option, "show_extended": quote_session_changes(option["value"], [], {})["show_extended"]}
+            {
+                **option,
+                "show_extended": quote_session_changes(option["value"], [], {})["show_extended"],
+                "charts_supported": option["value"] in WATCHLIST_CHART_COUNTRIES,
+            }
             for option in WATCHLIST_COUNTRIES
         ],
+        "chart_refresh_seconds": CACHE_TTL_LIVE,
         "quote_stale_seconds": WATCHLIST_QUOTE_STALE_SECONDS,
         "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
         "reference_options": [

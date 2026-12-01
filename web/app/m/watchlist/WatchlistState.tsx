@@ -13,6 +13,7 @@ type WatchlistState = {
   countryOptions: WatchlistCountry[];
   refreshSeconds: number | null;
   staleSeconds: number | null;
+  chartRefreshSeconds: number | null;
   referenceOptions: ReferenceItem[];
   poolOptions: Record<string, PoolOption[]>;
   loading: boolean;
@@ -33,6 +34,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   const [countryOptions, setCountryOptions] = useState<WatchlistCountry[]>([]);
   const [referenceOptions, setReferenceOptions] = useState<ReferenceItem[]>([]);
   const [poolOptions, setPoolOptions] = useState<Record<string, PoolOption[]>>({});
+  const [chartRefreshSeconds, setChartRefreshSeconds] = useState<number | null>(null);
   const [staleSeconds, setStaleSeconds] = useState<number | null>(null);
   const [refreshSeconds, setRefreshSeconds] = useState<number | null>(null);
   const stored = useRef<StoredWatchlists | null>(null);
@@ -49,7 +51,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       const data = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
       stored.current = data;
-      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setStaleSeconds(data.quote_stale_seconds); setReferenceOptions(data.reference_options); setPoolOptions(data.pool_options);
+      setLists(data.lists); setCountryOptions(data.country_options); setRefreshSeconds(data.quote_refresh_seconds); setStaleSeconds(data.quote_stale_seconds); setChartRefreshSeconds(data.chart_refresh_seconds); setReferenceOptions(data.reference_options); setPoolOptions(data.pool_options);
       let savedId: string | null = null;
       try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
       catch { setError("이 브라우저에서 마지막 선택 목록을 불러올 수 없습니다."); }
@@ -92,7 +94,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, referenceOptions, poolOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
+  return <WatchlistContext.Provider value={{ lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, chartRefreshSeconds, referenceOptions, poolOptions, loading, ready, saving, error, reload }}>{children}</WatchlistContext.Provider>;
 }
 
 export function useWatchlists() {

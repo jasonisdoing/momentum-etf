@@ -26,3 +26,19 @@ def resolve_watchlist_ticker(
     ticker: str = Query(...), country: str = Query(...), _: None = Depends(require_internal_token)
 ) -> dict:
     return resolve_watchlist_stock(ticker, country)
+
+
+@router.get("/chart")
+def get_watchlist_chart(
+    country: str = Query(...), ticker: str = Query(...), _: None = Depends(require_internal_token)
+) -> dict:
+    from utils.watchlist_chart_service import load_watchlist_chart
+
+    return load_watchlist_chart(country, ticker)
+
+
+@router.get("/us-names")
+def get_watchlist_us_names(tickers: str = Query(...), _: None = Depends(require_internal_token)) -> dict:
+    from utils.watchlist_chart_service import load_watchlist_us_names
+
+    return load_watchlist_us_names(tickers)

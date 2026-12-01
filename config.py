@@ -58,6 +58,7 @@ WATCHLIST_COUNTRIES = (
         "use_pool": True,
     },
 )
+WATCHLIST_CHART_COUNTRIES = ("us", "kor")
 WATCHLIST_QUOTE_STALE_SECONDS = 30  # 마지막 정상 응답 이후 갱신 지연 표시 기준
 WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
 # 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
