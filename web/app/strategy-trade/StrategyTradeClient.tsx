@@ -60,8 +60,10 @@ type IndexStatus = {
 type Status = {
   held_count: number;
   waiting_first_entry: boolean;
-  // 보유 0 일 때 다음 1호 매수 시각(한국시간 "HH:MM").
+  // 보유 0 일 때 다음 1호 매수 시각(한국시간 "HH:MM")과 ISO 시각·구간 진입 여부.
   first_entry_time: string;
+  first_entry_at?: string | null;
+  first_entry_open?: boolean;
   held_quantity: number;
   // 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률(%) — 보유가 없으면 null.
   average_price: number | null;
@@ -78,6 +80,10 @@ type Status = {
   next_ticker: string | null;
   next_name: string | null;
   last_buy_price: number | null;
+  next_buy_drop_pct?: number | null;
+  next_sell_round?: number | null;
+  next_sell_rise_pct?: number | null;
+  sell_pending?: boolean;
 };
 
 type TradeSide = "buy" | "sell";
@@ -656,7 +662,91 @@ type TradeListRow = DraftRow & {
   total_krw?: number;
   todayTradeCount?: { buy: number; sell: number };
   recentTradeCount?: { buy: number; sell: number };
+  tradeUntil?: TradeUntil;
 } & Partial<HoldingsRow>;
+
+type TradeUntil =
+  | { kind: "entry"; open: boolean; entryAt: string; entryTime: string }
+  | { kind: "pct"; side: "buy" | "sell"; reached: boolean; pct: number; tooltip: string; sortKey: number };
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+function kstDateParts(ms: number): { dayKey: string; weekday: string; monthDay: string; hhmm: string } {
+  const d = new Date(ms + KST_OFFSET_MS);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const min = String(d.getUTCMinutes()).padStart(2, "0");
+  return {
+    dayKey: `${yyyy}-${mm}-${dd}`,
+    weekday: WEEKDAY_NAMES[d.getUTCDay()],
+    monthDay: `${mm}/${dd}`,
+    hhmm: `${hh}:${min}`,
+  };
+}
+
+function formatFirstEntryUntil(
+  item: Extract<TradeUntil, { kind: "entry" }>,
+  nowMs: number,
+): { text: string; tooltip: string } {
+  const targetMs = Date.parse(item.entryAt);
+  if (item.open) {
+    return { text: "지금 매수", tooltip: `지금 1호 매수 구간 (${item.entryTime})` };
+  }
+  if (!Number.isFinite(targetMs)) {
+    return { text: item.entryTime, tooltip: `${item.entryTime} 1호 매수 예정` };
+  }
+  const target = kstDateParts(targetMs);
+  const today = kstDateParts(nowMs);
+  const tomorrow = kstDateParts(nowMs + 24 * 60 * 60 * 1000);
+  const tooltip = `${target.monthDay}(${target.weekday}) ${item.entryTime} 1호 매수 예정`;
+  if (target.dayKey === today.dayKey) {
+    const remainMin = Math.max(1, Math.ceil((targetMs - nowMs) / 60_000));
+    const h = Math.floor(remainMin / 60);
+    const m = remainMin % 60;
+    const text = h > 0 ? (m > 0 ? `${h}시간 ${m}분 후` : `${h}시간 후`) : `${m}분 후`;
+    return { text, tooltip };
+  }
+  if (target.dayKey === tomorrow.dayKey) {
+    return { text: `내일 ${item.entryTime}`, tooltip };
+  }
+  return { text: `${target.weekday} ${item.entryTime}`, tooltip };
+}
+
+function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
+  if (!status) return undefined;
+  if (status.waiting_first_entry && status.first_entry_at) {
+    return {
+      kind: "entry",
+      open: Boolean(status.first_entry_open),
+      entryAt: status.first_entry_at,
+      entryTime: status.first_entry_time,
+    };
+  }
+  const buyPct = status.next_buy_drop_pct;
+  const sellPct = status.next_sell_rise_pct;
+  if (buyPct == null && sellPct == null) return undefined;
+  const tooltipParts: string[] = [];
+  if (buyPct != null && status.next_round != null) {
+    tooltipParts.push(`${status.next_round}호 매수 ${formatSigned(buyPct)}`);
+  }
+  if (sellPct != null && status.next_sell_round != null) {
+    tooltipParts.push(`${status.next_sell_round}호 매도 ${formatSigned(sellPct)}`);
+  }
+  const tooltip = tooltipParts.join(" / ");
+  if (sellPct != null && sellPct <= 0) {
+    return { kind: "pct", side: "sell", reached: true, pct: sellPct, tooltip, sortKey: -2 };
+  }
+  if (buyPct != null && buyPct >= 0) {
+    return { kind: "pct", side: "buy", reached: true, pct: buyPct, tooltip, sortKey: -1 };
+  }
+  if (sellPct != null && (buyPct == null || Math.abs(sellPct) <= Math.abs(buyPct))) {
+    return { kind: "pct", side: "sell", reached: false, pct: sellPct, tooltip, sortKey: Math.abs(sellPct) };
+  }
+  const pct = buyPct!;
+  return { kind: "pct", side: "buy", reached: false, pct, tooltip, sortKey: Math.abs(pct) };
+}
 
 function sumTradeCounts(
   rows: TradeListRow[],
@@ -826,6 +916,11 @@ function AccountSettingsCard({
     days30Profit?: number;
   } | null>(null);
   const [memos, setMemos] = useState(view.memos);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   // 두 그리드(계좌 행·사고팔기 행)를 서로 맞추는 참조 — `alignedGrids` 가 읽는다.
   const accountGridRef = useRef<{ api: GridApi<TradeListRow> | null }>({ api: null });
   const tradeGridRef = useRef<{ api: GridApi<TradeListRow> | null }>({ api: null });
@@ -942,6 +1037,7 @@ function AccountSettingsCard({
         recentTradeCount: status?.recent_buy_count != null && status?.recent_sell_count != null
           ? { buy: status.recent_buy_count, sell: status.recent_sell_count }
           : undefined,
+        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status),
         memo: memos[row.ticker] ?? "",
         statusRounds: validStrategy ? validStrategy.rounds.filter(hasRoundStatus) : [],
         current_price: price == null ? undefined : String(price),
@@ -1124,6 +1220,42 @@ function AccountSettingsCard({
         } as ColDef<TradeListRow>,
         ...(column.field === "pct"
           ? [
+            {
+              colId: "tradeUntil",
+              headerName: "거래까지",
+              headerTooltip: "보유 중이면 매수·매도 중 더 가까운 목표까지 남은 %, 보유 0주이면 다음 1호 매수까지 남은 시간",
+              width: 102,
+              type: "rightAligned",
+              valueGetter: ({ data }) => {
+                const item = data?.tradeUntil;
+                if (!item) return null;
+                if (item.kind === "pct") return item.sortKey;
+                if (item.open) return -1;
+                const ms = Date.parse(item.entryAt);
+                return Number.isFinite(ms) ? 10_000 + Math.max(0, (ms - nowMs) / 60_000) : 99_999;
+              },
+              tooltipValueGetter: ({ data }) => {
+                const item = data?.tradeUntil;
+                if (!item) return undefined;
+                return item.kind === "entry" ? formatFirstEntryUntil(item, nowMs).tooltip : item.tooltip;
+              },
+              cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
+                if (!data || data.is_group || node?.rowPinned) return null;
+                const item = data.tradeUntil;
+                if (!item) return <span style={{ color: "var(--text-muted)" }}>-</span>;
+                if (item.kind === "entry") {
+                  const { text } = formatFirstEntryUntil(item, nowMs);
+                  return (
+                    <span style={{ color: item.open ? BUY_BADGE_COLOR : "var(--text-muted)", fontWeight: item.open ? 700 : 500 }}>
+                      {text}
+                    </span>
+                  );
+                }
+                const color = item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR;
+                const text = item.reached ? (item.side === "sell" ? "매도 도달" : "매수 도달") : formatSigned(item.pct);
+                return <span style={{ color, fontWeight: 700 }}>{text}</span>;
+              },
+            } satisfies ColDef<TradeListRow>,
             tradeCountColumn(
               "todayTradeCount",
               view.country_code === "us" ? "거래(최근24시간)" : "거래(오늘)",
@@ -1181,7 +1313,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, updateRow, view.country_code]);
+  ], [saving, onOpenSignal, updateRow, view.country_code, nowMs]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",

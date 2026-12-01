@@ -582,18 +582,28 @@ def _load_ticker_status(
     }
 
 
-def _first_entry_schedule(kind: ladder.InstrumentKind, country: ladder.Country, *, now: datetime) -> tuple[bool, str]:
-    """자동 1호 진입 여부와 다음 시각."""
-    from utils.market_session import is_instrument_trading_time
+def _first_entry_at(kind: ladder.InstrumentKind, country: ladder.Country, *, now: datetime) -> tuple[bool, datetime]:
+    """자동 1호 진입 여부와 다음 1호 매수 시작 시각(KST)."""
+    from utils.market_session import _is_trading_day, _next_trading_day, is_instrument_trading_time
 
     now_local = _market_now(country, now)
+    today_local = now_local.date()
     windows = FIRST_ENTRY_WINDOWS[country]
     in_window = any(start <= now_local.time() < end for start, end in windows)
     allowed = in_window and is_instrument_trading_time(country, kind, now=now_local)
     upcoming = next((start for start, end in windows if now_local.time() < end), None)
-    day = now_local.date() if upcoming is not None else now_local.date() + timedelta(days=1)
-    start = datetime.combine(day, upcoming if upcoming is not None else windows[0][0], tzinfo=now_local.tzinfo)
-    return allowed, f"{start.astimezone(KST):%H:%M}"
+    if _is_trading_day(country, today_local) and upcoming is not None:
+        day, start_time = today_local, upcoming
+    else:
+        day, start_time = _next_trading_day(country, today_local), windows[0][0]
+    start = datetime.combine(day, start_time, tzinfo=now_local.tzinfo)
+    return allowed, start.astimezone(KST)
+
+
+def _first_entry_schedule(kind: ladder.InstrumentKind, country: ladder.Country, *, now: datetime) -> tuple[bool, str]:
+    """자동 1호 진입 여부와 다음 시각(HH:MM, KST)."""
+    allowed, start_kst = _first_entry_at(kind, country, now=now)
+    return allowed, f"{start_kst:%H:%M}"
 
 
 def _market_now(country: ladder.Country, now: datetime | None) -> datetime:
@@ -907,7 +917,8 @@ def _build_strategy_view(
     # 정정을 합친 원주문별 매수 로트가 한 회차다. 설정 회차 수를 넘긴 수동 체결도 모두 표시한다.
     held_rounds = len(regular_lots)
     last_fill = regular_lots[-1].price if regular_lots else None
-    entry_allowed, first_entry_time = _first_entry_schedule(kind, country, now=datetime.now(KST))
+    entry_allowed, first_entry_at = _first_entry_at(kind, country, now=datetime.now(KST))
+    first_entry_time = f"{first_entry_at:%H:%M}"
     close_entry = held_rounds == 0 and entry_allowed
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
@@ -1080,6 +1091,8 @@ def _build_strategy_view(
             "waiting_first_entry": held_rounds == 0 and max_rounds > 0,
             # 보유가 없을 때 다음 1호 매수 시각(한국시간).
             "first_entry_time": first_entry_time,
+            "first_entry_at": first_entry_at.isoformat(),
+            "first_entry_open": entry_allowed,
             "next_round": (held_rounds + 1) if held_rounds < max_rounds else None,
             "next_ticker": ticker if held_rounds < max_rounds else None,
             "next_name": name if held_rounds < max_rounds else None,

@@ -1341,6 +1341,28 @@ class ManualOrdersTest(TestCase):
             self.assertTrue(view["rounds"][0]["buy_reached"])
             self.assertTrue(view["rounds"][0]["close_entry"])
             self.assertEqual(view["status"]["first_entry_time"], "09:20")
+            self.assertEqual(view["status"]["first_entry_at"], "2026-11-30T09:20:00+09:00")
+            self.assertTrue(view["status"]["first_entry_open"])
+
+    def test_first_entry_at_skips_weekends_after_close_or_on_holiday(self):
+        with patch("utils.market_session.is_instrument_trading_time", return_value=True):
+            allowed, entry_at = trade_service._first_entry_at(
+                "etf", "kor", now=datetime(2026, 11, 27, 15, 10, tzinfo=trade_service.KST)
+            )
+            self.assertFalse(allowed)
+            self.assertEqual(entry_at, datetime(2026, 11, 30, 9, 20, tzinfo=trade_service.KST))
+
+            allowed_sat, entry_sat = trade_service._first_entry_at(
+                "etf", "kor", now=datetime(2026, 11, 28, 12, 0, tzinfo=trade_service.KST)
+            )
+            self.assertFalse(allowed_sat)
+            self.assertEqual(entry_sat, datetime(2026, 11, 30, 9, 20, tzinfo=trade_service.KST))
+
+            allowed_mid, entry_mid = trade_service._first_entry_at(
+                "etf", "kor", now=datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
+            )
+            self.assertFalse(allowed_mid)
+            self.assertEqual(entry_mid, datetime(2026, 11, 30, 15, 0, tzinfo=trade_service.KST))
 
     def test_manual_first_entry_allowed_when_automatic_entry_is_skipped(self):
         self.strategy["rounds"][0].update(buy_reached=False, close_entry=False)
