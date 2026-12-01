@@ -1551,7 +1551,7 @@ function AccountSettingsCard({
           }
         }}
       />
-      <AppModal open={pickerOpen} title="한국 종목 선택" onClose={() => setPickerOpen(false)}>
+      <AppModal open={pickerOpen} title={view.country_code === "us" ? "미국 종목 선택" : "한국 종목 선택"} onClose={() => setPickerOpen(false)}>
         <input
           className="form-control mb-2"
           aria-label="종목명 또는 티커"

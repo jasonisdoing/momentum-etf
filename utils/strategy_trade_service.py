@@ -158,15 +158,17 @@ def trade_display_name(ticker: str, name: str, country: str) -> str:
     raise ValueError(f"사고팔기 표시 이름을 정할 수 없는 국가입니다: {country}")
 
 
-def _pool_tickers(pool: str, kind: ladder.InstrumentKind) -> dict[str, str]:
+def _pool_tickers(pool: str, kind: ladder.InstrumentKind, country: ladder.Country) -> dict[str, str]:
     from utils.stock_list_io import get_etfs
 
     tickers: dict[str, str] = {}
     for item in get_etfs(pool):
-        if kind == "stock" and (
-            item.get("is_etf") is not False or str(item.get("market") or "").strip().upper() not in {"KOSPI", "KOSDAQ"}
-        ):
-            continue
+        if kind == "stock":
+            if item.get("is_etf") is not False:
+                continue
+            # 한국 개별주만 KOSPI·KOSDAQ 로 제한하고, 미국은 거래소를 저장 시 판정한다.
+            if country == "kor" and str(item.get("market") or "").strip().upper() not in {"KOSPI", "KOSDAQ"}:
+                continue
         if kind == "etf" and item.get("is_etf") is False:
             continue
         ticker = str(item.get("ticker") or "").strip().upper()
@@ -176,12 +178,12 @@ def _pool_tickers(pool: str, kind: ladder.InstrumentKind) -> dict[str, str]:
     return tickers
 
 
-def _ticker_options(pools: dict[str, ladder.InstrumentKind]) -> dict[str, dict[str, Any]]:
+def _ticker_options(pools: dict[str, ladder.InstrumentKind], country: ladder.Country) -> dict[str, dict[str, Any]]:
     """종목을 티커로 합치되, 풀마다 종목 유형이 충돌하면 등록 대상에서 뺀다."""
     options: dict[str, dict[str, Any]] = {}
     conflicts: set[str] = set()
     for pool, kind in sorted(pools.items()):
-        for ticker, name in _pool_tickers(pool, kind).items():
+        for ticker, name in _pool_tickers(pool, kind, country).items():
             option = options.setdefault(ticker, {"ticker": ticker, "name": name, "pools": [], "kind": kind})
             if option["kind"] != kind:
                 conflicts.add(ticker)
@@ -303,7 +305,7 @@ def _save_account_trade(account_id: str, slack_enabled: Any, strategies: Any, gr
         raise ValueError("slack_enabled 는 참·거짓이어야 합니다.")
     if not isinstance(strategies, list):
         raise ValueError("strategies 형식이 올바르지 않습니다.")
-    options = _ticker_options(_eligible_pool_kinds((country,)))
+    options = _ticker_options(_eligible_pool_kinds((country,)), country)
     current = {sid: entry for sid, entry in load_settings()["strategies"].items() if entry["account_id"] == account_id}
     taken: set[str] = set()
     seen_ids: set[str] = set()
@@ -1235,7 +1237,7 @@ def _build_views(
     names = {doc["account_id"]: str(doc.get("name") or doc["account_id"]) for doc in load_account_docs()}
     active_pools = _eligible_pool_kinds(TRADE_COUNTRIES) if strategies else {}
     source_tickers = {
-        pool: _pool_tickers(pool, active_pools[pool])
+        pool: _pool_tickers(pool, active_pools[pool], pool_countries[pool])
         for pool in {entry["pool"] for entry in strategies.values()} & active_pools.keys()
     }
     views: list[dict[str, Any]] = []
@@ -1483,8 +1485,8 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
     mine = dict(configs)
     from utils.pool_strategy_use import pool_options
 
-    pools = _eligible_pool_kinds((country,)) if selected is not None else {}
-    options = _ticker_options(pools)
+    pools = _eligible_pool_kinds((country,)) if selected is not None and country is not None else {}
+    options = _ticker_options(pools, country) if country is not None else {}
     quotes = _config_quotes(mine, country)
     from utils.stock_memo_store import get_stock_memos
 

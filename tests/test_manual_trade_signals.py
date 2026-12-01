@@ -1961,3 +1961,33 @@ class TokenRefreshBatchRecoveryTest(TestCase):
         self.assertEqual(len(calls), 4)
         notices.assert_called_once()
         save.assert_called_once()
+
+
+class PoolTickersCountryFilterTest(TestCase):
+    """사고팔기 종목 선택 시 국가별 개별주 시장 필터가 올바르게 적용되는지 검증한다."""
+
+    def test_us_stock_pool_includes_us_stocks_and_excludes_etf_or_unknown(self):
+        rows = [
+            {"ticker": "AAPL", "name": "Apple Inc.", "is_etf": False, "market": "NSQ"},
+            {"ticker": "BRK-B", "name": "Berkshire", "is_etf": False, "market": ""},
+            {"ticker": "SPY", "name": "SPDR S&P 500", "is_etf": True, "market": "NYS"},
+            {"ticker": "QQQ", "name": "Invesco QQQ", "is_etf": None, "market": "NSQ"},
+        ]
+        with patch("utils.stock_list_io.get_etfs", return_value=rows):
+            self.assertEqual(
+                trade_service._pool_tickers("us_stock", "stock", "us"),
+                {"AAPL": "Apple Inc.", "BRK-B": "Berkshire"},
+            )
+
+    def test_kor_stock_pool_allows_only_kospi_and_kosdaq(self):
+        rows = [
+            {"ticker": "005930", "name": "삼성전자", "is_etf": False, "market": "KOSPI"},
+            {"ticker": "247540", "name": "에코프로비엠", "is_etf": False, "market": "KOSDAQ"},
+            {"ticker": "999999", "name": "코넥스종목", "is_etf": False, "market": "KONEX"},
+            {"ticker": "069500", "name": "KODEX 200", "is_etf": True, "market": "KOSPI"},
+        ]
+        with patch("utils.stock_list_io.get_etfs", return_value=rows):
+            self.assertEqual(
+                trade_service._pool_tickers("kor_stock", "stock", "kor"),
+                {"005930": "삼성전자", "247540": "에코프로비엠"},
+            )
