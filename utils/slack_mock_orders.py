@@ -7,7 +7,7 @@
 
 주문 요청은 슬랙 버튼의 value 에 담아 보내고, 서버는 따로 저장하지 않는다. 가격·수량은 모달 표시용 사본일 뿐이고,
 실제 주문은 제출 시점에 `strategy_trade_orders.place_order` 가 같은 쪽 1호가(매수는 매수 1호가, 매도는 매도 1호가)로 다시 정한다.
-자동 주문의 미체결 잔량은 배치(`follow_auto_orders`)가 같은 쪽 1호가를 회수 기준가까지 따라 정정한다.
+자동·화면 수동 주문의 미체결 잔량은 배치(`follow_auto_orders`)가 같은 쪽 1호가를 최초 주문가 ± 간격의 20% 한계까지 따라 정정한다.
 슬랙은 응답을 3초 안에 받아야 하므로 모달 열기까지만 요청 안에서 하고, 주문·취소는 응답 뒤에 처리해 결과를 스레드로 알린다.
 """
 
@@ -77,8 +77,10 @@ from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock,
 from utils.strategy_trade_threads import (
     can_withdraw_signal,
     finish_order_reservation,
+    release_signal_reservation,
     reserve_signal_for_order,
     send_thread_message,
+    withdraw_signal,
 )
 
 logger = logging.getLogger(__name__)
@@ -936,8 +938,23 @@ def _announce_modify(target: dict[str, Any], modified: dict[str, Any], action: s
     _restore_order_buttons(target, modified, text)
 
 
+def _withdraw_canceled_follow(record: dict[str, Any], canceled: dict[str, Any]) -> None:
+    """한계 초과로 전량 미체결 취소된 주문의 스레드를 회수하고 재신호를 허용한다(짝 주문 등이 남으면 결과만 알린다)."""
+    from utils.strategy_trade_notify import forget_signal_log
+
+    target = _target_of(record)
+    thread_ts = target["thread_ts"]
+    mark_slack_notified(record["_id"])
+    release_signal_reservation(thread_ts)
+    detail = f"취소 주문가 {format_money(record['price'], record['country'])}"
+    if withdraw_signal(thread_ts, "follow_limit", detail):
+        forget_signal_log(thread_ts)
+    else:
+        _finish(target, canceled)
+
+
 def follow_auto_orders(excluded_accounts: set[str]) -> int:
-    """자동 주문의 미체결 잔량을 같은 쪽 1호가로 따라 정정한다 — 정정한 건수.
+    """자동·화면 수동 주문의 미체결 잔량을 같은 쪽 1호가로 따라 정정하고, 한계 초과 전량 미체결은 취소·회수한다.
 
     버튼 처리와 같은 계좌·종목 예약을 쓰되, 예약 중인 종목은 기다리지 않고 다음 실행으로 미룬다.
     """
@@ -947,10 +964,21 @@ def follow_auto_orders(excluded_accounts: set[str]) -> int:
             continue
         try:
             with batch_signal_lock(record["account_id"], record["ticker"]):
-                modified = follow_record(record["_id"])
-                if modified is not None:
-                    _announce_modify(_target_of(record), modified, "호가 따라가기 정정")
+                updated = follow_record(record["_id"])
+                if updated is None:
+                    continue
+                if updated.get("follow_action") == "canceled":
+                    if updated["status"] == "canceled" and updated["filled_quantity"] == 0:
+                        _withdraw_canceled_follow(record, updated)
+                    else:
+                        send_thread_message(
+                            "🚫 호가 한계 초과로 주문 취소를 요청했습니다.",
+                            thread_ts=_target_of(record)["thread_ts"],
+                        )
                     count += 1
+                    continue
+                _announce_modify(_target_of(record), updated, "호가 따라가기 정정")
+                count += 1
         except SignalBusyError:
             continue
         except Exception:

@@ -1,7 +1,7 @@
 """사고팔기 주문 기록 — 우리가 증권사에 보낸 주문과 그 상태(API 주문).
 
 주문은 사다리 지정가를 미리 걸지 않고 **그 순간의 같은 쪽 1호가를 지정가로** 낸다(매수는 매수 1호가, 매도는 매도
-1호가). 자동 주문의 잔량은 배치가 같은 쪽 1호가를 회수 기준가까지 따라 정정한다(`follow_record`).
+1호가). 자동·화면 수동 주문의 잔량은 배치가 같은 쪽 1호가를 최초 주문가 ± 간격의 20% 한계까지 따라 정정한다(`follow_record`).
 기록은 **무엇을 보냈는지**(전략·방향·가격·수량)를 남기고, 상태(대기중·부분체결·완료·취소·거부)는
 **증권사 체결 조회가 진실**이라 조회할 때마다 거기서 갱신한다. 우리가 상태를 추측하지 않는다.
 
@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 
-from core.strategy.trade.rules import is_valid_quote, tick_within
+from core.strategy.trade.rules import WITHDRAWAL_GAP_FRACTION, is_valid_quote, tick_within
 from services.broker_api_service import BrokerApiError, OrderUncertainError
 from services.broker_trade_service import (
     account_country,
@@ -59,7 +59,7 @@ from utils.strategy_trade_market import (
     order_venue,
     session_trade_date,
 )
-from utils.strategy_trade_service import load_strategy_view, withdrawal_level
+from utils.strategy_trade_service import load_strategy_view
 from utils.strategy_trade_signal_lock import order_limit_lock
 from utils.strategy_trade_threads import SIGNAL_RETENTION_DAYS
 
@@ -574,6 +574,7 @@ def submit_order_record(base: dict[str, Any], side: str, price: int | float) -> 
         **base,
         "side": side,
         "price": price,
+        "initial_price": price,
         "order_no": None,
         "filled_quantity": 0,
         "average_fill_price": 0.0,
@@ -749,22 +750,21 @@ def auto_follow_orders() -> list[dict[str, Any]]:
     )
 
 
-def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float | None:
-    """따라가기 한계(신호 회수 기준가) — 앞 회차가 없는 1호 매수만 한계 없이 None."""
-    if record["side"] == "buy" and record["round"] == 1:
-        return None
-    limit = withdrawal_level(strategy, record["side"], record["round"])
-    if limit is None:
-        raise BrokerApiError(f"{record['strategy_label']}: 따라가기 한계의 기준 회차를 찾지 못했습니다.")
-    return limit
+def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float:
+    """따라가기 한계 — 자동·화면 수동 모두 최초 접수 가격 기준 설정 간격의 20%까지다."""
+    initial = float(record["initial_price"] if record.get("initial_price") is not None else record["price"])
+    distance = initial * (float(strategy["config"]["trigger_pct"]) / 100.0) * WITHDRAWAL_GAP_FRACTION
+    return round(initial + distance if record["side"] == "buy" else initial - distance, 6)
 
 
 def follow_record(order_id: Any) -> dict[str, Any] | None:
-    """자동 주문의 잔량을 같은 쪽 1호가로 정정한다 — 회수 기준가를 넘어서는 따라가지 않는다.
+    """자동·화면 수동 주문의 잔량을 같은 쪽 1호가로 따라 정정하고, 전량 미체결 상태로 한계를 넘으면 취소한다.
 
-    시장 쪽으로 움직일 때만 정정한다(같은 가격 정정은 대기 순서만 잃는다). 정정하지 않았으면 None.
+    시장 쪽으로 움직일 때만 정정하며(같은 가격 정정은 대기 순서만 잃는다), 부분 체결된 주문은 취소하지 않고
+    한계 가격까지만 유지·정정한다.
     """
-    record = _orders().find_one({"_id": order_id})
+    orders = _orders()
+    record = orders.find_one({"_id": order_id})
     if record is None or record["status"] not in ("pending", "partial"):
         return None
     strategy = _order_strategy(record["account_id"], record["pool"], record["strategy_id"], fresh=False)
@@ -774,13 +774,28 @@ def follow_record(order_id: Any) -> dict[str, Any] | None:
     label, price = ("매수 1호가", quote["bid"]) if buy else ("매도 1호가", quote["ask"])
     _require_valid_quote(strategy, label, price)
     limit = _follow_limit(strategy, record)
-    if limit is not None:
-        bound = tick_within(limit, buy=buy, kind=record["instrument_kind"], country=record["country"])
-        price = min(price, bound) if buy else max(price, bound)
+    bound = tick_within(limit, buy=buy, kind=record["instrument_kind"], country=record["country"])
+    exceeded = price > bound if buy else price < bound
+    if exceeded and record["status"] == "pending" and int(record.get("filled_quantity") or 0) == 0:
+        # 취소 직전 증권사 상태를 다시 읽어 그 사이 부분 체결된 주문은 취소하지 않는다.
+        refresh_account_orders(record["account_id"])
+        record = orders.find_one({"_id": order_id})
+        if record is None or record["status"] not in ("pending", "partial"):
+            return None
+        if record["status"] == "pending" and int(record.get("filled_quantity") or 0) == 0:
+            cancelled = cancel_order(record["account_id"], _current_order_no(record), record["ticker"], record["venue"])
+            orders.update_one(
+                {"_id": record["_id"]},
+                {"$set": {"message": cancelled["message"], "updated_at": _now().isoformat()}},
+            )
+            refresh_account_orders(record["account_id"])
+            updated = orders.find_one({"_id": record["_id"]})
+            return None if updated is None else {**serialize_order(updated), "follow_action": "canceled"}
+    price = min(price, bound) if buy else max(price, bound)
     if not (price > record["price"] if buy else price < record["price"]):
         return None
     remaining = int(record["quantity"]) - int(record.get("filled_quantity") or 0)
-    return _modify_remaining(record, remaining, price)
+    return {**_modify_remaining(record, remaining, price), "follow_action": "modified"}
 
 
 def partial_fill_cancel_message(order: dict[str, Any]) -> str | None:

@@ -214,6 +214,7 @@ def can_withdraw_signal(signal_ts: str, *, allow_unregistered: bool = False) -> 
 #: 회수 사유 — 슬랙 회수 한 줄에 들어가는 표시 문구의 단일 소스.
 WITHDRAW_REASONS: dict[str, str] = {
     "price_returned": "가격 복귀",
+    "follow_limit": "호가 한계 초과",
     "settings_changed": "설정 변경",
     "removed": "사고팔기에서 제외",
     "session_closed": "장 마감 미사용",
@@ -255,7 +256,7 @@ def withdraw_signal(signal_ts: str, reason: str, detail: str | None, *, entry: d
             resume_withdrawal(signal_ts)
         return True
     entries = entries or [entry]
-    if reason != "manual" and any(item.get("origin") == "manual" for item in entries):
+    if reason not in ("manual", "follow_limit") and any(item.get("origin") == "manual" for item in entries):
         return False
     note = withdrawal_line(entries, reason, detail, datetime.now(UTC))
     query = _withdrawable_root(signal_ts)

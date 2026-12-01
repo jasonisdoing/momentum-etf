@@ -3,7 +3,7 @@
 import base64
 import json
 import time
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from io import StringIO
@@ -838,12 +838,12 @@ class ManualOrdersTest(TestCase):
         with self.assertRaises(orders.RoundNotOrderableError):
             notify.preview_manual_order(self.payload)
 
-    def test_auto_order_follows_same_side_quote_within_withdrawal_level(self):
-        # 1호 100·2호 92 보유, 간격 8% → 2호 매수 한계 93.6(93), 2호 매도 한계 97.888(98)
+    def test_auto_order_follows_same_side_quote_within_initial_price_limit(self):
+        # 1호·2호 구분 없이 최초가 ± 간격(8%)의 20%(1.6%) — 1,000원 매수 1,016원, 매도 984원(부분 체결은 취소 없이 한계까지 정정)
         self.strategy["status"]["held_count"] = 2
         self.strategy["rounds"] = [
-            {"round": 1, "held": True, "fill_price": 100},
-            {"round": 2, "held": True, "fill_price": 92},
+            {"round": 1, "held": True, "fill_price": 1000},
+            {"round": 2, "held": True, "fill_price": 920},
         ]
 
         def record(side, round_no, price):
@@ -861,6 +861,7 @@ class ManualOrdersTest(TestCase):
                     "side": side,
                     "round": round_no,
                     "price": price,
+                    "initial_price": price,
                     "quantity": 10,
                     "filled_quantity": 4,
                     "average_fill_price": price,
@@ -877,25 +878,245 @@ class ManualOrdersTest(TestCase):
                 patch.object(orders, "fetch_best_quote", return_value={"bid": bid, "ask": ask, "depth": None}),
                 patch.object(orders, "_current_order_no", return_value="1"),
                 patch.object(orders, "refresh_account_orders"),
+                patch.object(orders, "cancel_order") as cancel,
                 patch.object(orders, "broker_modify_order", return_value={"message": ""}) as modify,
             ):
                 result = orders.follow_record(order_id)
+            cancel.assert_not_called()
             return result, modify
 
-        buy = record("buy", 2, 91)
-        result, modify = follow(buy, 95, 96)
-        self.assertEqual(result["price"], 93)
-        self.assertEqual(modify.call_args.args[3:5], (6, 93))
-        result, modify = follow(buy, 93, 94)
+        buy = record("buy", 2, 1000)
+        result, modify = follow(buy, 1020, 1021)
+        self.assertEqual(result["price"], 1016)
+        self.assertEqual(result["follow_action"], "modified")
+        self.assertEqual(modify.call_args.args[3:5], (6, 1016))
+        result, modify = follow(buy, 1020, 1021)
         self.assertIsNone(result)
         modify.assert_not_called()
 
-        sell = record("sell", 2, 110)
-        self.assertEqual(follow(sell, 103, 104)[0]["price"], 104)
-        self.assertEqual(follow(sell, 96, 97)[0]["price"], 98)
+        sell = record("sell", 2, 1000)
+        self.assertEqual(follow(sell, 989, 990)[0]["price"], 990)
+        self.assertEqual(follow(sell, 969, 970)[0]["price"], 984)
 
-        first = record("buy", 1, 100)
-        self.assertEqual(follow(first, 130, 131)[0]["price"], 130)
+        first = record("buy", 1, 1000)
+        self.assertEqual(follow(first, 1030, 1031)[0]["price"], 1016)
+
+    def test_manual_order_follows_from_initial_price_and_cancels_pending_on_exceed(self):
+        self.strategy["config"]["trigger_pct"] = 5
+        doc_id = self.orders.insert_one(
+            {
+                "account_id": "a1",
+                "pool": "test",
+                "strategy_id": "s1",
+                "strategy_label": "종목",
+                "env": "live",
+                "ticker": "ETF",
+                "country": "kor",
+                "instrument_kind": "etf",
+                "venue": "KRX",
+                "side": "buy",
+                "round": 3,
+                "price": 10000,
+                "initial_price": 10000,
+                "quantity": 5,
+                "filled_quantity": 0,
+                "average_fill_price": 0.0,
+                "status": "pending",
+                "order_no": "1",
+                "signal_origin": orders.SOURCE_MANUAL_ORDER,
+                "created_at": orders._now().isoformat(),
+                "slack": {"auto": False, "thread_ts": "T1", "message_ts": "M1", "channel": "C1"},
+            }
+        ).inserted_id
+
+        def refresh_as_canceled(account_id):
+            if canceled_flag[0]:
+                self.orders.update_one({"_id": doc_id}, {"$set": {"status": "canceled"}})
+
+        canceled_flag = [False]
+
+        def mark_canceled(*args, **kwargs):
+            canceled_flag[0] = True
+            return {"message": "취소"}
+
+        with (
+            patch.object(
+                orders,
+                "fetch_best_quote",
+                side_effect=[
+                    {"bid": 10050, "ask": 10055, "depth": None},
+                    {"bid": 10080, "ask": 10085, "depth": None},
+                    {"bid": 10105, "ask": 10110, "depth": None},
+                ],
+            ),
+            patch.object(orders, "_current_order_no", return_value="1"),
+            patch.object(orders, "refresh_account_orders", side_effect=refresh_as_canceled),
+            patch.object(orders, "broker_modify_order", return_value={"message": ""}) as modify,
+            patch.object(orders, "cancel_order", side_effect=mark_canceled) as cancel,
+        ):
+            r1 = orders.follow_record(doc_id)
+            r2 = orders.follow_record(doc_id)
+            r3 = orders.follow_record(doc_id)
+
+        self.assertEqual(r1["price"], 10050)
+        self.assertEqual(r1["follow_action"], "modified")
+        self.assertEqual(r2["price"], 10080)
+        self.assertEqual(self.orders.find_one({"_id": doc_id})["initial_price"], 10000)
+        self.assertEqual(modify.call_count, 2)
+        cancel.assert_called_once_with("a1", "1", "ETF", "KRX")
+        self.assertEqual(r3["follow_action"], "canceled")
+        self.assertEqual(r3["status"], "canceled")
+
+    def test_auto_first_round_order_cancels_pending_when_exceeded(self):
+        self.strategy["config"]["trigger_pct"] = 10
+        doc_id = self.orders.insert_one(
+            {
+                "account_id": "a1",
+                "pool": "test",
+                "strategy_id": "s1",
+                "strategy_label": "종목",
+                "env": "live",
+                "ticker": "ETF",
+                "country": "kor",
+                "instrument_kind": "etf",
+                "venue": "KRX",
+                "side": "buy",
+                "round": 1,
+                "price": 1000,
+                "initial_price": 1000,
+                "quantity": 10,
+                "filled_quantity": 0,
+                "average_fill_price": 0.0,
+                "status": "pending",
+                "order_no": "1",
+                "created_at": orders._now().isoformat(),
+                "slack": {"auto": True, "thread_ts": "T1", "message_ts": "M1", "channel": "C1"},
+            }
+        ).inserted_id
+        canceled_flag = [False]
+        with (
+            patch.object(orders, "fetch_best_quote", return_value={"bid": 1025, "ask": 1026, "depth": None}),
+            patch.object(orders, "_current_order_no", return_value="1"),
+            patch.object(
+                orders,
+                "refresh_account_orders",
+                side_effect=lambda _: canceled_flag[0]
+                and self.orders.update_one({"_id": doc_id}, {"$set": {"status": "canceled"}}),
+            ),
+            patch.object(
+                orders,
+                "cancel_order",
+                side_effect=lambda *args: canceled_flag.__setitem__(0, True) or {"message": "취소"},
+            ) as cancel,
+            patch.object(orders, "broker_modify_order") as modify,
+        ):
+            result = orders.follow_record(doc_id)
+        cancel.assert_called_once()
+        modify.assert_not_called()
+        self.assertEqual(result["follow_action"], "canceled")
+
+    def test_follow_record_keeps_order_when_refresh_detects_partial_fill(self):
+        self.strategy["config"]["trigger_pct"] = 10
+        doc_id = self.orders.insert_one(
+            {
+                "account_id": "a1",
+                "pool": "test",
+                "strategy_id": "s1",
+                "strategy_label": "종목",
+                "env": "live",
+                "ticker": "ETF",
+                "country": "kor",
+                "instrument_kind": "etf",
+                "venue": "KRX",
+                "side": "buy",
+                "round": 1,
+                "price": 1000,
+                "initial_price": 1000,
+                "quantity": 10,
+                "filled_quantity": 0,
+                "average_fill_price": 0.0,
+                "status": "pending",
+                "order_no": "1",
+                "created_at": orders._now().isoformat(),
+                "slack": {"auto": True},
+            }
+        ).inserted_id
+
+        def mark_partial(_):
+            self.orders.update_one({"_id": doc_id}, {"$set": {"status": "partial", "filled_quantity": 2}})
+
+        with (
+            patch.object(orders, "fetch_best_quote", return_value={"bid": 1025, "ask": 1026, "depth": None}),
+            patch.object(orders, "_current_order_no", return_value="1"),
+            patch.object(orders, "refresh_account_orders", side_effect=mark_partial),
+            patch.object(orders, "cancel_order") as cancel,
+            patch.object(orders, "broker_modify_order", return_value={"message": ""}) as modify,
+        ):
+            result = orders.follow_record(doc_id)
+
+        cancel.assert_not_called()
+        modify.assert_called_once_with("a1", "1", "ETF", 8, 1020, "KRX")
+        self.assertEqual(result["follow_action"], "modified")
+        self.assertEqual(result["price"], 1020)
+
+    def test_follow_auto_orders_withdraws_canceled_thread_and_falls_back_when_pair_remains(self):
+        base_record = {
+            "_id": "oid-1",
+            "account_id": "a1",
+            "pool": "test",
+            "strategy_id": "s1",
+            "strategy_label": "종목",
+            "env": "live",
+            "ticker": "ETF",
+            "country": "kor",
+            "venue": "KRX",
+            "side": "buy",
+            "round": 1,
+            "quantity": 10,
+            "price": 1000,
+            "slack": {"auto": True, "thread_ts": "T1", "message_ts": "M1", "channel": "C1"},
+        }
+        canceled_view = {
+            "id": "oid-1",
+            "status": "canceled",
+            "filled_quantity": 0,
+            "follow_action": "canceled",
+            "pair_id": None,
+        }
+        with (
+            patch.object(slack, "auto_follow_orders", return_value=[base_record]),
+            patch.object(slack, "batch_signal_lock", lambda *args: nullcontext()),
+            patch.object(slack, "follow_record", return_value=canceled_view),
+            patch.object(slack, "mark_slack_notified") as mark_notified,
+            patch.object(slack, "release_signal_reservation") as release,
+            patch.object(slack, "withdraw_signal", return_value=True) as withdraw,
+            patch("utils.strategy_trade_notify.forget_signal_log") as forget_log,
+            patch.object(slack, "_finish") as finish,
+        ):
+            count = slack.follow_auto_orders(set())
+
+        self.assertEqual(count, 1)
+        mark_notified.assert_called_once_with("oid-1")
+        release.assert_called_once_with("T1")
+        withdraw.assert_called_once_with("T1", "follow_limit", "취소 주문가 1,000원")
+        forget_log.assert_called_once_with("T1")
+        finish.assert_not_called()
+
+        with (
+            patch.object(slack, "auto_follow_orders", return_value=[base_record]),
+            patch.object(slack, "batch_signal_lock", lambda *args: nullcontext()),
+            patch.object(slack, "follow_record", return_value=canceled_view),
+            patch.object(slack, "mark_slack_notified"),
+            patch.object(slack, "release_signal_reservation"),
+            patch.object(slack, "withdraw_signal", return_value=False),
+            patch("utils.strategy_trade_notify.forget_signal_log") as forget_log2,
+            patch.object(slack, "_finish") as finish2,
+        ):
+            count2 = slack.follow_auto_orders(set())
+
+        self.assertEqual(count2, 1)
+        forget_log2.assert_not_called()
+        finish2.assert_called_once()
 
     def test_auto_follow_orders_includes_manual_orders_and_excludes_confirmed_or_non_round(self):
         base = {

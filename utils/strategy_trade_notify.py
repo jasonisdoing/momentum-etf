@@ -67,6 +67,17 @@ def _save_sent_log(sent_log: _SentLog) -> None:
     sent_log.saved = deepcopy(dict(sent_log))
 
 
+def forget_signal_log(signal_ts: str) -> None:
+    """회수된 신호 스레드의 발송 기록을 지워 가격이 재도달하면 새 신호를 보낼 수 있게 한다."""
+    sent_log = _load_sent_log()
+    removed = [key for key, entry in sent_log.items() if entry.get("signal_ts") == signal_ts]
+    if not removed:
+        return
+    for key in removed:
+        del sent_log[key]
+    _save_sent_log(sent_log)
+
+
 def _trigger_key(trigger: dict[str, Any]) -> str:
     return f"{trigger['strategy_id']}:{trigger['round']}-{trigger['action']}"
 
