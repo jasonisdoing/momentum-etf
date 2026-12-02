@@ -66,6 +66,12 @@ WATCHLIST_COUNTRIES = (
 )
 WATCHLIST_CHART_COUNTRIES = ("us", "kor")
 WATCHLIST_REFERENCE_REFRESH_SECONDS = 10  # 실시간 참고 시세(토스 지수 등) 공통 캐시 신선도(초)
+WATCHLIST_MARKET_CAP_TOP_LIMIT = 30
+WATCHLIST_MARKET_CAP_CACHE_SECONDS = 24 * 60 * 60  # 브라우저 시총 순위 캐시 유지 시간(24시간)
+WATCHLIST_MARKET_CAP_TABS = (
+    {"id": "market-cap:us", "name": "🇺🇸 시총", "country": "us", "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT},
+    {"id": "market-cap:kor", "name": "🇰🇷 시총", "country": "kor", "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT},
+)
 
 
 def watchlist_quote_refresh_seconds(country: str) -> int:

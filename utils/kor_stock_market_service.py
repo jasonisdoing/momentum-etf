@@ -367,3 +367,41 @@ def load_kor_market_caps(tickers: list[str]) -> dict[str, int]:
 
     _MARKET_CAP_CACHE["kor"] = (now, caps)
     return {t: cap for t, cap in caps.items() if t in wanted}
+
+
+def load_kor_top_market_cap_stocks(limit: int) -> list[dict[str, Any]]:
+    """네이버 개별주(KOSPI·KOSDAQ, ETF·ETN 제외) 시총 상위 N종목을 반환한다."""
+    if limit <= 0:
+        raise ValueError(f"시총 상위 개수는 1 이상이어야 합니다: {limit}")
+
+    by_ticker: dict[str, tuple[int, str]] = {}
+    page_size = 100
+    for market in ("KOSPI", "KOSDAQ"):
+        first = _fetch_market_value_page(market, page=1, page_size=page_size)
+        total_count = int(first.get("totalCount") or 0)
+        total_pages = max(1, math.ceil(total_count / page_size)) if total_count > 0 else 1
+        payload = first
+        collected = 0
+        for page in range(1, total_pages + 1):
+            for item in payload.get("stocks") or []:
+                if not is_individual_stock_item(item):
+                    continue
+                ticker = str(item.get("itemCode") or "").strip()
+                cap = _parse_number(item.get("marketValue"))
+                if not ticker or cap is None or cap <= 0:
+                    continue
+                name = str(item.get("stockName") or ticker).strip()
+                if cap > by_ticker.get(ticker, (0, ""))[0]:
+                    by_ticker[ticker] = (cap, name)
+                collected += 1
+                if collected >= limit:
+                    break
+            if collected >= limit:
+                break
+            if page < total_pages:
+                payload = _fetch_market_value_page(market, page=page + 1, page_size=page_size)
+
+    if not by_ticker:
+        raise RuntimeError("한국 시총 상위 종목을 불러오지 못했습니다.")
+    ranked = sorted(by_ticker.items(), key=lambda pair: (-pair[1][0], pair[0]))[:limit]
+    return [{"ticker": ticker, "name": name, "market_cap": cap} for ticker, (cap, name) in ranked]

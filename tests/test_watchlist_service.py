@@ -134,6 +134,156 @@ class WatchlistAustraliaPoolTest(TestCase):
         self.assertEqual(close, 500.0)
         self.assertAlmostEqual(change_pct, (500.0 / 490.0 - 1.0) * 100.0)
 
+    def test_load_us_top_market_cap_companies_filters_and_stops_early(self):
+        from utils import us_stock_market_service
+
+        calls: list[tuple[str, int, int]] = []
+
+        def fake_fetch(market: str, start_idx: int, page_size: int, *, max_attempts: int = 3):
+            calls.append((market, start_idx, page_size))
+            if market == "NSQ":
+                return [
+                    {"symbolCode": "AAPL", "englishCodeName": "Apple Inc", "marketValue": "3500"},
+                    {
+                        "symbolCode": "TQQQ",
+                        "englishCodeName": "ProShares ETF",
+                        "reutersIndustryCode": "5550",
+                        "marketValue": "9999",
+                    },
+                    {"symbolCode": "GOOGM", "englishCodeName": "Alphabet Conv Prf", "marketValue": "9998"},
+                    {"symbolCode": "MSFT", "englishCodeName": "Microsoft Corp", "marketValue": "3200"},
+                ]
+            if market == "NYS":
+                return [
+                    {"symbolCode": "BRK B", "englishCodeName": "Berkshire Hathaway", "marketValue": "1000"},
+                    {"symbolCode": "BAC PRL", "englishCodeName": "Bank of America PRL", "marketValue": "9997"},
+                    {
+                        "symbolCode": "HALT",
+                        "englishCodeName": "Halted Corp",
+                        "tradeStopType": {"code": "2"},
+                        "marketValue": "9996",
+                    },
+                    {"symbolCode": "BBD", "englishCodeName": "Banco Bradesco Preferred ADR", "marketValue": "900"},
+                ]
+            return [{"symbolCode": "CBOEX", "englishCodeName": "Amex Corp", "marketValue": "100"}]
+
+        with patch.object(us_stock_market_service, "_fetch_us_market_value_page", side_effect=fake_fetch):
+            rows = us_stock_market_service.load_us_top_market_cap_companies(2)
+
+        self.assertEqual(
+            rows,
+            [
+                {"ticker": "AAPL", "name": "Apple Inc", "market_cap": 3500.0},
+                {"ticker": "MSFT", "name": "Microsoft Corp", "market_cap": 3200.0},
+            ],
+        )
+        # 각 시장에서 상위 limit개만 채우면 다음 페이지(start_idx=1)를 조회하지 않는다.
+        self.assertEqual(calls, [("NSQ", 0, 200), ("NYS", 0, 200), ("AMX", 0, 200)])
+
+    def test_load_kor_top_market_cap_stocks_filters_etfs_and_keeps_preferred(self):
+        from utils import kor_stock_market_service
+
+        calls: list[tuple[str, int]] = []
+
+        def fake_fetch(market: str, page: int, page_size: int):
+            calls.append((market, page))
+            if market == "KOSPI":
+                return {
+                    "totalCount": 500,
+                    "stocks": [
+                        {
+                            "itemCode": "069500",
+                            "stockName": "KODEX 200 ETF",
+                            "stockEndType": "etf",
+                            "marketValue": "9999999",
+                        },
+                        {
+                            "itemCode": "005930",
+                            "stockName": "삼성전자",
+                            "stockEndType": "stock",
+                            "marketValue": "4000000",
+                        },
+                        {
+                            "itemCode": "005935",
+                            "stockName": "삼성전자우",
+                            "stockEndType": "stock",
+                            "marketValue": "500000",
+                        },
+                    ],
+                }
+            return {
+                "totalCount": 500,
+                "stocks": [
+                    {
+                        "itemCode": "247540",
+                        "stockName": "에코프로비엠",
+                        "stockEndType": "stock",
+                        "marketValue": "200000",
+                    },
+                    {"itemCode": "086520", "stockName": "에코프로", "stockEndType": "stock", "marketValue": "150000"},
+                ],
+            }
+
+        with patch.object(kor_stock_market_service, "_fetch_market_value_page", side_effect=fake_fetch):
+            rows = kor_stock_market_service.load_kor_top_market_cap_stocks(2)
+
+        self.assertEqual(
+            rows,
+            [
+                {"ticker": "005930", "name": "삼성전자", "market_cap": 4000000},
+                {"ticker": "005935", "name": "삼성전자우", "market_cap": 500000},
+            ],
+        )
+        self.assertEqual(calls, [("KOSPI", 1), ("KOSDAQ", 1)])
+
+    def test_market_cap_tabs_public_validation_and_loader(self):
+        from services import price_service
+        from utils import kor_stock_market_service, us_stock_market_service
+
+        watchlist_service._MARKET_CAP_CACHE.invalidate()
+        self.addCleanup(watchlist_service._MARKET_CAP_CACHE.invalidate)
+
+        with patch.object(price_service, "quote_session_changes", return_value={"show_extended": False}):
+            public = watchlist_service._public(None)
+        self.assertEqual(public["market_cap_cache_seconds"], 86400)
+        self.assertEqual(
+            [(tab["id"], tab["name"], tab["country"], tab["limit"]) for tab in public["market_cap_tabs"]],
+            [("market-cap:us", "🇺🇸 시총", "us", 30), ("market-cap:kor", "🇰🇷 시총", "kor", 30)],
+        )
+
+        with self.assertRaises(ValueError):
+            watchlist_service._validate_lists(
+                [{"id": "market-cap:us", "name": "🇺🇸 시총", "country": "us", "stocks": [], "groups": []}],
+                [],
+            )
+
+        with patch.object(
+            us_stock_market_service,
+            "load_us_top_market_cap_companies",
+            return_value=[{"ticker": "AAPL", "name": "Apple Inc", "market_cap": 3500.0}],
+        ) as mock_us:
+            us_result = watchlist_service.load_watchlist_market_cap_top("us")
+        mock_us.assert_called_once_with(30)
+        self.assertEqual(
+            us_result["stocks"],
+            [{"id": "market-cap:us:AAPL", "symbol": "AAPL", "name": "Apple Inc"}],
+        )
+
+        with patch.object(
+            kor_stock_market_service,
+            "load_kor_top_market_cap_stocks",
+            return_value=[{"ticker": "005930", "name": "삼성전자", "market_cap": 4000000}],
+        ) as mock_kor:
+            kor_result = watchlist_service.load_watchlist_market_cap_top("kor")
+        mock_kor.assert_called_once_with(30)
+        self.assertEqual(
+            kor_result["stocks"],
+            [{"id": "market-cap:kor:005930", "symbol": "005930", "name": "삼성전자"}],
+        )
+
+        with self.assertRaises(ValueError):
+            watchlist_service.load_watchlist_market_cap_top("au")
+
 
 if __name__ == "__main__":
     main()

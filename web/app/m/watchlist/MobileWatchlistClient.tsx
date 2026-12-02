@@ -7,6 +7,7 @@ import { AppModal } from "../../components/AppModal";
 import { formatCurrencyPrice, formatPrice, formatReferenceNumber, formatReferencePrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
 import { WatchlistCardChart } from "./WatchlistCardChart";
+import { useMarketCapWatchlist } from "./useMarketCapWatchlist";
 import { useVisibleWatchlistSymbols } from "./useVisibleWatchlistSymbols";
 import { useWatchlistNames } from "./useWatchlistNames";
 import { useWatchlistCardData } from "./useWatchlistCardData";
@@ -41,7 +42,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, countryOptions, chartRefreshSeconds, referenceOptions, poolOptions, verified, editorLoading, editorError, loadEditorOptions, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, marketCapTabs, marketCapCacheSeconds, changeLists, selectedId, setSelectedId, countryOptions, chartRefreshSeconds, referenceOptions, poolOptions, verified, editorLoading, editorError, loadEditorOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [viewError, setViewError] = useState<string | null>(null);
@@ -66,7 +67,14 @@ export function MobileWatchlistClient() {
   const [formError, setFormError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
   const resolveRequest = useRef<AbortController | null>(null);
-  const selected = lists.find((list) => list.id === selectedId) ?? null;
+  const selectedUserList = lists.find((list) => list.id === selectedId) ?? null;
+  const selectedMarketCapTab = marketCapTabs.find((tab) => tab.id === selectedId) ?? null;
+  const isFixedList = selectedMarketCapTab !== null;
+  const editingList = editing && !isFixedList;
+  const marketCap = useMarketCapWatchlist(selectedMarketCapTab, marketCapCacheSeconds);
+  const selected: Watchlist | null = selectedUserList ?? (selectedMarketCapTab
+    ? { id: selectedMarketCapTab.id, name: selectedMarketCapTab.name, country: selectedMarketCapTab.country, stocks: marketCap.stocks, groups: [] }
+    : null);
 
   const country = selected?.country ?? null;
   const countryOption = countryOptions.find((option) => option.value === country);
@@ -84,11 +92,11 @@ export function MobileWatchlistClient() {
   const symbols = selected ? [...new Set(allListStocks.map((stock) => stock.symbol))].sort().join(",") : "";
   const { priority, visibleKey } = useVisibleWatchlistSymbols(watchlistRef, JSON.stringify([country, symbols, viewMode]));
   const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey);
-  const nameSymbols = allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
+  const nameSymbols = isFixedList ? "" : allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
   const stockNames = useWatchlistNames(country, nameSymbols);
   useEffect(() => {
-    if (editing && verified && country && countryOption?.use_pool) void loadEditorOptions(country);
-  }, [editing, verified, country, countryOption?.use_pool, loadEditorOptions]);
+    if (editingList && verified && country && countryOption?.use_pool) void loadEditorOptions(country);
+  }, [editingList, verified, country, countryOption?.use_pool, loadEditorOptions]);
   useEffect(() => { if (!verified) setEditing(false); }, [verified]);
 
   const supportsChart = (stock: WatchStock) => {
@@ -236,7 +244,7 @@ export function MobileWatchlistClient() {
     </span> : <><strong>{label}</strong>{quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}</>;
     return (
     <div key={stock.id} data-watch-symbol={stock.symbol} className={viewMode === "cards" ? styles.stockCard : styles.stockRow} style={viewMode === "cards" ? { "--card-color": signColor(change) } as CSSProperties : undefined}>
-      {editing ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={title} onClick={() => {
+      {editingList ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={title} onClick={() => {
         setFormError(null); setPoolQuery(""); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
       }}>{identity}</button>
         : <div className={styles.stockIdentity} title={title}>{identity}</div>}
@@ -251,7 +259,7 @@ export function MobileWatchlistClient() {
         {reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(quote?.extended_change_pct)}{refreshDelay}</>}
       </span> : null}
       {viewMode === "cards" && supportsChart(stock) ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
-      {editing ? <OrderControls label={label} index={index} count={stocks.length}
+      {editingList ? <OrderControls label={label} index={index} count={stocks.length}
         onMove={(direction) => updateList((list) => updateStocks(list, groupId, (items) => moveItem(items, index, direction)))}
         onDelete={() => setRemoval({ title: "항목 삭제", description: `${label}을 관심목록에서 삭제합니다.`, remove: () => {
           return updateList((list) => updateStocks(list, groupId, (items) => items.filter((item) => item.id !== stock.id)));
@@ -264,15 +272,21 @@ export function MobileWatchlistClient() {
     {loading && !ready ? <p className={styles.notice}>관심목록을 불러오는 중…</p> : null}
     {error ? <p role="alert" className={styles.formError}>{error} {!verified ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
     {stockNames.error ? <p role="status" className={styles.notice}>{stockNames.error}</p> : null}
+    {isFixedList && marketCap.error ? <p role="status" className={styles.notice}>{marketCap.error}</p> : null}
     {viewMode === "cards" && cardData.storageError ? <p role="status" className={styles.notice}>{cardData.storageError}</p> : null}
     {viewError ? <p role="status" className={styles.notice}>{viewError}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
     <fieldset hidden={!ready} disabled={saving || !ready} className={styles.editor}>
-    <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
+    <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editingList ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
             onClick={() => setSelectedId(list.id)}>{listLabel(list)}</button>)}
+          {marketCapTabs.map((tab) => {
+            const { emoji, text } = splitName(tab.name);
+            return <button key={tab.id} type="button" aria-pressed={tab.id === selectedId} className={styles.listChip}
+              onClick={() => setSelectedId(tab.id)}><span>{emoji}</span><span>{text}</span></button>;
+          })}
         </nav>
         <button type="button" className={styles.editButton} disabled={!verified} aria-label="관심목록 설정" title="관심목록 설정" aria-pressed={editing} aria-expanded={editing} aria-controls="watchlist-settings" onClick={() => setEditing((current) => !current)}><span aria-hidden="true">⚙️</span></button>
       </div>
@@ -287,35 +301,37 @@ export function MobileWatchlistClient() {
           </select>
           <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}><IconPlus size={21} /></button>
         </div>
+        {isFixedList ? <p className={styles.notice}>시총 상위 고정 목록은 편집할 수 없습니다.</p> : null}
       </div>
       {!selected ? <div className={styles.emptyState}>
         <p>자주 보는 종목을 관심목록으로 모아보세요.</p>
         <button type="button" className="btn btn-primary" disabled={!verified} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}>관심목록 추가</button>
       </div> : <>
-        {editing ? <div className={styles.actions}>
+        {editingList ? <div className={styles.actions}>
           <button type="button" onClick={() => addStock(null)}><IconPlus size={16} /> 항목</button>
           <button type="button" onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: null, name: "" }); }}><IconPlus size={16} /> 소그룹</button>
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
-        {viewMode === "list" ? <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editing ? <span>순서·삭제</span> : null}</div> : null}
-        {editing ? <div className={styles.groupHeader}>
+        {isFixedList && marketCap.loading && marketCap.stocks.length === 0 ? <p className={styles.notice}>시총 상위 종목을 불러오는 중…</p> : null}
+        {viewMode === "list" ? <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : null}{editingList ? <span>순서·삭제</span> : null}</div> : null}
+        {editingList ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name, country: selected.country }); }}><IconPencil size={15} /> {selected.name}</button>
           <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
         </div> : null}
         {renderStocks(selected.stocks, null)}
         {selected.groups.map((group, index) => <section key={group.id} aria-label={group.name}>
           <div className={styles.groupHeader}>
-            {editing ? <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: group.id, name: group.name }); }}><IconPencil size={15} /> {group.name}</button>
+            {editingList ? <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "group", id: group.id, name: group.name }); }}><IconPencil size={15} /> {group.name}</button>
               : <h2>{group.name} <span>{group.stocks.length}</span></h2>}
-            {editing ? <OrderControls label={group.name} index={index} count={selected.groups.length}
+            {editingList ? <OrderControls label={group.name} index={index} count={selected.groups.length}
               onMove={(direction) => updateList((list) => ({ ...list, groups: moveItem(list.groups, index, direction) }))}
               onDelete={() => setRemoval({ title: "소그룹 삭제", description: `${group.name} 그룹과 그 안의 종목 ${group.stocks.length}개를 삭제합니다.`, remove: () => updateList((list) => ({ ...list, groups: list.groups.filter((item) => item.id !== group.id) })) })} /> : null}
-            {editing ? <button type="button" className={styles.iconButton} aria-label={`${group.name}에 종목 추가`} onClick={() => addStock(group.id)}><IconPlus size={18} /></button> : null}
+            {editingList ? <button type="button" className={styles.iconButton} aria-label={`${group.name}에 종목 추가`} onClick={() => addStock(group.id)}><IconPlus size={18} /></button> : null}
           </div>
           {renderStocks(group.stocks, group.id)}
           {group.stocks.length === 0 ? <p className={styles.groupEmpty}>종목을 추가하세요.</p> : null}
         </section>)}
-        {selected.stocks.length === 0 && selected.groups.length === 0 ? <p className={styles.groupEmpty}>종목이나 소그룹을 추가하세요.</p> : null}
+        {!isFixedList && selected.stocks.length === 0 && selected.groups.length === 0 ? <p className={styles.groupEmpty}>종목이나 소그룹을 추가하세요.</p> : null}
       </>}
     </div>
     <AppModal open={nameDraft !== null} title={`${nameDraft?.kind === "group" ? "소그룹" : "관심목록"} ${nameDraft?.id ? "이름 수정" : "추가"}`} onClose={close}

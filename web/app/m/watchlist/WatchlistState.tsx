@@ -2,13 +2,15 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
-import { commitWatchlistChange, requestWatchlists, type PoolOption, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
+import { commitWatchlistChange, requestWatchlists, type MarketCapTab, type PoolOption, type ReferenceItem, type WatchlistCountry, type StoredWatchlists, type Watchlist, type WatchStock } from "./watchlist-storage";
 import { requestWatchlistJson } from "./refresh-queue";
 import { loadWatchlistSnapshot, saveWatchlistSnapshot } from "./watchlist-cache";
 export type { WatchStock, WatchGroup, Watchlist } from "./watchlist-storage";
 
 type WatchlistState = {
   lists: Watchlist[];
+  marketCapTabs: MarketCapTab[];
+  marketCapCacheSeconds: number | null;
   changeLists: (update: (lists: Watchlist[]) => Watchlist[]) => Promise<boolean>;
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
@@ -46,13 +48,14 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadSequence = useRef(0);
-  const selectSavedList = (lists: Watchlist[]) => {
+  const selectSavedList = (lists: Watchlist[], marketCapTabs: MarketCapTab[]) => {
     let savedId: string | null = null;
     try { savedId = window.localStorage.getItem(SELECTED_LIST_STORAGE_KEY); }
     catch { setError("마지막 선택 목록을 불러올 수 없습니다."); }
     setSelectedId((current) => {
       const candidate = current ?? savedId;
-      return lists.some((list) => list.id === candidate) ? candidate : (lists[0]?.id ?? null);
+      const validIds = new Set([...lists.map((list) => list.id), ...marketCapTabs.map((tab) => tab.id)]);
+      return candidate !== null && validIds.has(candidate) ? candidate : (lists[0]?.id ?? marketCapTabs[0]?.id ?? null);
     });
   };
   const cacheSnapshot = (snapshot: StoredWatchlists) => {
@@ -67,7 +70,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
       const fresh = await requestWatchlists("GET", null);
       if (sequence !== loadSequence.current) return;
       stored.current = fresh;
-      setData(fresh); selectSavedList(fresh.lists); cacheSnapshot(fresh);
+      setData(fresh); selectSavedList(fresh.lists, fresh.market_cap_tabs); cacheSnapshot(fresh);
       setVerified(true);
     } catch (error) {
       if (sequence === loadSequence.current) setError(error instanceof Error ? error.message : "서버 목록 확인 실패");
@@ -76,7 +79,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     try {
       const cached = loadWatchlistSnapshot();
-      if (cached) { setData(cached); selectSavedList(cached.lists); }
+      if (cached) { setData(cached); selectSavedList(cached.lists, cached.market_cap_tabs); }
     } catch (error) { console.warn("[미니앱] 저장 목록 복원 실패", error); }
     void reload();
     const resume = () => { if (!document.hidden && !savingRef.current) void reload(); };
@@ -88,7 +91,9 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     };
   }, [reload]);
   useEffect(() => {
-    if (!data || (selectedId !== null && !data.lists.some((list) => list.id === selectedId))) return;
+    if (!data) return;
+    const validIds = new Set([...data.lists.map((list) => list.id), ...data.market_cap_tabs.map((tab) => tab.id)]);
+    if (selectedId !== null && !validIds.has(selectedId)) return;
     try {
       if (selectedId === null) window.localStorage.removeItem(SELECTED_LIST_STORAGE_KEY);
       else window.localStorage.setItem(SELECTED_LIST_STORAGE_KEY, selectedId);
@@ -127,7 +132,9 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
   return <WatchlistContext.Provider value={{
-    lists: data?.lists ?? [], changeLists, selectedId, setSelectedId,
+    lists: data?.lists ?? [], marketCapTabs: data?.market_cap_tabs ?? [],
+    marketCapCacheSeconds: data?.market_cap_cache_seconds ?? null,
+    changeLists, selectedId, setSelectedId,
     countryOptions: data?.country_options ?? [], chartRefreshSeconds: data?.chart_refresh_seconds ?? null,
     referenceOptions: data?.reference_options ?? [], poolOptions, loading, ready: data !== null,
     verified, editorLoading, editorError, loadEditorOptions, saving, error, reload,

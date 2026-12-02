@@ -9,16 +9,21 @@ from pymongo.errors import DuplicateKeyError
 
 from config import (
     CACHE_TTL_LIVE,
+    CACHE_TTL_SLOW,
     WATCHLIST_CHART_COUNTRIES,
     WATCHLIST_COUNTRIES,
+    WATCHLIST_MARKET_CAP_CACHE_SECONDS,
+    WATCHLIST_MARKET_CAP_TABS,
     WATCHLIST_REFERENCE_ITEMS,
 )
 from utils.asx_ticker import ensure_asx_prefix
 from utils.db_manager import get_db_connection
 from utils.realtime_quotes import resolve_toss_us_ticker
+from utils.ttl_cache import TtlCache
 
 COLLECTION = "watchlists"
 _DOCUMENT_ID = "default"
+_MARKET_CAP_CACHE = TtlCache(CACHE_TTL_SLOW, name="watchlist_market_cap_top", max_entries=8)
 
 
 class WatchlistConflictError(ValueError):
@@ -68,6 +73,8 @@ def _public(document: dict | None) -> dict:
             {**{key: item[key] for key in ("symbol", "name", "price_unit")}, "charts_supported": True}
             for item in WATCHLIST_REFERENCE_ITEMS
         ],
+        "market_cap_tabs": [dict(tab) for tab in WATCHLIST_MARKET_CAP_TABS],
+        "market_cap_cache_seconds": WATCHLIST_MARKET_CAP_CACHE_SECONDS,
     }
 
 
@@ -155,6 +162,7 @@ def _stocks_in_list(item: dict) -> list:
 def _validate_lists(raw: object, previous: list) -> list:
     known = {(item["country"], stock["symbol"]) for item in previous for stock in _stocks_in_list(item)}
     reference_symbols = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS}
+    fixed_tab_ids = {tab["id"] for tab in WATCHLIST_MARKET_CAP_TABS}
     used_ids: set[str] = set()
 
     def identity(row: dict) -> str:
@@ -184,6 +192,8 @@ def _validate_lists(raw: object, previous: list) -> list:
     names: set[str] = set()
     for row in _array(raw, "관심목록"):
         key, name = identity(row), _text(row.get("name"), "목록 이름")
+        if key in fixed_tab_ids:
+            raise ValueError("고정 시총 목록은 저장할 수 없습니다.")
         if name in names:
             raise ValueError("관심목록 이름이 중복됐습니다.")
         names.add(name)
@@ -234,3 +244,35 @@ def save_watchlists(payload: dict) -> dict:
     if saved is None:
         raise WatchlistConflictError("다른 화면에서 관심목록이 변경됐습니다. 새로 불러온 뒤 수정하세요.")
     return _public(saved)
+
+
+def load_watchlist_market_cap_top(country: str) -> dict:
+    """고정 시총 탭의 국가별 상위 종목 목록을 반환한다."""
+    country = _country(country)
+    tab = next((item for item in WATCHLIST_MARKET_CAP_TABS if item["country"] == country), None)
+    if tab is None:
+        raise ValueError(f"시총 상위 고정 목록을 지원하지 않는 국가입니다: {country}")
+
+    def fetch() -> dict:
+        if country == "us":
+            from utils.us_stock_market_service import load_us_top_market_cap_companies
+
+            rows = load_us_top_market_cap_companies(tab["limit"])
+        elif country == "kor":
+            from utils.kor_stock_market_service import load_kor_top_market_cap_stocks
+
+            rows = load_kor_top_market_cap_stocks(tab["limit"])
+        else:
+            raise ValueError(f"시총 상위 고정 목록을 지원하지 않는 국가입니다: {country}")
+
+        return {
+            "id": tab["id"],
+            "name": tab["name"],
+            "country": country,
+            "fetched_at": datetime.now(UTC).isoformat(),
+            "stocks": [
+                {"id": f"{tab['id']}:{row['ticker']}", "symbol": row["ticker"], "name": row["name"]} for row in rows
+            ],
+        }
+
+    return deepcopy(_MARKET_CAP_CACHE.get_or_compute(country, fetch))

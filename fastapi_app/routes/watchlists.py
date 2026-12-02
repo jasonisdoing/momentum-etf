@@ -51,3 +51,10 @@ def get_watchlist_editor_options(country: str = Query(...), _: None = Depends(re
     from utils.watchlist_service import load_watchlist_editor_options
 
     return load_watchlist_editor_options(country)
+
+
+@router.get("/market-cap")
+def get_watchlist_market_cap(country: str = Query(...), _: None = Depends(require_internal_token)) -> dict:
+    from utils.watchlist_service import load_watchlist_market_cap_top
+
+    return load_watchlist_market_cap_top(country)

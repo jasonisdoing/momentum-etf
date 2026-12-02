@@ -133,6 +133,23 @@ _ADR_NAME = re.compile(r"\bADRs?\b", re.IGNORECASE)
 _HALTED_TRADE_STOP_CODE = "2"
 
 
+def _normalize_us_company_ticker(item: dict[str, Any]) -> str:
+    """네이버 미국 시총 항목의 티커를 표준 하이픈 표기로 정규화한다."""
+    return str(item.get("symbolCode") or "").strip().upper().replace(".", "-").replace(" ", "-")
+
+
+def _is_eligible_us_company_item(item: dict[str, Any]) -> bool:
+    """미국 상장 회사(펀드 업종·우선주·거래정지 제외) 여부."""
+    if str(item.get("reutersIndustryCode") or "").startswith(_FUND_INDUSTRY_CODE_PREFIX):
+        return False
+    if _PREFERRED_SYMBOL.fullmatch(str(item.get("symbolCode") or "").strip()):
+        return False
+    name = str(item.get("englishCodeName") or "")
+    if _PREFERRED_NAME.search(name) and not _ADR_NAME.search(name):
+        return False
+    return str((item.get("tradeStopType") or {}).get("code") or "") != _HALTED_TRADE_STOP_CODE
+
+
 def _iter_us_market_companies():
     """네이버 미국 시총 명단의 회사 항목(펀드 업종·우선주·거래정지 제외)을 `(티커, 항목)` 으로 낸다 — 시장별 시총 내림차순."""
     skipped: list[int] = []
@@ -150,20 +167,13 @@ def _iter_us_market_companies():
 
             page_tickers: set[str] = set()
             for item in items:
-                ticker = str(item.get("symbolCode") or "").strip().upper().replace(".", "-").replace(" ", "-")
+                ticker = _normalize_us_company_ticker(item)
                 if not ticker:
                     raise RuntimeError(f"네이버 미국 시총 명단에 티커가 없습니다: {market} {page_index}페이지")
                 if ticker in market_tickers or ticker in page_tickers:
                     raise RuntimeError(f"네이버 미국 시총 명단의 페이지가 중복되었습니다: {market} {ticker}")
                 page_tickers.add(ticker)
-                if str(item.get("reutersIndustryCode") or "").startswith(_FUND_INDUSTRY_CODE_PREFIX):
-                    continue
-                if _PREFERRED_SYMBOL.fullmatch(str(item.get("symbolCode") or "").strip()):
-                    continue
-                name = str(item.get("englishCodeName") or "")
-                if _PREFERRED_NAME.search(name) and not _ADR_NAME.search(name):
-                    continue
-                if str((item.get("tradeStopType") or {}).get("code") or "") == _HALTED_TRADE_STOP_CODE:
+                if not _is_eligible_us_company_item(item):
                     continue
                 yield ticker, item
 
@@ -172,6 +182,56 @@ def _iter_us_market_companies():
             if len(items) + page_skipped < _NAVER_US_PAGE_SIZE_MAX:
                 break
             page_index += 1
+
+
+def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
+    """네이버 미국 시총 명단(NSQ·NYS·AMX)에서 상위 N개 상장 회사를 가져온다."""
+    if limit <= 0:
+        raise ValueError(f"시총 상위 개수는 1 이상이어야 합니다: {limit}")
+    skipped: list[int] = []
+    by_ticker: dict[str, tuple[float, str]] = {}
+    for market in _US_MARKET_CAP_MARKETS:
+        page_index = 0
+        market_tickers: set[str] = set()
+        collected = 0
+        while collected < limit:
+            skipped_before = len(skipped)
+            items = _fetch_page_skipping_bad_items(market, page_index, _NAVER_US_PAGE_SIZE_MAX, skipped)
+            page_skipped = len(skipped) - skipped_before
+            if not items and not page_skipped:
+                if page_index == 0:
+                    raise RuntimeError(f"네이버 미국 시총 명단이 비어 있습니다: {market}")
+                break
+
+            page_tickers: set[str] = set()
+            for item in items:
+                ticker = _normalize_us_company_ticker(item)
+                if not ticker:
+                    raise RuntimeError(f"네이버 미국 시총 명단에 티커가 없습니다: {market} {page_index}페이지")
+                if ticker in market_tickers or ticker in page_tickers:
+                    raise RuntimeError(f"네이버 미국 시총 명단의 페이지가 중복되었습니다: {market} {ticker}")
+                page_tickers.add(ticker)
+                if not _is_eligible_us_company_item(item):
+                    continue
+                cap = _parse_float(item.get("marketValue"))
+                if cap is None or cap <= 0:
+                    continue
+                name = str(item.get("englishCodeName") or item.get("koreanCodeName") or ticker).strip()
+                if cap > by_ticker.get(ticker, (0.0, ""))[0]:
+                    by_ticker[ticker] = (cap, name)
+                collected += 1
+                if collected >= limit:
+                    break
+
+            market_tickers.update(page_tickers)
+            if collected >= limit or len(items) + page_skipped < _NAVER_US_PAGE_SIZE_MAX:
+                break
+            page_index += 1
+
+    if not by_ticker:
+        raise RuntimeError("미국 시총 상위 종목을 불러오지 못했습니다.")
+    ranked = sorted(by_ticker.items(), key=lambda pair: (-pair[1][0], pair[0]))[:limit]
+    return [{"ticker": ticker, "name": name, "market_cap": cap} for ticker, (cap, name) in ranked]
 
 
 def load_us_market_companies() -> list[dict[str, Any]]:
