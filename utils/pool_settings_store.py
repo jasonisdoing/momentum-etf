@@ -70,7 +70,7 @@ OVERRIDABLE_KEYS: tuple[str, ...] = (
 MOMENTUM_KEYS: tuple[str, ...] = (
     "MOMENTUM_START_DATE",
     "ADR_FLOOR",  # None = 게이트 없음 (모멘텀 ADR 하한 — 시장은 MARKET_REGIME_INDEX 를 따름)
-    "ENTRY_VOL_MULT",  # None = 문턱 없음 (진입 이격 ≥ 배수 × 20일 변동성 — 청산은 불변)
+    "ENTRY_VOL_MULT",  # None = 문턱 없음 (진입 이격 ≥ 배수 × 20일 일평균 변동폭 — 청산은 불변)
     "INDUSTRY_CAP_PCT",  # 업종(한국)·섹터(미국) 상한(%) — 개별주 풀만, 100 = 없음. ETF 풀은 None
 )
 

@@ -106,7 +106,7 @@ def _constraints_payload() -> dict:
         "adr_floor_options": list(ADR_FLOOR_OPTIONS),
         # 업종(한국)·섹터(미국) 상한(%) — 개별주 풀 전용. 100 = 상한 없음.
         "industry_cap_pct_options": list(INDUSTRY_CAP_PCT_OPTIONS),
-        # 진입 문턱 — 이격 ≥ 배수 × 20일 변동성일 때만 진입 자격. None = 없음(기본). 풀 국가별 목록.
+        # 일평균 변동폭에 적용하는 진입 배수. 풀 국가별 목록.
         "entry_vol_mult_options_by_country": entry_vol_mult_options_by_country(),
     }
 

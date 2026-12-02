@@ -2,76 +2,45 @@
 
 from __future__ import annotations
 
-from math import isfinite
-
 import pandas as pd
 
 from core.strategy.scoring import compute_eligibility_mask, compute_trend_frame, hold_eligible, rank_score
+from utils.price_series import positive_prices
 
-# 진입 문턱의 변동성 창(거래일) — 일간 수익률 표준편차(%). 문턱 = 배수 × 이 값.
-ENTRY_VOL_WINDOW = 20
+DAILY_MOVE_WINDOW = 20
 
 
 def daily_volatility_pct(close):
-    """최근 20일 일간 수익률 표준편차(%) — "하루에 보통 이만큼 출렁인다".
-
-    진입 문턱 판정(`entry_signal`)과 화면 변동성 컬럼(순위·모멘텀·신고가)이 **같은 이 값**을
-    쓴다 — 화면 숫자와 판정 기준이 갈리면 안 된다. Series·DataFrame 모두 받는다.
-    """
-    return close.pct_change().rolling(ENTRY_VOL_WINDOW).std() * 100
+    """신고가 지표와 간격 실험에서 쓰는 일간 수익률 표준편차(%)."""
+    return close.pct_change().rolling(DAILY_MOVE_WINDOW).std() * 100
 
 
-def latest_volatility_pct(close: pd.Series | None) -> float | None:
-    """표시용 최근 변동성(%) — 유효한 일봉이 부족하면 빈 값으로 둔다."""
-    if close is None:
-        return None
-    series = pd.to_numeric(close, errors="coerce").dropna()
-    if len(series) <= ENTRY_VOL_WINDOW:
-        return None
-    value = daily_volatility_pct(series).iloc[-1]
-    return round(float(value), 2) if pd.notna(value) else None
+def _daily_average_move_pct(close: pd.Series) -> pd.Series:
+    valid = positive_prices(close).replace(float("inf"), float("nan")).dropna()
+    moves = valid.pct_change(fill_method=None).abs().rolling(DAILY_MOVE_WINDOW).mean() * 100
+    return moves.reindex(close.index, method="ffill")
+
+
+def daily_average_move_pct(close: pd.DataFrame) -> pd.DataFrame:
+    """종목별로 최근 20개 일간 등락률 절댓값 평균(%)을 계산한다."""
+    return close.apply(_daily_average_move_pct)
 
 
 def latest_average_daily_move_pct(close: pd.Series | None) -> float | None:
     """최근 20거래일의 종가 대비 일간 수익률 절댓값 평균(%)."""
-    if close is None:
+    if close is None or close.empty:
         return None
-    window = pd.to_numeric(close, errors="coerce").dropna().tail(ENTRY_VOL_WINDOW + 1)
-    if len(window) <= ENTRY_VOL_WINDOW or not window.map(isfinite).all() or (window <= 0).any():
-        return None
-    return round(float(window.pct_change(fill_method=None).abs().mean() * 100), 2)
+    value = _daily_average_move_pct(close).iloc[-1]
+    return float(value) if pd.notna(value) else None
 
 
-def entry_signal(
-    close_df: pd.DataFrame, signals: dict[str, pd.DataFrame], entry_vol_mult: float | None
-) -> pd.DataFrame:
-    """진입 자격 — 보유 자격(`eligible`)에 변동성 문턱을 얹는다. **청산 판정은 불변.**
-
-    문턱 = ``entry_vol_mult`` × 그 종목의 20일 일간 변동성(%). 단기·장기 이격이 모두
-    문턱 이상이어야 진입한다 — 청산선(0선) 바로 위의 종목을 사서 하루 만에 되파는 왕복을
-    막는다. 진입·청산 기준선이 달라지는 히스테리시스라, 보유 유지는 기존 0선 그대로다.
-    None 이면 문턱 없음(진입 = 보유 자격). 변동성을 못 잰 종목(워밍업)은 진입 불가 —
-    값을 추정하지 않는다.
-    """
+def entry_signal(signals: dict[str, pd.DataFrame], entry_vol_mult: float | None) -> pd.DataFrame:
+    """진입 자격은 보유 자격에 배수 × 20거래일 일평균 변동폭 문턱을 적용한다."""
     if entry_vol_mult is None:
         return signals["eligible"]
-    volatility = daily_volatility_pct(close_df)
-    floor = float(entry_vol_mult) * volatility
-    return signals["eligible"] & (signals["long"] > floor) & (signals["short"] >= floor) & volatility.notna()
-
-
-def entry_gap_ok(long_disparity_pct, short_disparity_pct, volatility_pct, entry_vol_mult: float | None) -> bool:
-    """진입 문턱 판정(행 단위) — `entry_signal`(프레임)과 **같은 수식**. 순위 화면이 쓴다.
-
-    문턱 없음(None)이면 항상 참(진입 = 보유 자격). 변동성이나 이격을 모르면 거짓 —
-    값을 추정하지 않는다(프레임 버전의 `volatility.notna()` 가드와 같다).
-    """
-    if entry_vol_mult is None:
-        return True
-    if volatility_pct is None or long_disparity_pct is None or short_disparity_pct is None:
-        return False
-    floor = float(entry_vol_mult) * float(volatility_pct)
-    return float(long_disparity_pct) > floor and float(short_disparity_pct) >= floor
+    move = signals["average_daily_move_pct"]
+    floor = float(entry_vol_mult) * move
+    return signals["eligible"] & (signals["long"] > floor) & (signals["short"] >= floor) & move.notna()
 
 
 def compute_signals(
@@ -81,6 +50,7 @@ def compute_signals(
     ma_type: str,
     *,
     excluded: frozenset[str],
+    confirmed_daily_moves: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
     """이평선 두 개로 만드는 신호 표(행 = 거래일, 열 = 종목) — 백테스트·화면이 같은 값을 본다.
 
@@ -100,11 +70,18 @@ def compute_signals(
     # 보유 자격은 순위 화면·종목풀 백테스트와 **같은 공용 규칙**(`hold_eligible`)이다.
     eligible = known & hold_eligible(long_frame, short_frame)
     eligible[[ticker for ticker in eligible.columns if ticker in excluded]] = False
+    # 잠정 봉은 이격에만 반영하고, 진입 문턱은 마지막 확정 종가까지의 변동폭으로 유지한다.
+    moves = (
+        daily_average_move_pct(close_df)
+        if confirmed_daily_moves is None
+        else confirmed_daily_moves.reindex(close_df.index, method="ffill")
+    )
     return {
         "short": short_frame,
         "long": long_frame,
         "known": known,
         "eligible": eligible,
+        "average_daily_move_pct": moves,
         # 청산은 '자격을 잃었다고 판정할 수 있는 날'만 — 데이터가 없으면 유지한다.
         "exit": known & ~eligible,
         # 진입 우선순위 — 순위 화면과 같은 단일 기준(`rank_score`, 정의는 장기 이격률).

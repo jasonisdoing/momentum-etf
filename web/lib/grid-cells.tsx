@@ -272,8 +272,7 @@ export const MA_EXIT_COLUMN_WIDTH = 112;
 /** 이탈 이평선까지 남은 이격 컬럼 — 순위·신고가·모멘텀 공용.
  *
  *  색은 단기·장기 이격 컬럼과 같은 부호 관례(굵기 없음)를 따른다:
- *  · 파랑(부정) = 이탈(음수), `entry` 를 넘긴 화면에서는 진입 문턱 안(값 < 배수×변동성)까지.
- *  · 빨강 = 그 외(여유 있음). 문턱 판정은 회색 행과 같은 기준(`entry_gap_ok`)이다. */
+ *  · 파랑 = 이탈(음수), 검정 = 진입 문턱(배수 × 일평균 변동폭) 미달, 빨강 = 문턱 통과. */
 export function maExitGapColumn<T>(options: {
   field: ColDefField<T>;
   maDays: number | null | undefined;
@@ -282,12 +281,12 @@ export function maExitGapColumn<T>(options: {
   getMaValue?: (row: T | undefined) => number | null | undefined;
   formatMaValue?: (value: number, row: T | undefined) => string;
   /** 진입 문턱 — 모멘텀 계열 화면만 넘긴다. mult 가 null(없음)이면 음수만 파랑. */
-  entry?: { mult: number | null; getVolatility: (row: T | undefined) => number | null | undefined };
+  entry?: { mult: number | null; getDailyMove: (row: T | undefined) => number | null | undefined };
 }): ColDef<T> {
   // 종류를 아는 화면은 "SMA50", 모르면 예전처럼 "MA50" — 같은 선을 두 이름으로 부르지 않는다.
   const label = `${String(options.maType ?? "").trim().toUpperCase() || "MA"}${options.maDays ?? ""}`;
   const colorNote = options.entry
-    ? "파랑 = 이탈(음수), 검정 = 진입 문턱(배수×변동성) 미달, 빨강 = 문턱까지 통과."
+    ? "파랑 = 이탈(음수), 검정 = 진입 문턱(배수 × 일평균 변동폭) 미달, 빨강 = 문턱까지 통과."
     : "파랑 = 이탈(음수), 빨강 = 0선 위.";
   return {
     field: options.field,
@@ -309,9 +308,8 @@ export function maExitGapColumn<T>(options: {
       // 파랑 = 이탈(음수) · 검정(기본색) = 0선 위지만 문턱 미달 · 빨강 = 문턱까지 통과.
       if (value < 0) return { color: "var(--down-color, #2f6fd0)" };
       const mult = options.entry?.mult ?? null;
-      const volatility = options.entry?.getVolatility(p.data);
-      const floor = mult != null && volatility != null ? mult * volatility : 0;
-      if (value < floor) return null;
+      const move = options.entry?.getDailyMove(p.data);
+      if (mult != null && (move == null || value < mult * move)) return null;
       return { color: "var(--up-color, #d64545)" };
     },
   };
@@ -408,11 +406,9 @@ export function tradeValueMultColumn<T>(options?: {
 /** 기간 미달 값의 셀 스타일 — 계산 기준 기간보다 짧은 이력으로 낸 값(순위 MDD·소르티노·칼마, 사고팔기 권장 간격). */
 export const PARTIAL_PERIOD_CELL_STYLE = { color: "#ca8a04", fontWeight: 700 } as const;
 
-/** 변동성 컬럼 — 순위·모멘텀·신고가 공용. 최근 20일 일간 수익률 표준편차(%).
- *  모멘텀 진입 문턱(배수 × 이 값)의 기준값과 **같은 계산**이다.
- *  표준 배치는 「현재가 → 변동성 → 거래대금」 — 현재가 바로 뒤에 둔다. */
-export function volatilityColumn<T>(options?: { field?: string }): ColDef<T> {
-  const field = options?.field ?? "volatility_pct";
+/** 신고가 변동성 컬럼 — 최근 20거래일 일간 수익률 표준편차(%). */
+export function volatilityColumn<T>(): ColDef<T> {
+  const field = "volatility_pct";
   return {
     colId: field,
     valueGetter: (p) => ((p.data as Record<string, unknown> | undefined)?.[field] as number | null | undefined) ?? null,
@@ -420,9 +416,7 @@ export function volatilityColumn<T>(options?: { field?: string }): ColDef<T> {
     width: 84,
     minWidth: 72,
     type: "numericColumn",
-    headerTooltip:
-      "최근 20일 일간 수익률 표준편차(%) — 하루에 보통 이만큼 출렁인다는 뜻. " +
-      "모멘텀 진입 문턱(배수 × 이 값)의 기준값과 같은 계산입니다.",
+    headerTooltip: "최근 20거래일 일간 수익률 표준편차(%)",
     valueFormatter: (p) => (p.value == null ? "-" : `${Number(p.value).toFixed(2)}%`),
     cellStyle: { color: "var(--text-muted)" },
   };
@@ -433,7 +427,7 @@ export function averageDailyMoveColumn<T extends { average_daily_move_pct?: numb
   return {
     colId: "average_daily_move_pct",
     valueGetter: ({ data }) => data?.average_daily_move_pct ?? null,
-    headerName: "NEW 변동폭",
+    headerName: "변동폭",
     headerTooltip: "최근 20거래일의 확정 종가로 계산한 일간 등락률의 절댓값 평균(%)",
     width: 106,
     minWidth: 92,

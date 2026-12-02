@@ -13,7 +13,6 @@ import {
   stockNameColumn,
   stockRowClass,
   tickerColumn,
-  volatilityColumn,
 } from "@/lib/grid-cells";
 import type { HoldingsGroup } from "@/lib/holdings-store";
 import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
@@ -209,8 +208,6 @@ type StrategyConfigRow = {
   mdd_pct: number | null;
   /** 종목풀 순위(`/pools-rank`)와 같은 최근 12개월 고점 대비 현재가(%). */
   high_drawdown_pct: number | null;
-  /** 종목풀 순위(`/pools-rank`)와 같은 최근 20일 일간 수익률 표준편차(%). */
-  volatility_pct: number | null;
   average_daily_move_pct: number | null;
   /** MDD 기준 기간(12개월) 미만 여부. */
   mdd_partial: boolean | null;
@@ -653,7 +650,6 @@ type TradeListRow = DraftRow & {
   heldFull: boolean;
   mdd_pct?: number | null;
   high_drawdown_pct?: number | null;
-  volatility_pct?: number | null;
   average_daily_move_pct?: number | null;
   mdd_partial?: boolean | null;
   roundQuantity?: number | null;
@@ -1147,7 +1143,6 @@ function AccountSettingsCard({
         daily_change_pct: quote?.change_pct,
         mdd_pct: quote?.mdd_pct,
         high_drawdown_pct: quote?.high_drawdown_pct,
-        volatility_pct: quote?.volatility_pct,
         average_daily_move_pct: quote?.average_daily_move_pct,
         mdd_partial: quote?.mdd_partial,
         currency,
@@ -1363,7 +1358,6 @@ function AccountSettingsCard({
                 backgroundColor: data?.heldFull ? "color-mix(in srgb, var(--tblr-red, #d63939) 15%, transparent)" : "transparent",
               }),
             } satisfies ColDef<TradeListRow>,
-            volatilityColumn<TradeListRow>(),
             averageDailyMoveColumn<TradeListRow>(),
           ]
           : []),

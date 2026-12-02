@@ -17,7 +17,6 @@ import {
   mddColumn,
   tradeValueMultColumn,
   maExitGapColumn,
-  volatilityColumn,
   averageDailyMoveColumn,
   PARTIAL_PERIOD_CELL_STYLE,
   marketCapRankColumn,
@@ -27,7 +26,7 @@ import {
   stockNameColumn,
   tickerColumn,
 } from "@/lib/grid-cells";
-import { entryGapOk, isTrendBroken, renderStockNameCell, renderTextWithSearchHighlight } from "@/lib/name-highlight";
+import { ENTRY_DAILY_MOVE_HELP, entryGapOk, isTrendBroken, renderStockNameCell, renderTextWithSearchHighlight } from "@/lib/name-highlight";
 import { addTickersToPool, type PoolAddProgress } from "@/lib/pool-add";
 import { PoolAddProgressBar } from "../components/PoolAddProgressBar";
 import { StrategyHoldingCharts } from "../components/StrategyHoldingCharts";
@@ -100,8 +99,6 @@ type RankRow = {
   단기이격?: number | null;
   보유: string;
   현재가: number | null;
-  /** 20일 일간 수익률 표준편차(%) — 모멘텀 진입 문턱 판정과 같은 값. */
-  변동성?: number | null;
   average_daily_move_pct?: number | null;
   /** 20일 평균 거래대금 대비 배수(KRX 확정) — 전략이 판정에 쓰는 값. */
   거래대금: number | null;
@@ -1126,8 +1123,6 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
           }) as ColDef<RankGridRow>,
         )
         : []),
-      // 변동성·RSI — MA 이탈 왼쪽. 진입 문턱(배수×변동성) 판정과 붙여 본다.
-      volatilityColumn<RankGridRow>({ field: "변동성" }),
       averageDailyMoveColumn<RankGridRow>(),
       {
         field: "RSI",
@@ -1145,7 +1140,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
           field: "단기이격",
           maDays: maRule?.short_ma_days,
           maType: maRule?.ma_type,
-          entry: { mult: entryVolMult === "" ? null : Number(entryVolMult), getVolatility: (row) => row?.변동성 },
+          entry: { mult: entryVolMult === "" ? null : Number(entryVolMult), getDailyMove: (row) => row?.average_daily_move_pct },
         }),
         hide: metricMode !== "basic",
       },
@@ -1154,7 +1149,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
           field: "이격",
           maDays: maRule?.long_ma_days,
           maType: maRule?.ma_type,
-          entry: { mult: entryVolMult === "" ? null : Number(entryVolMult), getVolatility: (row) => row?.변동성 },
+          entry: { mult: entryVolMult === "" ? null : Number(entryVolMult), getDailyMove: (row) => row?.average_daily_move_pct },
         }),
         hide: metricMode !== "basic",
       },
@@ -1722,7 +1717,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
     // 진입 가능 — 미보유 행 회색 판정과 같은 기준(0선 + 진입 문턱). 옛 '매수 후보'(장기>0)를 대체.
     const mult = entryVolMult === "" ? null : Number(entryVolMult);
     const entryCount = candidateRows.filter(
-      (r) => !isTrendBroken(r.단기이격, r.이격) && entryGapOk(r.이격, r.단기이격, r.변동성, mult),
+      (r) => !isTrendBroken(r.단기이격, r.이격) && entryGapOk(r.이격, r.단기이격, r.average_daily_move_pct, mult),
     ).length;
     const entryPct = totalCount > 0 ? Math.round((entryCount / totalCount) * 100) : 0;
     const configuredTopN = selectedTickerTypeItem?.top_n_hold;
@@ -1853,7 +1848,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
                       value={entryVolMult}
                       onChange={(e) => handleEntryVolMultChange(e.target.value)}
                       disabled={entryVolMultOptions.length === 0}
-                      title="이격이 '배수 × 20일 변동성' 이상인 종목만 진입 후보로 고른다(모멘텀 진입과 같은 규칙). 여기서는 미리보기이고, 저장은 모멘텀 화면에서 한다."
+                      title={`${ENTRY_DAILY_MOVE_HELP} 여기서는 미리보기이며, 저장은 모멘텀 화면에서 합니다.`}
                     >
                       {entryVolMultOptions.length === 0 ? <option value="">로딩 중…</option> : null}
                       {entryVolMultOptions.map((value) => (
@@ -1980,7 +1975,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
                     const mult = entryVolMult === "" ? null : Number(entryVolMult);
                     if (zeroLineBroken) {
                       classes.push("appTrendBrokenRow");
-                    } else if (!entryGapOk(params.data?.이격, params.data?.단기이격, params.data?.변동성, mult)) {
+                    } else if (!entryGapOk(params.data?.이격, params.data?.단기이격, params.data?.average_daily_move_pct, mult)) {
                       classes.push("appEntryBlockedRow");
                     }
                     if (params.data?.exclude_from_trading) {

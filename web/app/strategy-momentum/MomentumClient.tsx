@@ -44,12 +44,12 @@ import {
   stockRowClass,
   tickerColumn,
   tradeValueMultColumn,
-  volatilityColumn,
+  averageDailyMoveColumn,
   STATUS_COLUMN_MIN_WIDTH,
   STATUS_COLUMN_WIDTH,
   type SlotPlan,
 } from "@/lib/grid-cells";
-import { isTrendBroken } from "@/lib/name-highlight";
+import { ENTRY_DAILY_MOVE_HELP, isTrendBroken } from "@/lib/name-highlight";
 import { industryCapLabel, poolHasIndustry, poolHasMarketCap, poolHasUsStockSector } from "@/lib/pool-industry";
 import { formatMaLabel, MaDaysSelect } from "../components/MaDaysSelect";
 import { UnsavedChangesBadge } from "../components/UnsavedChangesBadge";
@@ -64,8 +64,7 @@ const CURRENT_NOTES = [
     body:
       "매일 종가 기준, 보유 자격(장기 이격 > 0, 단기 이격 ≥ 0)을 갖춘 종목을 " +
       "장기 이평선 이격(%) 순으로 줄 세워 빈 자리만큼 담습니다. 체결은 다음 거래일 시가입니다. " +
-      "진입 문턱을 설정하면 이격이 '배수 × 20일 변동성' 이상인 종목만 진입 자격이 됩니다(청산은 불변) — " +
-      "청산선 바로 위의 종목을 사서 하루 만에 되파는 왕복을 막습니다. " +
+      ENTRY_DAILY_MOVE_HELP + " " +
       "종목 수는 종목풀 설정값을 사용하고, 자리가 차 있으면 더 좋은 후보가 와도 교체하지 않습니다.",
   },
   {
@@ -103,7 +102,7 @@ type PoolSettings = {
   long_ma_days: number;
   /** ADR 하한 — 그날 시장 ADR(풀의 시장 레짐 지수 시장)이 미만이면 신규 진입만 건너뛴다. null = 없음. */
   adr_floor?: number | null;
-  /** 진입 문턱 — 이격 ≥ 배수 × 20일 변동성일 때만 진입 자격(청산은 불변). null = 없음. */
+  /** 일평균 변동폭에 적용하는 진입 배수. null은 문턱 없음. */
   entry_vol_mult?: number | null;
   /** 업종(한국)·섹터(미국) 상한(%) — 같은 분류가 차지할 슬롯 상한. 100 = 없음. 개별주 풀만 값이 있다. */
   industry_cap_pct?: number | null;
@@ -114,8 +113,8 @@ type Settings = PoolSettings & { pool: string };
 /** 보유 표 한 행 — 보유·매도 예정·진입 예정·이탈·빈 슬롯을 한 표에 담는다(신고가와 같다). */
 type PlanRow = {
   rank?: number | null;
-  /** 20일 일간 수익률 표준편차(%) — 화면 공용 변동성 컬럼. */
-  volatility_pct?: number | null;
+  /** 최근 20거래일 확정 종가 기준 일평균 변동폭(%). */
+  average_daily_move_pct?: number | null;
   /** 신규상장(🆕) — 전 화면 공용 판정. */
   new_listing?: boolean | null;
   listing_months?: number | null;
@@ -159,8 +158,8 @@ type PlanRow = {
 
 /** 진입 후보 한 행 — 자리가 나면 담을 순서대로. 상태는 「보유 중」과 「후보」 둘뿐이다. */
 type CandidateRow = {
-  /** 20일 일간 수익률 표준편차(%) — 화면 공용 변동성 컬럼. */
-  volatility_pct?: number | null;
+  /** 최근 20거래일 확정 종가 기준 일평균 변동폭(%). */
+  average_daily_move_pct?: number | null;
   /** 신규상장(🆕) — 전 화면 공용 판정. */
   new_listing?: boolean | null;
   listing_months?: number | null;
@@ -190,8 +189,8 @@ type CandidateRow = {
 /** 체결 한 건 — 진입~청산 한 쌍. */
 type Trade = {
   rank?: number | null;
-  /** 20일 일간 수익률 표준편차(%) — 화면 공용 변동성 컬럼. */
-  volatility_pct?: number | null;
+  /** 최근 20거래일 확정 종가 기준 일평균 변동폭(%). */
+  average_daily_move_pct?: number | null;
   /** 신규상장(🆕) — 전 화면 공용 판정. */
   new_listing?: boolean | null;
   listing_months?: number | null;
@@ -834,13 +833,13 @@ export function MomentumClient() {
         field: "short_gap_pct",
         maDays: view?.settings.short_ma_days,
         maType: positions?.ma_type,
-        entry: { mult: view?.settings.entry_vol_mult ?? null, getVolatility: (row) => row?.volatility_pct },
+        entry: { mult: view?.settings.entry_vol_mult ?? null, getDailyMove: (row) => row?.average_daily_move_pct },
       }),
       maExitGapColumn<PlanRow>({
         field: "long_gap_pct",
         maDays: view?.settings.long_ma_days,
         maType: positions?.ma_type,
-        entry: { mult: view?.settings.entry_vol_mult ?? null, getVolatility: (row) => row?.volatility_pct },
+        entry: { mult: view?.settings.entry_vol_mult ?? null, getDailyMove: (row) => row?.average_daily_move_pct },
       }),
       // 실제 수익률 — 계좌 평단 대비(합성 화면과 같은 계산). 전략 수익률은 이론 편입가 대비라 따로 둔다.
       {
@@ -861,7 +860,7 @@ export function MomentumClient() {
         .filter((col) => col.field === "return_pct")
         .map((col) => ({ ...col, headerName: "전략 수익률", width: 116, headerTooltip: "전략이 잡은 편입가 대비 이론 수익률. 아직 청산 전이라 매도 슬리피지는 빠져 있다." })),
       ...slotTradeColumns<PlanRow>({ fillDay }).filter((col) => col.field !== "return_pct"),
-      volatilityColumn<PlanRow>(),
+      averageDailyMoveColumn<PlanRow>(),
       tradeValueMultColumn<PlanRow>(),
     ],
     [
@@ -922,15 +921,15 @@ export function MomentumClient() {
         field: "short_gap_pct",
         maDays: view?.settings.short_ma_days,
         maType: positions?.ma_type,
-        entry: { mult: view?.settings.entry_vol_mult ?? null, getVolatility: (row) => row?.volatility_pct },
+        entry: { mult: view?.settings.entry_vol_mult ?? null, getDailyMove: (row) => row?.average_daily_move_pct },
       }),
       maExitGapColumn<CandidateRow>({
         field: "long_gap_pct",
         maDays: view?.settings.long_ma_days,
         maType: positions?.ma_type,
-        entry: { mult: view?.settings.entry_vol_mult ?? null, getVolatility: (row) => row?.volatility_pct },
+        entry: { mult: view?.settings.entry_vol_mult ?? null, getDailyMove: (row) => row?.average_daily_move_pct },
       }),
-      volatilityColumn<CandidateRow>(),
+      averageDailyMoveColumn<CandidateRow>(),
       tradeValueMultColumn<CandidateRow>(),
     ],
     [
@@ -1053,7 +1052,7 @@ export function MomentumClient() {
                         style={{ width: 88 }}
                         value={draftEntryVolMult}
                         onChange={(e) => setDraftEntryVolMult(e.target.value)}
-                        title="단기·장기 이격이 모두 '배수 × 그 종목의 20일 일간 변동성(%)' 이상일 때만 진입 자격. 청산선(0선) 바로 위의 종목을 사서 하루 만에 되파는 왕복을 막는다 — 청산 판정은 그대로다."
+                        title={ENTRY_DAILY_MOVE_HELP}
                       >
                         {entryVolMultOptions.map((value) => (
                           <option key={String(value)} value={value == null ? "" : String(value)}>

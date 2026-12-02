@@ -29,21 +29,24 @@ export function isTrendBroken(
   return shortDisparity < 0 || longDisparity < 0;
 }
 
-/** 진입 문턱 판정 — 백엔드 `core/strategy/momentum/signals.entry_gap_ok` 와 **같은 수식**.
+export const ENTRY_DAILY_MOVE_HELP =
+  "진입 문턱은 배수 × 최근 20거래일의 일평균 변동폭입니다. 장기 이격은 문턱을 넘어야 하고, 단기 이격은 문턱 이상이어야 합니다.";
+
+/** 진입 문턱 판정 — 백엔드 `core/strategy/momentum/signals.entry_signal` 와 **같은 수식**.
  *
  * 순위 화면이 보유 여부와 무관하게 밝은 회색 행 판정(0선 위·문턱 미달)에 쓴다.
  * 문턱 없음(null)이면 항상 참(진입 = 보유 자격 = 0선 그대로 → 밝은 회색 없음),
- * 이격·변동성을 모르면 거짓 — 값을 추정하지 않는다.
+ * 이격·변동폭을 모르면 거짓 — 값을 추정하지 않는다.
  */
 export function entryGapOk(
   longDisparity: number | null | undefined,
   shortDisparity: number | null | undefined,
-  volatilityPct: number | null | undefined,
+  dailyMovePct: number | null | undefined,
   entryVolMult: number | null,
 ): boolean {
   if (entryVolMult == null) return true;
-  if (volatilityPct == null || longDisparity == null || shortDisparity == null) return false;
-  const floor = entryVolMult * volatilityPct;
+  if (dailyMovePct == null || longDisparity == null || shortDisparity == null) return false;
+  const floor = entryVolMult * dailyMovePct;
   return longDisparity > floor && shortDisparity >= floor;
 }
 

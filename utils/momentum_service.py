@@ -134,7 +134,7 @@ def validate_settings(settings: dict[str, Any]) -> dict[str, Any]:
     if adr_floor is not None and adr_market_of_pool(pool) is None:
         raise ValueError("ADR 하한을 쓰려면 /pools-settings 에서 이 풀의 시장 레짐 지수를 먼저 설정하세요.")
 
-    # 진입 문턱 — 이격 ≥ 배수 × 20일 변동성일 때만 진입 자격. None = 문턱 없음(청산은 항상 0선).
+    # 진입 문턱 — 이격 ≥ 배수 × 20일 일평균 변동폭일 때만 진입 자격. None = 문턱 없음(청산은 항상 0선).
     raw_mult = settings.get("entry_vol_mult")
     entry_vol_mult = None if raw_mult in (None, "", "none") else float(raw_mult)
     mult_options = entry_vol_mult_options(pool_info(pool)["country"])

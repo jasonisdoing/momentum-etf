@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColDef, ICellRendererParams } from "ag-grid-community";
 
 import { formatKstDateTime } from "@/lib/datetime";
+import { ENTRY_DAILY_MOVE_HELP } from "@/lib/name-highlight";
 import { AppAgGrid } from "../components/AppAgGrid";
 import { createAppGridTheme } from "../components/app-grid-theme";
 import { LastSavedCell } from "../components/LastSavedCell";
@@ -901,9 +902,7 @@ export function SettingsManager({ onSummaryChange }: { onSummaryChange?: (totalC
     ),
     selectCol("ENTRY_VOL_MULT", "진입 문턱", 92, (row) => entryVolMultOptionsFor(row.country_code), {
       valueFormatter: (params) => (params.value === "" || params.value == null ? "없음" : `${params.value}×`),
-      headerTooltip:
-        "모멘텀 진입 문턱 — 이격이 '배수 × 20일 변동성' 이상인 종목만 진입 자격(청산은 불변). " +
-        "모멘텀 전략 화면·튜닝 적용과 같은 저장값이다.",
+      headerTooltip: ENTRY_DAILY_MOVE_HELP,
     }),
     selectCol("ADR_FLOOR", "ADR 하한", 88, () => adrFloorOptions, {
       valueFormatter: (params) => (params.value === "" || params.value == null ? "없음" : String(params.value)),

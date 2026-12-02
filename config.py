@@ -700,12 +700,11 @@ MIN_VALUE_MULT_OPTIONS_BY_COUNTRY: dict[str, tuple[float | None, ...]] = {
     "au": (None, 1.0, 2.0, 3.0),
 }
 
-# 모멘텀 진입 문턱 — 이격이 "이 배수 × 그 종목의 20일 일간 변동성(%)" 이상이어야 진입 자격.
+# 모멘텀 진입 문턱 — 이격이 "이 배수 × 그 종목의 20일 일평균 변동폭(%)" 이상이어야 진입 자격.
 # 청산선(0선) 바로 위의 종목을 사서 하루 만에 되파는 왕복을 막는다(진입에만 적용, 청산 불변).
 # None = 문턱 없음(기본·첫 선택지 = 미설정 풀의 보정값이라 도입 전 동작과 같다).
 # **국가별**이다 — 이평선 선택지(SHORT/LONG_MA_DAYS_BY_COUNTRY)와 같은 방식으로, 모멘텀·순위·
 # 종목풀 설정·튜닝이 풀 국가의 목록을 쓴다(`utils/entry_vol_options` 가 국가로 골라 준다).
-# 12·24개월 검증에서 한국 풀만 유효(kor_etf 2.0, kor_stock 1.5~2.0), 미국은 무효(없음 권장).
 ENTRY_VOL_MULT_OPTIONS_BY_COUNTRY: dict[str, tuple[float | None, ...]] = {
     "kor": (None, 1.0, 2.0),
     "us": (None,),

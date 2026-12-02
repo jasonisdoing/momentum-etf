@@ -356,7 +356,6 @@ def _extract_price_metrics_from_close_series(
     )
     empty_result = {
         "현재가": None,
-        "변동성": None,
         "괴리율": None,
         "일간(%)": None,
         "전거래일(%)": None,
@@ -400,12 +399,8 @@ def _extract_price_metrics_from_close_series(
     # 고점 대비(%) — 모멘텀 전략과 **같은 함수**(core.strategy.scoring.drawdown_from_high_pct).
     drawdown = drawdown_from_high_pct(series, current_price)
 
-    from core.strategy.momentum.signals import latest_volatility_pct
-
     return {
         "현재가": current_price,
-        # 20일 일간 수익률 표준편차(%) — 모멘텀 진입 문턱 판정과 같은 정의(화면 공용 컬럼).
-        "변동성": latest_volatility_pct(series),
         "일간(%)": daily_pct,
         "전거래일(%)": None,
         "1주(%)": _calc_period_return(series, 5),
@@ -547,7 +542,8 @@ def _normalize_ranking_values(
         *(monthly_labels or []),
     ]
     one_decimal_columns = ["RSI"]
-    score_columns = ["추세", "이격", "단기이격", "점수"]
+    # 진입 문턱은 반올림 전 이격률로 비교하고 화면에서만 표시 자릿수를 제한한다.
+    score_columns = ["추세", "점수"]
     score_columns.extend(
         str(column) for column in normalized.columns if str(column).startswith("추세(") and str(column).endswith(")")
     )
