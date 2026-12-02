@@ -266,7 +266,11 @@ class WatchlistAustraliaPoolTest(TestCase):
         mock_us.assert_called_once_with(30)
         self.assertEqual(
             us_result["stocks"],
-            [{"id": "market-cap:us:AAPL", "symbol": "AAPL", "name": "Apple Inc"}],
+            [
+                {"id": "market-cap:us:SP500", "symbol": "SP500", "name": "S&P500"},
+                {"id": "market-cap:us:NDX100", "symbol": "NDX100", "name": "나스닥 100"},
+                {"id": "market-cap:us:AAPL", "symbol": "AAPL", "name": "Apple Inc"},
+            ],
         )
 
         with patch.object(
@@ -278,8 +282,17 @@ class WatchlistAustraliaPoolTest(TestCase):
         mock_kor.assert_called_once_with(30)
         self.assertEqual(
             kor_result["stocks"],
-            [{"id": "market-cap:kor:005930", "symbol": "005930", "name": "삼성전자"}],
+            [
+                {"id": "market-cap:kor:KOSPI", "symbol": "KOSPI", "name": "코스피"},
+                {"id": "market-cap:kor:KOSDAQ", "symbol": "KOSDAQ", "name": "코스닥"},
+                {"id": "market-cap:kor:005930", "symbol": "005930", "name": "삼성전자"},
+            ],
         )
+
+        self.assertEqual(price_service.reference_quote_source_symbol("SP500"), "^GSPC")
+        self.assertEqual(price_service.reference_quote_source_symbol("NDX100"), "^NDX")
+        self.assertEqual(price_service.reference_quote_source_symbol("KOSPI"), "KGG01P")
+        self.assertEqual(price_service.reference_quote_source_symbol("KOSDAQ"), "QGG01P")
 
         with self.assertRaises(ValueError):
             watchlist_service.load_watchlist_market_cap_top("au")

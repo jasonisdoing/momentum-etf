@@ -73,7 +73,9 @@ def _public(document: dict | None) -> dict:
             {**{key: item[key] for key in ("symbol", "name", "price_unit")}, "charts_supported": True}
             for item in WATCHLIST_REFERENCE_ITEMS
         ],
-        "market_cap_tabs": [dict(tab) for tab in WATCHLIST_MARKET_CAP_TABS],
+        "market_cap_tabs": [
+            {key: tab[key] for key in ("id", "name", "country", "limit")} for tab in WATCHLIST_MARKET_CAP_TABS
+        ],
         "market_cap_cache_seconds": WATCHLIST_MARKET_CAP_CACHE_SECONDS,
     }
 
@@ -253,6 +255,15 @@ def load_watchlist_market_cap_top(country: str) -> dict:
     if tab is None:
         raise ValueError(f"시총 상위 고정 목록을 지원하지 않는 국가입니다: {country}")
 
+    reference_by_symbol = {item["symbol"]: item for item in WATCHLIST_REFERENCE_ITEMS}
+    leading_stocks = []
+    for symbol in tab["leading_symbols"]:
+        if symbol not in reference_by_symbol:
+            raise ValueError(f"고정 시총 상단 참고 항목이 설정에 없습니다: {symbol}")
+        leading_stocks.append(
+            {"id": f"{tab['id']}:{symbol}", "symbol": symbol, "name": reference_by_symbol[symbol]["name"]}
+        )
+
     def fetch() -> dict:
         if country == "us":
             from utils.us_stock_market_service import load_us_top_market_cap_companies
@@ -271,7 +282,8 @@ def load_watchlist_market_cap_top(country: str) -> dict:
             "country": country,
             "fetched_at": datetime.now(UTC).isoformat(),
             "stocks": [
-                {"id": f"{tab['id']}:{row['ticker']}", "symbol": row["ticker"], "name": row["name"]} for row in rows
+                *leading_stocks,
+                *[{"id": f"{tab['id']}:{row['ticker']}", "symbol": row["ticker"], "name": row["name"]} for row in rows],
             ],
         }
 

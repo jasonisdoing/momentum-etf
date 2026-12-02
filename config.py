@@ -69,8 +69,20 @@ WATCHLIST_REFERENCE_REFRESH_SECONDS = 10  # 실시간 참고 시세(토스 지�
 WATCHLIST_MARKET_CAP_TOP_LIMIT = 30
 WATCHLIST_MARKET_CAP_CACHE_SECONDS = 24 * 60 * 60  # 브라우저 시총 순위 캐시 유지 시간(24시간)
 WATCHLIST_MARKET_CAP_TABS = (
-    {"id": "market-cap:us", "name": "🇺🇸 시총", "country": "us", "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT},
-    {"id": "market-cap:kor", "name": "🇰🇷 시총", "country": "kor", "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT},
+    {
+        "id": "market-cap:us",
+        "name": "🇺🇸 시총",
+        "country": "us",
+        "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT,
+        "leading_symbols": ("SP500", "NDX100"),
+    },
+    {
+        "id": "market-cap:kor",
+        "name": "🇰🇷 시총",
+        "country": "kor",
+        "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT,
+        "leading_symbols": ("KOSPI", "KOSDAQ"),
+    },
 )
 
 
@@ -175,6 +187,46 @@ WATCHLIST_REFERENCE_ITEMS = (
         "source_symbol": "VWAP.KRW-BTC",
         "delay_label": None,
         "chart_type": "crypto",
+        "timezone": "Asia/Seoul",
+    },
+    {
+        "symbol": "SP500",
+        "source": "yahoo",
+        "name": "S&P500",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "^GSPC",
+        "delay_label": None,
+    },
+    {
+        "symbol": "NDX100",
+        "source": "yahoo",
+        "name": "나스닥 100",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "^NDX",
+        "delay_label": None,
+    },
+    {
+        "symbol": "KOSPI",
+        "source": "toss",
+        "name": "코스피",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "KGG01P",
+        "delay_label": None,
+        "chart_type": "kr-s",
+        "timezone": "Asia/Seoul",
+    },
+    {
+        "symbol": "KOSDAQ",
+        "source": "toss",
+        "name": "코스닥",
+        "price_unit": "POINT",
+        "currency": None,
+        "source_symbol": "QGG01P",
+        "delay_label": None,
+        "chart_type": "kr-s",
         "timezone": "Asia/Seoul",
     },
 )

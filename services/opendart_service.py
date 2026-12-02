@@ -81,8 +81,17 @@ def corp_code_by_stock() -> dict[str, str]:
     try:
         archive = zipfile.ZipFile(BytesIO(blob))
         xml_text = archive.read(archive.namelist()[0]).decode("utf-8")
-    except zipfile.BadZipFile as exc:  # 키가 틀리면 zip 대신 에러 XML 이 온다
-        raise OpenDartError(f"corpCode 응답이 zip 이 아닙니다 — API 키를 확인하세요: {blob[:200]!r}") from exc
+    except zipfile.BadZipFile as exc:
+        # 오류 응답은 ZIP 대신 상태 코드와 메시지가 담긴 XML 로 온다.
+        try:
+            error = ElementTree.fromstring(blob)
+        except ElementTree.ParseError:
+            raise OpenDartError("OpenDART corpCode 응답이 ZIP 또는 오류 XML 형식이 아닙니다.") from exc
+        status = error.findtext("status")
+        message = error.findtext("message")
+        if status and message:
+            raise OpenDartError(f"OpenDART 오류 (corpCode.xml, status={status}): {message}") from exc
+        raise OpenDartError("OpenDART corpCode 응답에 상태 코드 또는 메시지가 없습니다.") from exc
 
     by_stock: dict[str, str] = {}
     for element in ElementTree.fromstring(xml_text).iter("list"):
