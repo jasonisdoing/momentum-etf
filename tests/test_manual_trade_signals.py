@@ -776,12 +776,25 @@ class ManualOrdersTest(TestCase):
         )
         self.assertFalse(notify._entry_filled(self.sent["s1:1-buy"], 1, {1: 100}, []))
 
-    def test_price_or_quantity_change_requires_confirmation(self):
+    def test_first_buy_allows_live_quote_drift_while_state_change_requires_confirmation(self):
+        # 1호 매수는 고정 지정가가 없어 확인창→주문 사이 현재가·예상 수량 변동으로 막히지 않는다.
         preview = notify.preview_manual_order(self.payload)
-        self.strategy["rounds"][0]["quantity"] = 9
+        self.strategy["rounds"][0].update(close=102, quantity=9)
+        self.assertTrue(notify.submit_manual_order(preview)["sent"])
+
+        # 반면 새 체결이나 고정 목표가(limit_price)가 바뀌면 재확인을 요구한다.
+        self.sent.clear()
+        preview_with_limit = notify.preview_manual_order(self.payload)
+        self.strategy["rounds"][0]["buy_limit"] = 95
         with self.assertRaisesRegex(ValueError, "변경"):
-            notify.submit_manual_order(preview)
-        self.sender.assert_not_called()
+            notify.submit_manual_order(preview_with_limit)
+
+        self.strategy["rounds"][0]["buy_limit"] = None
+        preview_cursor = notify.preview_manual_order(self.payload)
+        self.strategy["fill_events"] = [{"cursor": ["2026-12-03T00:00:00", 1], "buy": True, "quantity": 1}]
+        with self.assertRaisesRegex(ValueError, "변경"):
+            notify.submit_manual_order(preview_cursor)
+        self.assertEqual(self.sender.call_count, 1)
 
     def test_ambiguous_send_not_retried(self):
         self.sender.side_effect = RuntimeError("전송 결과 불명")

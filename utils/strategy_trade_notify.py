@@ -999,7 +999,19 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
         "price": price,
         "quantity": row["quantity"],
     }
-    preview["token"] = sha256(json.dumps([preview, trigger["fill_cursor"]], sort_keys=True).encode()).hexdigest()
+    token_payload = {
+        "account_id": account_id,
+        "strategy_id": sid,
+        "ticker": strategy["ticker"],
+        "round": round_no,
+        "side": side,
+        "limit_price": trigger["limit_price"],
+        "fill_cursor": trigger["fill_cursor"],
+        # 매도는 부분 체결로 남은 수량이 줄 수 있어 보유 잔량을 검증한다.
+        # 매수는 실시간 현재가·환율에 따라 예상 가격·수량이 움직이고 실제 주문은 최신 매수 1호가로 나가므로 제외한다.
+        "quantity": row["quantity"] if side == "sell" else None,
+    }
+    preview["token"] = sha256(json.dumps(token_payload, sort_keys=True).encode()).hexdigest()
     return strategy, trigger, preview
 
 
@@ -1023,7 +1035,7 @@ def _submit_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
 
     strategy, trigger, preview = _manual_order(payload, fresh=True)
     if payload.get("token") != preview["token"]:
-        raise ValueError("회차 가격·수량이 변경됐습니다. 확인창을 다시 열어 확인하세요.")
+        raise ValueError("회차 상태가 변경됐습니다. 확인창을 다시 열어 확인하세요.")
     key = _trigger_key(trigger)
     sent_log = _load_sent_log()
     if retire_expired_signals(sent_log, (strategy["account_id"], strategy["ticker"])):
