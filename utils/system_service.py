@@ -313,8 +313,7 @@ SCHEDULE_ROWS = [
         "key": "kor_dividend_stocks",
         "group": "개장 전 준비",
         "job": "한국 배당주 지표",
-        "target": "저장된 KOSPI200 구성종목의 배당·재무 (DART + 네이버)",
-        # 구성종목 배치(02:30) 뒤에 돈다 — 그 명단을 유니버스로 읽는다.
+        "target": "코스피 시총 상위 개별주의 배당·재무 (DART + 네이버)",
         "cadence": "평일 03:00 KST",
         "command": "python scripts/update_kor_dividend_stocks.py",
         "schedule": {"minutes": [0], "hours": [3], "weekdays": _WEEKDAYS_MON_FRI},

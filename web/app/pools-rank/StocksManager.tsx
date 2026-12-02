@@ -38,6 +38,7 @@ import {
 } from "../components/account-selection";
 import { formatPrice } from "../../lib/price-format";
 import { AppAgGrid } from "../components/AppAgGrid";
+import { createTickerNameMatcher, TickerNameSearchField } from "../components/TickerNameSearchField";
 import { ResponsiveFiltersSection } from "../components/ResponsiveFiltersSection";
 import { AppModal } from "../components/AppModal";
 import { TickerDetailLink } from "../components/TickerDetailLink";
@@ -660,13 +661,9 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
   );
 
   const searchedGridRows = useMemo(() => {
-    const query = tickerSearch.trim().toLocaleLowerCase();
-    if (!query) return gridRows;
-    return gridRows.filter((row) => {
-      const ticker = String(row.티커 ?? "").toLocaleLowerCase();
-      const name = String(row.종목명 ?? "").toLocaleLowerCase();
-      return ticker.includes(query) || name.includes(query);
-    });
+    if (!tickerSearch.trim()) return gridRows;
+    const matches = createTickerNameMatcher(tickerSearch);
+    return gridRows.filter((row) => matches(row.티커, row.종목명));
   }, [gridRows, tickerSearch]);
 
   const showDeviationColumn = useMemo(() => {
@@ -1881,17 +1878,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
                       </div>
                     </label>
                   )}
-                  <label className="appLabeledField">
-                    <span className="appLabeledFieldLabel">검색</span>
-                    <input
-                      className="form-control"
-                      type="search"
-                      value={tickerSearch}
-                      placeholder="티커 또는 종목명"
-                      aria-label="티커 또는 종목명 검색"
-                      onChange={(event) => setTickerSearch(event.target.value)}
-                    />
-                  </label>
+                  <TickerNameSearchField value={tickerSearch} onChange={setTickerSearch} />
                 </div>
               </div>
             </ResponsiveFiltersSection>

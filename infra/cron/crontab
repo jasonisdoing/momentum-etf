@@ -41,7 +41,7 @@ APP_DIR=/home/ubuntu/apps/momentum-etf
 30 6 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_stocks python scripts/update_us_market_stocks.py >> logs/cron/us_market_stocks.log 2>&1
 # 한국 지수 구성종목 — 공식 API 가 없어 추종 ETF(KODEX 200 / KODEX 코스닥150) 보유종목을 명단으로 쓴다.
 30 2 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_market_stocks python scripts/update_kor_market_stocks.py >> logs/cron/kor_market_stocks.log 2>&1
-# 한국 배당주 지표 — 위 배치가 적재한 KOSPI200 명단을 유니버스로 읽으므로 반드시 그 뒤에 돈다.
+# 한국 배당주 지표 — 코스피 시총 상위 개별주의 배당·재무를 적재한다.
 0 3 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py kor_dividend_stocks python scripts/update_kor_dividend_stocks.py >> logs/cron/kor_dividend_stocks.log 2>&1
 20 7 * * 1-5 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py us_market_etfs python scripts/update_us_market_etfs.py >> logs/cron/us_market_etfs.log 2>&1
 # 시장 추세 알림 — 코스피~미국달러의 추세를 나열하고, 직전 알림과 달라지면 @channel. 미국 마감(05~06시) 뒤 08:00.

@@ -5,6 +5,7 @@ import type { ColDef, ColGroupDef } from "ag-grid-community";
 
 import { highDrawdownColumn, marketCapRankColumn, stockNameColumn, tickerColumn } from "@/lib/grid-cells";
 import { AppAgGrid } from "../components/AppAgGrid";
+import { createTickerNameMatcher } from "../components/TickerNameSearchField";
 import { createAppGridTheme } from "../components/app-grid-theme";
 import { TrendSparkline, type TrendPoint } from "../components/TrendSparkline";
 import { useToast } from "../components/ToastProvider";
@@ -63,12 +64,19 @@ type ApiResponse = {
   rows?: DividendRow[];
   years?: string[];
   consensus_year?: string | null;
+  universe_limit: number;
   return_months?: string[];
   updated_at?: string | null;
   error?: string;
 };
 
 const gridTheme = createAppGridTheme({ rowHeight: 34 });
+const filterInputStyle = {
+  border: "1px solid rgba(148,163,184,0.45)",
+  borderRadius: 6,
+  padding: "3px 6px",
+  fontSize: "var(--fs-sm)",
+};
 
 /** 숫자 입력 필터 — 라벨과 판정 기준을 한 줄로 묶어 화면과 로직이 어긋나지 않게 한다. */
 const NUMERIC_FILTERS: readonly {
@@ -136,8 +144,8 @@ const TABLE_NOTES: readonly { title: string; body: string }[] = [
     body: "높이가 값, 색은 전년 대비(증가 빨강·감소 파랑·유지 회색). 옅은 막대는 예상치. 마우스를 올리면 연도별 값이 보입니다.",
   },
   {
-    title: "우선주 없음 · 빈 값은 제외",
-    body: "코스피 200 이 보통주로만 구성되고, 자사주률이 우선주에서 부풀려지는 문제도 함께 피합니다. 필터를 걸면 값이 없어 판정 못 하는 종목은 빠집니다.",
+    title: "우선주와 빈 값",
+    body: "우선주 주당배당금은 해당 종목 기준입니다. 우선주의 자사주률을 산출할 수 없으면 환원율에 배당률만 반영합니다. 필터에 필요한 값이 비어 있으면 해당 종목은 빠집니다.",
   },
 ];
 
@@ -148,6 +156,7 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
   const [error, setError] = useState<string | null>(null);
   // 서버 렌더에는 localStorage 가 없어 초기값으로 못 쓴다 — 마운트 후 복원한다.
   const [filters, setFilters] = useState<DividendFilters>(EMPTY_FILTERS);
+  const [tickerSearch, setTickerSearch] = useState("");
 
   useEffect(() => {
     setFilters(readRememberedFilters());
@@ -163,6 +172,7 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
 
   const resetFilters = useCallback(() => {
     setFilters(EMPTY_FILTERS);
+    setTickerSearch("");
     writeRememberedFilters(EMPTY_FILTERS);
   }, []);
 
@@ -188,8 +198,11 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
   }, [load]);
 
   const allRows = useMemo(() => data?.rows ?? [], [data]);
-  const rows = useMemo(() => allRows.filter((row) => passesFilters(row, filters)), [allRows, filters]);
-  const activeFilterCount = countActiveFilters(filters);
+  const rows = useMemo(() => {
+    const matches = createTickerNameMatcher(tickerSearch);
+    return allRows.filter((row) => matches(row.ticker, row.name) && passesFilters(row, filters));
+  }, [allRows, filters, tickerSearch]);
+  const activeFilterCount = countActiveFilters(filters) + (tickerSearch.trim() ? 1 : 0);
 
   useEffect(() => {
     onSummaryChange?.(rows.length);
@@ -362,7 +375,8 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
                 {/* 화면 이름은 PageFrame 제목이 이미 보여준다 — 여기서는 기준만 밝힌다. */}
                 {/* tableFooterMeta 는 표 하단용이라 우측 정렬이 걸려 있다 — 헤더 설명에는 쓰지 않는다. */}
                 <div style={{ margin: 0, color: "var(--text-muted)", fontSize: "var(--fs-sm)", textAlign: "left" }}>
-                  코스피 200 기준 · 재무는 매일 배치가 적재하고 배당률·자사주률은 현재가로 계산합니다.
+                  {data && `네이버 금융의 코스피 시총 순위에서 ETF·ETN을 제외한 개별주 최대 ${data.universe_limit}개 · `}
+                  재무는 배치가 적재하고 배당률·자사주률은 현재가로 계산합니다.
                   <ul style={{ margin: "4px 0 0", paddingLeft: 16, lineHeight: 1.6 }}>
                     {TABLE_NOTES.map((note) => (
                       <li key={note.title}>
@@ -410,13 +424,7 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
                   step={filter.step}
                   placeholder={filter.placeholder}
                   title={filter.title}
-                  style={{
-                    width: 78,
-                    border: "1px solid rgba(148,163,184,0.45)",
-                    borderRadius: 6,
-                    padding: "3px 6px",
-                    fontSize: "var(--fs-sm)",
-                  }}
+                  style={{ ...filterInputStyle, width: 78 }}
                   value={filters[filter.key]}
                   onChange={(event) => updateFilter(filter.key, event.target.value)}
                 />
@@ -437,6 +445,14 @@ export function KorDividendManager({ onSummaryChange }: { onSummaryChange?: (cou
                 <span style={{ fontWeight: 600 }}>{filter.label}</span>
               </label>
             ))}
+            <input
+              type="search"
+              aria-label="티커 또는 종목명 검색"
+              placeholder="티커 또는 종목명"
+              style={{ ...filterInputStyle, appearance: "none", width: 166, maxWidth: "100%" }}
+              value={tickerSearch}
+              onChange={(event) => setTickerSearch(event.target.value)}
+            />
           </div>
 
           <div className="card-body appCardBodyTight appTableCardBodyFill">

@@ -15,7 +15,7 @@ SUPPORTED_INDICES = {"SP500", "NDX100", "KOSPI200", "KOSDAQ150"}
 
 
 # 한국 지수는 공식 구성종목 API 가 없어 **추종 ETF 의 보유종목**을 명단으로 쓴다.
-# 배치가 하루 한 번 여기 목록대로 적재하고, 화면(`/kor-market-stock`·`/kor-dividend`)은
+# 배치가 하루 한 번 여기 목록대로 적재하고, `/kor-market-stock` 의 지수 보기는
 # 저장된 명단만 읽는다. 다른 ETF 로 대체하지 않는다 — 조회가 깨지면 배치가 죽어야 한다.
 #   market: 시세·시총을 붙일 때 넘길 네이버 시장 코드(구성종목이 그 시장에 상장돼 있다).
 KOR_INDEX_SOURCES: dict[str, dict[str, Any]] = {

@@ -6,8 +6,7 @@
   KOSPI200  ← KODEX 200(069500)
   KOSDAQ150 ← KODEX 코스닥150(229200)
 
-`/kor-market-stock` 의 지수 토글이 이 명단을 읽고, `/kor-dividend` 는 저장된 KOSPI200 을
-유니버스로 쓴다. 미국의 `update_us_market_stocks.py` 와 같은 자리다.
+`/kor-market-stock` 의 지수 보기가 이 명단을 읽는다. 미국의 `update_us_market_stocks.py` 와 같은 자리다.
 
 구성종목 수가 기대 범위를 벗어나면 저장하지 않고 실패로 끝난다(종료 코드 1).
 원본 구조가 바뀌었을 때 조용히 낡은 명단을 계속 쓰는 상황을 막기 위한 것이다.

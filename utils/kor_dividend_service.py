@@ -4,10 +4,7 @@
 1,000건을 넘는다. 화면 진입마다 돌릴 수 없어 **배치가 계산해 DB 에 적재**하고, 화면은
 그 문서를 읽는다 (`stock_cache_meta`·`market_breadth` 와 같은 구조).
 
-유니버스는 **KODEX 200(069500) 의 ETF 보유종목**이다. 지수 추종 ETF 의 보유종목이 곧 지수
-구성종목이라, 종목풀처럼 사람이 관리하지 않아도 운용사 리밸런싱이 그대로 반영된다.
-대체 ETF 로 물러서지 않는다 — 조용히 옛 목록을 쓰면 화면이 틀린 유니버스로 계산한 값을
-맞는 것처럼 보여준다. 실패하면 배치가 죽고 러너가 슬랙으로 알린다.
+수집 대상은 한국 개별주 화면의 코스피 탭과 같은 시총 상위 명단이다.
 """
 
 from __future__ import annotations
@@ -20,16 +17,12 @@ from typing import Any
 
 import pandas as pd
 
-from utils.index_constituents_loader import load_index_constituents
+from utils.kor_stock_market_service import KOR_MARKET_TOP_COUNTS, fetch_kor_market_top_items
 from utils.logger import get_app_logger
 
 logger = get_app_logger()
 
-# 유니버스로 쓸 지수와 그 지수를 추종하는 ETF. 이 ETF 의 보유종목이 곧 구성종목이다.
-# 유니버스로 쓰는 지수. 명단 적재는 `scripts/update_kor_market_stocks.py` 담당이고
-# (출처·최소 종목 수는 `index_constituents_loader.KOR_INDEX_SOURCES` 가 단일 소스),
-# 이 화면은 저장된 명단을 읽기만 한다 — 한국 시장 화면도 같은 명단을 본다.
-INDEX_KEY = "KOSPI200"
+DIVIDEND_MARKET = "KOSPI"
 
 # 배치가 적재하는 컬렉션 — 종목당 문서 1개.
 COLLECTION = "kor_dividend_stocks"
@@ -56,12 +49,11 @@ _NAVER_ROWS = {"주당배당금": "dps", "PER": "per", "PBR": "pbr"}
 
 
 def load_universe() -> list[dict[str, Any]]:
-    """저장된 KOSPI200 구성종목. 적재는 `scripts/update_kor_market_stocks.py` 가 한다.
-
-    그 배치가 아직 안 돌았으면 LookupError 가 난다 — 여기서 대신 받아 오지 않는다
-    (명단 적재는 한 곳에서만 해야 두 화면이 같은 명단을 본다).
-    """
-    return load_index_constituents(INDEX_KEY)
+    """코스피 탭과 같은 명단을 최소 시총 조건 없이 읽는다."""
+    items, _ = fetch_kor_market_top_items(DIVIDEND_MARKET, min_market_cap_eok=0)
+    if not items:
+        raise LookupError("코스피 시총 상위 종목 명단이 비어 있습니다.")
+    return [{"ticker": item["itemCode"], "name": item["stockName"]} for item in items]
 
 
 # ── [2] 종목별 지표 수집 ────────────────────────────────────────────────────
@@ -147,7 +139,6 @@ def _fetch_share_count(ticker: str) -> float | None:
 
     시가총액을 그대로 저장하지 않는 이유는, 그러면 배치가 돈 시점의 시총이 하루 종일 박히기
     때문이다. 주식수는 증자·소각이 없는 한 변하지 않으므로 화면이 현재가와 곱해 쓴다.
-    (`load_kor_stock_market` 은 시총 상위 200개로 잘려 KOSPI200 의 중형주가 빠진다.)
     """
     try:
         request = urllib.request.Request(_NAVER_INTEGRATION_URL.format(ticker=ticker), headers=_NAVER_HEADERS)
@@ -204,6 +195,7 @@ def _collect_ticker(
         notes.append("상장주식수 없음")
 
     corp_code = _corp_code_for(ticker, corp_codes)
+    uses_common_share_financials = bool(corp_code and ticker not in corp_codes)
     dart_by_year: dict[int, dict[str, float]] = {}
     dart_dps: dict[int, float] = {}
     if not corp_code:
@@ -219,7 +211,7 @@ def _collect_ticker(
             if financials:
                 dart_by_year[year] = financials
         # 네이버에 주당배당금이 없는 종목만 DART 배당공시로 보완한다(호출 1건 절약).
-        if not (naver.get("dps") or {}):
+        if not uses_common_share_financials and not naver.get("dps"):
             try:
                 dart_dps = dps_history(corp_code, max(years))
             except Exception as exc:
@@ -228,7 +220,7 @@ def _collect_ticker(
     return {
         "ticker": ticker,
         "name": str(item.get("name") or ticker),
-        "weight": item.get("weight"),
+        "uses_common_share_financials": uses_common_share_financials,
         "share_count": share_count,
         "naver": naver,
         "dart_by_year": dart_by_year,
@@ -368,7 +360,7 @@ def _build_document(collected: dict[str, Any], year_end: dict[str, float], years
         "_id": collected["ticker"],
         "ticker": collected["ticker"],
         "name": collected["name"],
-        "index_weight": collected.get("weight"),
+        "uses_common_share_financials": collected["uses_common_share_financials"],
         # 상장주식수 — 화면이 현재가와 곱해 시가총액을 낸다(자사주률의 분모).
         "share_count": collected.get("share_count"),
         "consensus_year": consensus_year,
@@ -383,7 +375,7 @@ def _build_document(collected: dict[str, Any], year_end: dict[str, float], years
 
 
 def refresh_kor_dividend_stocks() -> dict[str, Any]:
-    """KOSPI200 각 종목의 연도별 재무·배당 원시값을 모아 ``kor_dividend_stocks`` 에 적재한다.
+    """코스피 시총 상위 개별주의 연도별 재무·배당 원시값을 ``kor_dividend_stocks`` 에 적재한다.
 
     걸러내지 않는다 — 유니버스 전 종목을 저장하고, 배당주로 볼지 말지는 화면 필터가 정한다.
     """
@@ -417,7 +409,7 @@ def refresh_kor_dividend_stocks() -> dict[str, Any]:
         collection.replace_one({"_id": document["_id"]}, document, upsert=True)
         saved += 1
 
-    # 지수에서 빠진 종목은 남겨두지 않는다 — 화면이 유니버스 밖 종목을 섞어 보여주게 된다.
+    # 시총 상위 명단에서 빠진 종목은 화면에 남겨두지 않는다.
     current_ids = [row["ticker"] for row in collected]
     removed = collection.delete_many({"_id": {"$nin": current_ids}}).deleted_count
 
@@ -514,7 +506,8 @@ def _build_row(doc: dict[str, Any], price: float | None, history: dict[str, Any]
     shareholder_yield_by_year: dict[str, float | None] = {}
     for year, entry in by_year.items():
         base = price if year == consensus_year else entry.get("year_end_close")
-        year_cap = share_count * base if (share_count and base) else None
+        # 회사 전체 자사주 순매입을 우선주 시총으로 나누면 자사주률이 부풀려진다.
+        year_cap = share_count * base if share_count and base and not doc.get("uses_common_share_financials") else None
         net = entry.get("buyback_net")
         # 컨센서스 연도는 자사주 예상치가 없다(DART·네이버 어디에도) — 배당만으로 남는다.
         buyback = (net / year_cap * 100.0) if (net is not None and year_cap) else None
@@ -605,6 +598,7 @@ def load_kor_dividend_rows() -> dict[str, Any]:
     return {
         "rows": rows,
         "years": years,
+        "universe_limit": KOR_MARKET_TOP_COUNTS[DIVIDEND_MARKET],
         "consensus_year": max(set(consensus_years), key=consensus_years.count) if consensus_years else None,
         "return_months": [str(months) for months in RETURN_MONTHS],
         "updated_at": max((doc.get("updated_at") for doc in documents if doc.get("updated_at")), default=None),

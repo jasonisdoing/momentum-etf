@@ -158,7 +158,7 @@ def _load_index_constituents_market(index_key: str, min_market_cap_eok: int) -> 
 KOR_MARKET_TOP_COUNTS: dict[str, int] = {"KOSPI": 200, "KOSDAQ": 150}
 
 
-def _fetch_market_top_items(market: str, min_market_cap_eok: int) -> tuple[list[dict[str, Any]], int]:
+def fetch_kor_market_top_items(market: str, min_market_cap_eok: int) -> tuple[list[dict[str, Any]], int]:
     """네이버 시총표에서 **개별주** 시총 상위 `KOR_MARKET_TOP_COUNTS[market]` 개 원본 항목과
     시장 전체 종목 수를 돌려준다. 최소 시총(억) 미만은 건너뛴다."""
     target_count = KOR_MARKET_TOP_COUNTS[market]
@@ -187,7 +187,7 @@ def _fetch_market_top_items(market: str, min_market_cap_eok: int) -> tuple[list[
 
 def kor_market_top_tickers(market: str) -> list[str]:
     """「통합」 보기에 들어가는 그 시장의 종목 티커(최소 시총 조건 없음) — 미등록 알림용."""
-    items, _ = _fetch_market_top_items(market, 0)
+    items, _ = fetch_kor_market_top_items(market, 0)
     return [str(item.get("itemCode") or "").strip().upper() for item in items if item.get("itemCode")]
 
 
@@ -210,7 +210,7 @@ def load_kor_stock_market(market: str, min_market_cap_jo: int) -> dict[str, Any]
     if market in KOR_INDEX_SOURCES:
         return _load_index_constituents_market(market, min_market_cap_eok)
 
-    items, total_count = _fetch_market_top_items(market, min_market_cap_eok)
+    items, total_count = fetch_kor_market_top_items(market, min_market_cap_eok)
     context = _lookup_context()
     rows = [_build_row(item, context) for item in items]
     _apply_kor_realtime_overlay(rows)
