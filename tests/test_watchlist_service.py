@@ -297,6 +297,30 @@ class WatchlistAustraliaPoolTest(TestCase):
         with self.assertRaises(ValueError):
             watchlist_service.load_watchlist_market_cap_top("au")
 
+    def test_yahoo_reference_symbols_never_blacklisted_and_download_single_threaded(self):
+        import pandas as pd
+        import yfinance as yf
+
+        from services import price_service
+        from utils import symbol_resolution_blacklist
+
+        for symbol in ("^GSPC", "^NDX", "DX-Y.NYB"):
+            self.assertIn(symbol, symbol_resolution_blacklist.NEVER_BLACKLIST_SYMBOLS)
+            symbol_resolution_blacklist.mark_failed(symbol, source="야후", reason="테스트")
+            self.assertFalse(symbol_resolution_blacklist.is_blacklisted(symbol))
+
+        frame = pd.DataFrame(
+            {"Close": [27000.0, 27100.0]},
+            index=pd.to_datetime(["2026-12-01", "2026-12-02"]),
+        )
+        with patch.object(yf, "download", return_value=frame) as mock_download:
+            result = price_service._fetch_yahoo_symbol_snapshot(["^NDX"])
+
+        mock_download.assert_called_once()
+        self.assertFalse(mock_download.call_args.kwargs["threads"])
+        self.assertEqual(result["^NDX"]["nowVal"], 27100.0)
+        self.assertEqual(result["^NDX"]["prevClose"], 27000.0)
+
 
 if __name__ == "__main__":
     main()

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from config import CACHE_TTL_SLOW
+from config import CACHE_TTL_SLOW, WATCHLIST_REFERENCE_ITEMS
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,15 @@ _LOCK = threading.Lock()
 
 # 항상 존재하는 야후 지표 심볼 — 실패해도 블랙리스트에 넣지 않는다.
 # 종목 심볼과 달리 '해석 불가'가 아니라 일시 장애(레이트리밋 등)라 재시도하면 되는데,
-# 1시간 숨기면 상단 헤더·/live-24h 지표 카드가 그동안 통째로 빈다.
-NEVER_BLACKLIST_SYMBOLS: frozenset[str] = frozenset({"NQ=F", "KRW=X", "^VIX"})
+# 1시간 숨기면 상단 헤더·/live-24h·관심목록 지표가 그동안 통째로 빈다.
+NEVER_BLACKLIST_SYMBOLS: frozenset[str] = frozenset(
+    {"NQ=F", "KRW=X", "^VIX"}
+    | {
+        str(item["source_symbol"]).strip().upper()
+        for item in WATCHLIST_REFERENCE_ITEMS
+        if item.get("source") in {"yahoo", "fx"} and item.get("source_symbol")
+    }
+)
 
 
 def _now_iso() -> str:

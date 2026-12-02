@@ -1036,15 +1036,16 @@ def _fetch_yahoo_symbol_snapshot(symbols: Sequence[str]) -> dict[str, dict[str, 
         normalized_symbols = [symbol for symbol in normalized_symbols if symbol != future_symbol]
         if not normalized_symbols:
             return result
-    downloaded = yf.download(
-        normalized_symbols,
-        period="7d",
-        interval="1d",
-        auto_adjust=False,
-        progress=False,
-        group_by="ticker",
-        threads=True,
-    )
+    with yfinance_lock():
+        downloaded = yf.download(
+            normalized_symbols,
+            period="7d",
+            interval="1d",
+            auto_adjust=False,
+            progress=False,
+            group_by="ticker",
+            threads=False,
+        )
     if downloaded is None or downloaded.empty:
         for symbol in normalized_symbols:
             mark_failed(symbol, source="야후", reason="yfinance: 일괄 조회 결과 비어있음")
