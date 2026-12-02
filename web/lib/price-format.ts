@@ -5,10 +5,10 @@
  * 가격을 보여주는 화면은 모두 이 함수를 쓴다.
  */
 
-/** 통화에 맞는 소수 자릿수 — 원화 0, 그 외(USD/AUD 등) 2. */
+/** 통화에 맞는 소수 자릿수 — 원화(KRW·kor) 0, 그 외(USD/AUD 등) 2. */
 export function priceDecimals(currency: string | null | undefined): number {
   const code = String(currency ?? "").trim().toUpperCase();
-  return code === "KRW" || code === "" ? 0 : 2;
+  return code === "KRW" || code === "KOR" || code === "" ? 0 : 2;
 }
 
 /** 통화 기준으로 가격을 표기한다. 값이 없으면 `-`. */
@@ -108,11 +108,17 @@ export function formatCurrencyPrice(value: number | null | undefined, countryOrC
 
 export type ReferencePriceUnit = "KRW_RATE" | "KRW" | "POINT" | "USD";
 
+/** 참고 항목 가격을 단위 없이 숫자만 표기한다(리스트 모드용). */
+export function formatReferenceNumber(value: number | null | undefined, unit: ReferencePriceUnit): string {
+  if (value == null || !Number.isFinite(value)) return "N/A";
+  return formatPrice(value, unit === "KRW" ? "KRW" : "USD");
+}
+
 /** 참고 항목은 환율·지수 포인트·원화·달러 가격의 단위를 구분한다. */
 export function formatReferencePrice(value: number | null | undefined, unit: ReferencePriceUnit): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
   if (unit === "KRW") return formatCurrencyPrice(value, "KRW");
   if (unit === "USD") return formatCurrencyPrice(value, "USD");
-  const number = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  const number = formatReferenceNumber(value, unit);
   return unit === "KRW_RATE" ? `${number}원` : `${number}pt`;
 }

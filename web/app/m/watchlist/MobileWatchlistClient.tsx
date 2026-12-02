@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type CSSProperties } from 
 import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { EmojiNameInput, splitName } from "./EmojiNameInput";
 import { AppModal } from "../../components/AppModal";
-import { formatCurrencyPrice, formatReferencePrice } from "@/lib/price-format";
+import { formatCurrencyPrice, formatPrice, formatReferenceNumber, formatReferencePrice } from "@/lib/price-format";
 import { formatSignedPct, signColor } from "@/lib/grid-cells";
 import { WatchlistCardChart } from "./WatchlistCardChart";
 import { useVisibleWatchlistSymbols } from "./useVisibleWatchlistSymbols";
@@ -22,6 +22,12 @@ const VIEW_MODE_STORAGE_KEY = "momentum-etf:miniapp:watchlist-view-mode";
 type NameDraft = { id: string | null; name: string } & ({ kind: "list"; country: string } | { kind: "group" });
 type StockDraft = { kind: "stock" | "reference"; stock: WatchStock; originalGroupId: string | null; groupId: string | null; existing: boolean };
 type Removal = { title: string; description: string; remove: () => Promise<boolean> };
+
+/** 변동 있음만 인라인 등락색을 쓰고, 보합·결측은 CSS 기본 색(리스트 모드에서는 muted)을 따른다. */
+const pctColorStyle = (value: number | null | undefined): CSSProperties | undefined => {
+  const color = signColor(value);
+  return color === "inherit" ? undefined : { color };
+};
 
 /** 새로 만드는 모바일 편집 컨트롤은 목록·그룹·종목에서 같은 모양과 순서를 쓴다. */
 function OrderControls({ label, index, count, onMove, onDelete }: {
@@ -234,14 +240,14 @@ export function MobileWatchlistClient() {
         setFormError(null); setPoolQuery(""); setStockDraft({ kind: reference ? "reference" : "stock", stock: { ...stock }, groupId, originalGroupId: groupId, existing: true });
       }}>{identity}</button>
         : <div className={styles.stockIdentity} title={title}>{identity}</div>}
-      <span className={styles.price}>{quote?.price == null ? "—" : reference
-        ? formatReferencePrice(quote.price, reference.price_unit)
-        : formatCurrencyPrice(quote.price, selected!.country)}{refreshDelay}</span>
-      <span className={styles.change} style={{ color: signColor(change) }}
+      <span className={styles.price}>{quote?.price == null ? "—" : viewMode === "list"
+        ? (reference ? formatReferenceNumber(quote.price, reference.price_unit) : formatPrice(quote.price, selected!.country))
+        : (reference ? formatReferencePrice(quote.price, reference.price_unit) : formatCurrencyPrice(quote.price, selected!.country))}{refreshDelay}</span>
+      <span className={styles.change} style={pctColorStyle(change)}
         title={!reference && quote?.regular_change_pending ? "정규장 등락률 확인 중" : undefined}>
         {viewMode === "cards" && showExtended && !reference ? <small className={styles.cardValueLabel}>정규장</small> : null}{change == null ? "—" : formatSignedPct(change)}{refreshDelay}
       </span>
-      {showExtended && (viewMode === "list" || !reference) ? <span className={styles.change} style={{ color: signColor(quote?.extended_change_pct) }}>
+      {showExtended && (viewMode === "list" || !reference) ? <span className={styles.change} style={pctColorStyle(quote?.extended_change_pct)}>
         {reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(quote?.extended_change_pct)}{refreshDelay}</>}
       </span> : null}
       {viewMode === "cards" && supportsChart(stock) ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
@@ -253,7 +259,7 @@ export function MobileWatchlistClient() {
     </div>
   ); })}</div>;
 
-  return <MobileFrame title="종목" showHeader={false} showMaskToggle={false}>
+  return <MobileFrame title="종목" showHeader={false} showMaskToggle={false} theme={viewMode === "list" ? "dark" : "light"}>
     {saving ? <p role="status" className={styles.notice}>저장 중…</p> : null}
     {loading && !ready ? <p className={styles.notice}>관심목록을 불러오는 중…</p> : null}
     {error ? <p role="alert" className={styles.formError}>{error} {!verified ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
@@ -262,7 +268,7 @@ export function MobileWatchlistClient() {
     {viewError ? <p role="status" className={styles.notice}>{viewError}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
     <fieldset hidden={!ready} disabled={saving || !ready} className={styles.editor}>
-    <div ref={watchlistRef} className={`${styles.watchlist} ${country === "kor" ? styles.korean : ""} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
+    <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editing ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}

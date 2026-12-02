@@ -49,6 +49,7 @@ type Props = {
   title: string;
   showHeader: boolean;
   showMaskToggle: boolean;
+  theme: "light" | "dark";
   /** 기준 시각 — 이 화면 데이터를 받아온 시점. */
   loadedAt?: Date | null;
   onRefresh?: () => void;
@@ -74,6 +75,7 @@ export function MobileFrame({
   title,
   showHeader,
   showMaskToggle,
+  theme,
   loadedAt,
   onRefresh,
   refreshing,
@@ -83,7 +85,7 @@ export function MobileFrame({
   const pathname = usePathname();
 
   return (
-    <div className={`${styles.frame} ${showHeader ? "" : styles.withoutHeader}`}>
+    <div className={`${styles.frame} ${showHeader ? "" : styles.withoutHeader} ${theme === "dark" ? styles.dark : ""}`}>
       {showHeader ? <header className={styles.header}>
         <span className={styles.headerLeft}>
           <span className={styles.headerTitle}>{title}</span>

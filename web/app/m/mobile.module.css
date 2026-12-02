@@ -8,6 +8,22 @@
   min-height: 0;
   overflow: hidden;
   width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* 리스트 모드 전용 다크 테마 — 트레이딩뷰 스타일 순수 블랙 표면. */
+.dark {
+  --bg: #000000;
+  --bg-muted: #12151c;
+  --ink: #e8ecf2;
+  --text-muted: #7c8594;
+  --line: rgba(255, 255, 255, 0.1);
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --up-color: #ff5b5b;
+  --down-color: #4da3ff;
+  color-scheme: dark;
 }
 
 /* 헤더가 없는 종목 화면도 아이폰 상태바 영역은 비워 둔다. */
@@ -46,7 +62,7 @@
   min-height: 40px;
   padding: calc(6px + env(safe-area-inset-top)) 6px 6px;
   background: var(--bg);
-  border-bottom: 1px solid var(--border-color, #e9ecef);
+  border-bottom: 1px solid var(--line);
 }
 
 .headerLeft {
@@ -64,7 +80,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 6px;
-  border-top: 1px solid var(--border-color, #e9ecef);
+  border-top: 1px solid var(--line);
   color: var(--text-muted);
   font-size: var(--fs-sm);
 }
@@ -141,7 +157,7 @@
   gap: 12px;
   width: 100%;
   border: 0;
-  border-bottom: 1px solid var(--border-color, #e9ecef);
+  border-bottom: 1px solid var(--line);
   border-radius: 0;
   padding: 10px 6px;
   text-decoration: none;
@@ -171,7 +187,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 6px 6px 6px 10px;
-  border-left: 2px solid var(--border-color, #e9ecef);
+  border-left: 2px solid var(--line);
 }
 
 .rowMain {
@@ -222,7 +238,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   min-height: 40px;
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
-  border-top: 1px solid var(--border-color, #e9ecef);
+  border-top: 1px solid var(--line);
   background: var(--bg);
 }
 

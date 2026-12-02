@@ -69,6 +69,7 @@ export function MobileDetailsClient() {
       title="상세"
       showHeader={true}
       showMaskToggle={true}
+      theme="light"
       loadedAt={loadedAt}
       onRefresh={() => void load()}
       refreshing={loading}

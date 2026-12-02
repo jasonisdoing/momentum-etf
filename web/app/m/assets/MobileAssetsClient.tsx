@@ -78,6 +78,7 @@ export function MobileAssetsClient() {
       title="자산"
       showHeader={true}
       showMaskToggle={true}
+      theme="light"
       loadedAt={loadedAt}
       onRefresh={() => void load()}
       refreshing={loading}
