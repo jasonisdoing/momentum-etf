@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 import pandas as pd
 
 from core.strategy.scoring import compute_eligibility_mask, compute_trend_frame, hold_eligible, rank_score
@@ -28,6 +30,16 @@ def latest_volatility_pct(close: pd.Series | None) -> float | None:
         return None
     value = daily_volatility_pct(series).iloc[-1]
     return round(float(value), 2) if pd.notna(value) else None
+
+
+def latest_average_daily_move_pct(close: pd.Series | None) -> float | None:
+    """최근 20거래일의 종가 대비 일간 수익률 절댓값 평균(%)."""
+    if close is None:
+        return None
+    window = pd.to_numeric(close, errors="coerce").dropna().tail(ENTRY_VOL_WINDOW + 1)
+    if len(window) <= ENTRY_VOL_WINDOW or not window.map(isfinite).all() or (window <= 0).any():
+        return None
+    return round(float(window.pct_change(fill_method=None).abs().mean() * 100), 2)
 
 
 def entry_signal(

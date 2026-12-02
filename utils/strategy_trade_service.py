@@ -1368,12 +1368,12 @@ def _trade_account_docs() -> list[dict[str, Any]]:
 def _strategy_metrics(
     entries: dict[str, dict[str, Any]], country: str, live_prices: dict[str, float] | None = None
 ) -> dict[str, dict[str, Any]]:
-    """같은 국가 전략들의 고점·MDD·변동성 지표 — 전략 id → {mdd_pct, high_drawdown_pct, volatility_pct, mdd_partial}.
+    """같은 국가 전략들의 고점·MDD·변동성·평균 일간 변동폭을 전략별로 계산한다.
 
     확정 봉(`bar_anchor` 까지, 진행 중인 세션 제외)의 최근 `METRIC_WINDOW_MONTHS`(12개월) MDD 를 종목풀 순위(`single_stock_backtest_stats`)와
     동일한 방식으로 계산한다. 기준 기간보다 짧으면 `mdd_partial` 로 표시하며, 종가가 2개 미만이면 비운다(None).
     """
-    from core.strategy.momentum.signals import latest_volatility_pct
+    from core.strategy.momentum.signals import latest_average_daily_move_pct, latest_volatility_pct
     from core.strategy.scoring import drawdown_from_high_pct
     from utils.cache_utils import load_cached_close_series_bulk_with_fallback
     from utils.data_loader import get_latest_trading_day
@@ -1413,6 +1413,7 @@ def _strategy_metrics(
                 "volatility_pct": latest_volatility_pct(confirmed)
                 if confirmed is not None and not confirmed.empty
                 else None,
+                "average_daily_move_pct": latest_average_daily_move_pct(confirmed),
                 "mdd_partial": mdd_partial,
             }
     return metrics
@@ -1516,6 +1517,7 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
                 "mdd_pct": quotes.get(entry["ticker"], {}).get("mdd_pct"),
                 "high_drawdown_pct": quotes.get(entry["ticker"], {}).get("high_drawdown_pct"),
                 "volatility_pct": quotes.get(entry["ticker"], {}).get("volatility_pct"),
+                "average_daily_move_pct": quotes.get(entry["ticker"], {}).get("average_daily_move_pct"),
                 "mdd_partial": quotes.get(entry["ticker"], {}).get("mdd_partial"),
             }
             for sid, entry in configs

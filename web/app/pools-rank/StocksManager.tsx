@@ -18,6 +18,7 @@ import {
   tradeValueMultColumn,
   maExitGapColumn,
   volatilityColumn,
+  averageDailyMoveColumn,
   PARTIAL_PERIOD_CELL_STYLE,
   marketCapRankColumn,
   prevDayChangeColumn,
@@ -101,6 +102,7 @@ type RankRow = {
   현재가: number | null;
   /** 20일 일간 수익률 표준편차(%) — 모멘텀 진입 문턱 판정과 같은 값. */
   변동성?: number | null;
+  average_daily_move_pct?: number | null;
   /** 20일 평균 거래대금 대비 배수(KRX 확정) — 전략이 판정에 쓰는 값. */
   거래대금: number | null;
   /** 장중 시간 환산 배수(누적 ÷ 장 경과율). 장중에만 값이 있고 괄호로 보여준다. */
@@ -1126,6 +1128,7 @@ export function StocksManager({ onHeaderSummaryChange }: { onHeaderSummaryChange
         : []),
       // 변동성·RSI — MA 이탈 왼쪽. 진입 문턱(배수×변동성) 판정과 붙여 본다.
       volatilityColumn<RankGridRow>({ field: "변동성" }),
+      averageDailyMoveColumn<RankGridRow>(),
       {
         field: "RSI",
         headerName: "RSI",

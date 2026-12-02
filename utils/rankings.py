@@ -829,6 +829,7 @@ def build_ticker_type_rankings(
     metric_elapsed = 0.0
     process_elapsed = 0.0
 
+    from core.strategy.momentum.signals import latest_average_daily_move_pct
     from utils.portfolio_io import load_holding_accounts_by_ticker
 
     holding_accounts = load_holding_accounts_by_ticker()
@@ -867,6 +868,9 @@ def build_ticker_type_rankings(
                 reference_date=selected_as_of_date,
                 monthly_labels=monthly_labels,
             )
+            # 사고팔기 화면과 같이 마감된 거래일까지의 캐시 종가만 쓴다.
+            confirmed = base_close_series.loc[:pool_last_bar] if base_close_series is not None else None
+            price_metrics["average_daily_move_pct"] = latest_average_daily_move_pct(confirmed)
             price_metrics["전거래일(%)"] = previous_day_change_pct(
                 base_close_series, realtime_entry, country_code, prior_shown=prior_day_column
             )

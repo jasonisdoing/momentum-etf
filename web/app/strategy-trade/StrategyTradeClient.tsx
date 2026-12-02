@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { ColDef, GridApi, GridOptions, RowClassParams, RowDragEndEvent } from "ag-grid-community";
 
 import {
+  averageDailyMoveColumn,
   gridRowDragColumn,
   gridSelectionColumn,
   highDrawdownColumn,
@@ -210,6 +211,7 @@ type StrategyConfigRow = {
   high_drawdown_pct: number | null;
   /** 종목풀 순위(`/pools-rank`)와 같은 최근 20일 일간 수익률 표준편차(%). */
   volatility_pct: number | null;
+  average_daily_move_pct: number | null;
   /** MDD 기준 기간(12개월) 미만 여부. */
   mdd_partial: boolean | null;
 };
@@ -652,6 +654,7 @@ type TradeListRow = DraftRow & {
   mdd_pct?: number | null;
   high_drawdown_pct?: number | null;
   volatility_pct?: number | null;
+  average_daily_move_pct?: number | null;
   mdd_partial?: boolean | null;
   roundQuantity?: number | null;
   is_label?: boolean;
@@ -1145,6 +1148,7 @@ function AccountSettingsCard({
         mdd_pct: quote?.mdd_pct,
         high_drawdown_pct: quote?.high_drawdown_pct,
         volatility_pct: quote?.volatility_pct,
+        average_daily_move_pct: quote?.average_daily_move_pct,
         mdd_partial: quote?.mdd_partial,
         currency,
         // 현재가 기준 회차 수량 — 서버 `round_buy_quantity` 와 같은 식(회차 금액 ÷ (현재가 × 환율), 내림).
@@ -1360,6 +1364,7 @@ function AccountSettingsCard({
               }),
             } satisfies ColDef<TradeListRow>,
             volatilityColumn<TradeListRow>(),
+            averageDailyMoveColumn<TradeListRow>(),
           ]
           : []),
         // 회차금액 옆 읽기 전용 — 지금 현재가로 그 금액이 몇 주인지.

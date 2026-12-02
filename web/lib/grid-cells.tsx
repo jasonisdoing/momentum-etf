@@ -428,6 +428,21 @@ export function volatilityColumn<T>(options?: { field?: string }): ColDef<T> {
   };
 }
 
+/** 최근 20거래일의 종가 기준 일간 등락률 크기 평균. */
+export function averageDailyMoveColumn<T extends { average_daily_move_pct?: number | null }>(): ColDef<T> {
+  return {
+    colId: "average_daily_move_pct",
+    valueGetter: ({ data }) => data?.average_daily_move_pct ?? null,
+    headerName: "NEW 변동폭",
+    headerTooltip: "최근 20거래일의 확정 종가로 계산한 일간 등락률의 절댓값 평균(%)",
+    width: 106,
+    minWidth: 92,
+    type: "numericColumn",
+    valueFormatter: ({ value }) => (value == null ? "-" : `${Number(value).toFixed(2)}%`),
+    cellStyle: { color: "var(--text-muted)" },
+  };
+}
+
 /** 시장 ADR 컬럼 — 모멘텀·신고가 백테스트 표 공용. 일간=당일 값, 주간=판정일 값,
  *  월간·연간=기간 최저. 값이 하나도 없으면(레짐 시장 없는 풀) `hide` 로 숨긴다. */
 export function adrColumn<T>(options: {
