@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -93,20 +94,47 @@ def _checked_balance(positions: dict, ticker: str) -> dict:
     return balance
 
 
-def _used_signal(record: dict) -> bool:
+def _account_held_quantity(account: dict[str, Any], ticker: str) -> float:
+    holding = account.get("holdings", {}).get(ticker)
+    return float(holding["quantity"]) if holding else 0.0
+
+
+def _parse_utc(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if isinstance(value, str) and value:
+        parsed = datetime.fromisoformat(value)
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    return None
+
+
+def _used_order(record: dict) -> dict | None:
     if not record.get("thread_ts"):
-        return False
+        return None
     # 체결분이 있거나 당일 주문이 끝났다면 기존 버튼으로 다시 주문하지 않는다.
-    return (
-        _orders().find_one(
-            {
-                "slack.thread_ts": record["thread_ts"],
-                "$or": [{"filled_quantity": {"$gt": 0}}, {"status": {"$in": ["filled", "expired"]}}],
-                "status": {"$nin": list(ACTIVE_STATUSES)},
-            }
-        )
-        is not None
+    return _orders().find_one(
+        {
+            "slack.thread_ts": record["thread_ts"],
+            "$or": [{"filled_quantity": {"$gt": 0}}, {"status": {"$in": ["filled", "expired"]}}],
+            "status": {"$nin": list(ACTIVE_STATUSES)},
+        }
     )
+
+
+def _used_signal(record: dict) -> bool:
+    return _used_order(record) is not None
+
+
+def _is_fill_pending_sync(record: dict, finished: dict, account: dict[str, Any], ticker: str) -> bool:
+    """주문이 체결로 끝났지만 계좌 잔고(`portfolio_master`)에 아직 반영되지 않았는지 확인한다."""
+    if int(finished.get("filled_quantity") or 0) <= 0:
+        return False
+    if "held_quantity" in record:
+        return _account_held_quantity(account, ticker) == float(record["held_quantity"])
+    # held_quantity 기록 이전 신호는 마지막 잔고 갱신 시각과 주문 완료 시각을 비교한다.
+    order_dt = _parse_utc(finished.get("updated_at") or finished.get("created_at"))
+    account_dt = _parse_utc(account.get("updated_at"))
+    return order_dt is not None and (account_dt is None or account_dt < order_dt)
 
 
 def close_mix_signal(request: dict, thread_ts: str) -> None:
@@ -177,16 +205,22 @@ def _withdraw_mix_order_signal(account_id: str, ticker: str, thread_ts: str) -> 
     collection.delete_one(query)
 
 
-def mix_order_signals(account_id: str, groups: list[dict]) -> dict[str, dict[str, str | None]]:
-    """화면(오늘·내일 액션)에 남아 있는 신호의 발송 상태를 조회한다."""
-    actions = {item["key"]: item["side"] for group in groups for item in group["items"]}
+def mix_order_signals(account_id: str, groups: list[dict], account: dict[str, Any]) -> dict[str, dict[str, str | None]]:
+    """화면(오늘·내일 액션)에 남아 있는 신호의 발송·체결 동기화 상태를 조회한다."""
+    actions = {item["key"]: (item["side"], item["ticker"]) for group in groups for item in group["items"]}
     if not actions:
         return {}
     result = {}
     for record in _signals().find({"account_id": account_id, "action_key": {"$in": list(actions)}}):
         key = record["action_key"]
-        if record["side"] == actions[key] and record["state"] != "closed" and not _used_signal(record):
+        side, ticker = actions[key]
+        if record["side"] != side or record["state"] == "closed":
+            continue
+        finished = _used_order(record)
+        if finished is None:
             result[key] = _signal_status(record)
+        elif _is_fill_pending_sync(record, finished, account, ticker):
+            result[key] = {"state": "filled_pending_sync", "withdraw_key": None}
     return result
 
 
@@ -257,6 +291,7 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
             "side": side,
             "state": "sending",
             "name": request["label"],
+            "held_quantity": _account_held_quantity(positions["account"], ticker),
         },
         upsert=True,
     )
@@ -298,9 +333,14 @@ def _send_mix_order_signal(account_id: str, action_key: str, side: str, quantity
             "reraise": True,
         }
     )
+    signal_status = (
+        {"state": "filled_pending_sync", "withdraw_key": None}
+        if placed and placed.get("status") == "filled"
+        else _signal_status({"state": "sent", "thread_ts": thread_ts})
+    )
     return {
         "already_sent": False,
-        "signal": _signal_status({"state": "sent", "thread_ts": thread_ts}),
+        "signal": signal_status,
         "order": placed,
     }
 

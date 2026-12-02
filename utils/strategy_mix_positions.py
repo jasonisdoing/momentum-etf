@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from core.strategy.mix.actions import build_action_groups
@@ -96,12 +96,22 @@ def _load_account_state(account_id: str) -> dict[str, Any]:
         fixed_change = float(master.get("intl_shares_change") or 0)
     except (TypeError, ValueError):
         fixed_change = 0.0
+    raw_updated_at = master.get("updated_at")
+    if isinstance(raw_updated_at, datetime):
+        updated_at = (
+            raw_updated_at.replace(tzinfo=UTC) if raw_updated_at.tzinfo is None else raw_updated_at.astimezone(UTC)
+        ).isoformat()
+    elif isinstance(raw_updated_at, str) and raw_updated_at:
+        updated_at = raw_updated_at
+    else:
+        updated_at = None
     return {
         "account_id": account_id,
         "holdings": holdings,
         "cash_balance": cash,
         "fixed_asset_native": fixed_native,
         "fixed_asset_change_native": fixed_change,
+        "updated_at": updated_at,
     }
 
 

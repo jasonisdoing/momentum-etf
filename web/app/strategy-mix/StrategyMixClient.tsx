@@ -246,7 +246,7 @@ type Positions = {
     >;
   };
   holdings: Holding[];
-  order_signals: Record<string, { state: "sent" | "sending"; withdraw_key: string | null }>;
+  order_signals: Record<string, { state: "sent" | "sending" | "filled_pending_sync"; withdraw_key: string | null }>;
   can_order: boolean;
   /** 이 계좌에 등록된 사고팔기 종목 — 비어 있지 않으면 현금 몫 안의 사고팔기 칸을 보여준다(보유 유무와 무관). */
   trade_tickers: string[];
@@ -376,6 +376,8 @@ function ActionGroupList({ groups, signals, onSelect, onManageSignal }: {
                           title="눌러서 주문·정정·취소·회수"
                           onClick={onManageSignal ? () => onManageSignal(item, withdrawKey) : undefined}
                         />
+                      ) : signal.state === "filled_pending_sync" ? (
+                        <StatusBadge compact color="var(--tblr-azure, #4299e1)">체결 · 동기화 대기</StatusBadge>
                       ) : (
                         <StatusBadge compact color="var(--text-muted)">슬랙 발송 확인 필요</StatusBadge>
                       )}

@@ -146,6 +146,7 @@ class MixOrderTest(TestCase):
         submit_record = submit.call_args.args[0]
         self.assertEqual(submit_record["signal_origin"], mix.SOURCE_MANUAL_ORDER)
         self.assertEqual(submit_record["mix_action_key"], "action")
+        self.assertEqual(stored["held_quantity"], 100.0)
         self.assertNotIn("confirmation_id", stored)
 
     def test_send_precheck_failure_does_not_open_slack_thread(self):
@@ -317,9 +318,44 @@ class MixOrderTest(TestCase):
         self.db.find.return_value = [self.signal]
         with patch.object(mix, "can_withdraw_signal", return_value=False):
             self.assertEqual(
-                mix.mix_order_signals("a1", [self.group]),
+                mix.mix_order_signals("a1", [self.group], self.positions["account"]),
                 {"action": {"state": "sent", "withdraw_key": None}},
             )
+
+    def test_filled_order_shows_pending_sync_until_balance_updates(self):
+        # 1) 체결되었지만 portfolio_master 보유 수량이 주문 전 그대로(100주)면 동기화 대기 상태를 반환한다.
+        self.db.find.return_value = [{**self.signal, "held_quantity": 100.0}]
+        self.orders.find_one.return_value = {
+            "status": "filled",
+            "filled_quantity": 36,
+            "updated_at": "2026-12-02T09:20:00+09:00",
+        }
+        self.assertEqual(
+            mix.mix_order_signals("a1", [self.group], self.positions["account"]),
+            {"action": {"state": "filled_pending_sync", "withdraw_key": None}},
+        )
+
+        # 2) 잔고 동기화로 보유 수량이 바뀌면(부분체결 반영 등) 대기 배지를 내린다.
+        synced_account = {"holdings": {"ETF": {"quantity": 110}}}
+        self.assertEqual(mix.mix_order_signals("a1", [self.group], synced_account), {})
+
+        # 3) held_quantity 기록 이전 신호는 계좌 updated_at 과 주문 완료 시각을 비교한다.
+        self.db.find.return_value = [self.signal]
+        stale_account = {"holdings": {"ETF": {"quantity": 100}}, "updated_at": "2026-12-02T09:10:00+09:00"}
+        self.assertEqual(
+            mix.mix_order_signals("a1", [self.group], stale_account),
+            {"action": {"state": "filled_pending_sync", "withdraw_key": None}},
+        )
+        fresh_account = {"holdings": {"ETF": {"quantity": 100}}, "updated_at": "2026-12-02T09:25:00+09:00"}
+        self.assertEqual(mix.mix_order_signals("a1", [self.group], fresh_account), {})
+
+        # 4) 체결 수량이 0인 만료/취소 주문은 동기화 대기 상태로 보이지 않는다.
+        self.orders.find_one.return_value = {
+            "status": "expired",
+            "filled_quantity": 0,
+            "updated_at": "2026-12-02T09:20:00+09:00",
+        }
+        self.assertEqual(mix.mix_order_signals("a1", [self.group], stale_account), {})
 
     def test_closed_session_blocks_send_and_previously_sent_order(self):
         with (

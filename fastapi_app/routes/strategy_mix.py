@@ -34,7 +34,9 @@ def get_strategy_mix_positions(
     can_order = can_order_account(positions["account_id"])
     positions["can_order"] = can_order
     positions["order_signals"] = (
-        mix_order_signals(positions["account_id"], positions["actions"]["groups"]) if can_order else {}
+        mix_order_signals(positions["account_id"], positions["actions"]["groups"], positions["account"])
+        if can_order
+        else {}
     )
     return positions
 
