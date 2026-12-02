@@ -4,7 +4,7 @@
   width: 100%; min-width: 0;
 }
 /* 국장은 숫자 컬럼만 필요한 폭으로 두고 남는 공간을 종목명에 배분한다. */
-.korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-sm) * 6.5) calc(var(--fs-sm) * 4.5); }
+.korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 6.5) calc(var(--fs-base) * 4.5); }
 .hasExtended { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
 .toolbar {
   display: flex;
@@ -84,8 +84,8 @@
 .editing .stockRow, .editing .columnHeader { grid-template-columns: var(--quote-columns) 108px; }
 .stockIdentity { display: flex; align-items: baseline; gap: 3px; min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stockIdentity { min-height: 44px; cursor: pointer; }
-.stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 700; }
-.price, .change { text-align: right; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }
+.price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .price { color: var(--text); }
 .groupHeader { display: flex; align-items: center; gap: 2px; min-height: 40px; padding-top: 5px; }
 .groupHeader h2, .renameButton {
@@ -95,7 +95,7 @@ button.stockIdentity { min-height: 44px; cursor: pointer; }
   text-align: left;
   justify-content: flex-start;
   color: var(--text-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
