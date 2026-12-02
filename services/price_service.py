@@ -770,8 +770,9 @@ def get_confirmed_regular_close(country: str, ticker: str) -> tuple[float | None
             import yfinance as yf
 
             from utils.asx_ticker import to_yahoo_symbol
+            from utils.normalization import normalize_exchange_symbol
 
-            yahoo_symbol = to_yahoo_symbol(symbol) if country == "au" else symbol
+            yahoo_symbol = to_yahoo_symbol(symbol) if country == "au" else normalize_exchange_symbol(symbol, suffix="")
             with yfinance_lock():
                 history = yf.Ticker(yahoo_symbol).history(period="1mo", interval="1d")
             closes = history["Close"] if history is not None and "Close" in history else None

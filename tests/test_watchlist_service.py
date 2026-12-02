@@ -110,6 +110,30 @@ class WatchlistAustraliaPoolTest(TestCase):
             with self.assertRaises(ValueError):
                 watchlist_service._validate_lists(duplicate_raw, [])
 
+    def test_confirmed_regular_close_converts_us_dot_ticker_for_yahoo(self):
+        import pandas as pd
+        import yfinance as yf
+
+        from services import price_service
+        from utils import effective_prices
+
+        price_service._CONFIRMED_CLOSE_CACHE.pop(("us", "BRK.B"), None)
+        self.addCleanup(price_service._CONFIRMED_CLOSE_CACHE.pop, ("us", "BRK.B"), None)
+        history = pd.DataFrame(
+            {"Close": [490.0, 500.0]},
+            index=pd.to_datetime(["2026-11-30", "2026-12-01"]),
+        )
+        ticker_client = type("TickerStub", (), {"history": lambda self, **kwargs: history})()
+        with (
+            patch.object(effective_prices, "bar_anchor", return_value=pd.Timestamp("2026-12-01")),
+            patch.object(yf, "Ticker", return_value=ticker_client) as mock_ticker,
+        ):
+            close, change_pct = price_service.get_confirmed_regular_close("us", "BRK.B")
+
+        mock_ticker.assert_called_once_with("BRK-B")
+        self.assertEqual(close, 500.0)
+        self.assertAlmostEqual(change_pct, (500.0 / 490.0 - 1.0) * 100.0)
+
 
 if __name__ == "__main__":
     main()
