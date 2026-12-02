@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from config import WATCHLIST_QUOTE_REFRESH_SECONDS, WATCHLIST_REFERENCE_ITEMS
+from config import WATCHLIST_REFERENCE_ITEMS, watchlist_quote_refresh_seconds
 from fastapi_app.dependencies import require_internal_token
 
 router = APIRouter(prefix="/internal/quotes", tags=["quotes"])
@@ -43,7 +43,7 @@ def get_quotes(
     if not stocks:
         snapshot = {}
     elif profile == "watchlist":
-        snapshot = get_realtime_snapshot_with_max_age(country, stocks, WATCHLIST_QUOTE_REFRESH_SECONDS)
+        snapshot = get_realtime_snapshot_with_max_age(country, stocks, watchlist_quote_refresh_seconds(country))
     else:
         snapshot = get_realtime_snapshot(country, stocks)
     session_changes = quote_session_changes(country, stocks, snapshot) if profile == "watchlist" else None

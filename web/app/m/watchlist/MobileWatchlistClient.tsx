@@ -35,7 +35,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
-  const { lists, changeLists, selectedId, setSelectedId, countryOptions, refreshSeconds, staleSeconds, chartRefreshSeconds, referenceOptions, poolOptions, verified, editorLoading, editorError, loadEditorOptions, loading, ready, saving, error, reload } = useWatchlists();
+  const { lists, changeLists, selectedId, setSelectedId, countryOptions, chartRefreshSeconds, referenceOptions, poolOptions, verified, editorLoading, editorError, loadEditorOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [viewError, setViewError] = useState<string | null>(null);
@@ -64,6 +64,8 @@ export function MobileWatchlistClient() {
 
   const country = selected?.country ?? null;
   const countryOption = countryOptions.find((option) => option.value === country);
+  const refreshSeconds = countryOption?.quote_refresh_seconds ?? null;
+  const staleSeconds = countryOption?.quote_stale_seconds ?? null;
   const listLabel = (list: Watchlist) => {
     const { emoji, text } = splitName(list.name);
     const option = countryOptions.find((item) => item.value === list.country);

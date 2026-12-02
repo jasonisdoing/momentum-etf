@@ -1,7 +1,7 @@
 import { validateStoredWatchlists, type StoredWatchlists } from "./watchlist-storage";
 
 const SNAPSHOT_KEY = "momentum-etf:miniapp:watchlists:v1";
-const nameKey = (country: string) => `momentum-etf:miniapp:names:v1:${country}`;
+const nameKey = (country: string) => `momentum-etf:miniapp:names:v2:${country}`;
 export type StockNames = Record<string, string | null>;
 
 /** 표시용 저장본은 서버의 최신 수정본으로 취급하지 않는다. */

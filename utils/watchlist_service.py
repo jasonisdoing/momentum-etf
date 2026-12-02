@@ -11,8 +11,6 @@ from config import (
     CACHE_TTL_LIVE,
     WATCHLIST_CHART_COUNTRIES,
     WATCHLIST_COUNTRIES,
-    WATCHLIST_QUOTE_REFRESH_SECONDS,
-    WATCHLIST_QUOTE_STALE_SECONDS,
     WATCHLIST_REFERENCE_ITEMS,
 )
 from utils.asx_ticker import ensure_asx_prefix
@@ -66,8 +64,6 @@ def _public(document: dict | None) -> dict:
             for option in WATCHLIST_COUNTRIES
         ],
         "chart_refresh_seconds": CACHE_TTL_LIVE,
-        "quote_stale_seconds": WATCHLIST_QUOTE_STALE_SECONDS,
-        "quote_refresh_seconds": WATCHLIST_QUOTE_REFRESH_SECONDS,
         "reference_options": [
             {**{key: item[key] for key in ("symbol", "name", "price_unit")}, "charts_supported": True}
             for item in WATCHLIST_REFERENCE_ITEMS
@@ -102,8 +98,11 @@ def load_watchlist_names(country: str, tickers: str) -> dict:
 
         return load_watchlist_us_names(",".join(sorted(symbols)))
     if country == "au":
-        pool = _au_pool_map()
-        return {"names": {symbol: pool.get(symbol) for symbol in symbols}}
+        # 호주 탭은 종목명 대신 종목 메모(stock_meta.memo)를 표시한다.
+        from utils.stock_memo_store import get_stock_memos
+
+        memos = get_stock_memos(symbols)
+        return {"names": {symbol: memos.get(symbol) or None for symbol in symbols}}
     from utils.data_loader import resolve_security_name
 
     return {"names": {symbol: resolve_security_name(country, symbol) or None for symbol in symbols}}

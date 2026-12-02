@@ -8,10 +8,11 @@ export type PoolOption = { ticker: string; name: string };
 export type WatchlistCountry = {
   value: string; label: string; emoji: string; input_label: string; placeholder: string;
   show_extended: boolean; charts_supported: boolean; use_pool: boolean;
+  quote_refresh_seconds: number; quote_stale_seconds: number;
 };
 export type StoredWatchlists = {
   lists: Watchlist[]; revision: number; country_options: WatchlistCountry[];
-  chart_refresh_seconds: number; quote_refresh_seconds: number; quote_stale_seconds: number;
+  chart_refresh_seconds: number;
   reference_options: ReferenceItem[];
 };
 type Payload = { lists: Watchlist[]; revision: number } | null;
@@ -20,9 +21,9 @@ export type WatchlistRequest = (method: "GET" | "PUT", payload: Payload) => Prom
 /** 서버 응답과 표시용 스냅샷은 같은 구조 검증을 통과해야 한다. */
 export function validateStoredWatchlists(result: StoredWatchlists): void {
   const validStocks = (rows: unknown) => Array.isArray(rows) && rows.every((stock) => stock && typeof stock.id === "string" && typeof stock.symbol === "string");
-  if (!result || typeof result !== "object" || !Number.isInteger(result.chart_refresh_seconds) || result.chart_refresh_seconds <= 0 || !Number.isInteger(result.quote_stale_seconds) || result.quote_stale_seconds <= 0 || !Array.isArray(result.reference_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || !Array.isArray(result.country_options) || result.country_options.length === 0 || result.country_options.some((option: WatchlistCountry) => !option || typeof option.value !== "string" || typeof option.show_extended !== "boolean" || typeof option.charts_supported !== "boolean" || typeof option.use_pool !== "boolean") || result.lists.some((list: Watchlist) => !list || typeof list.id !== "string" || typeof list.name !== "string" || !validStocks(list.stocks)
+  if (!result || typeof result !== "object" || !Number.isInteger(result.chart_refresh_seconds) || result.chart_refresh_seconds <= 0 || !Array.isArray(result.reference_options) || !Array.isArray(result.lists) || !Number.isInteger(result.revision) || !Array.isArray(result.country_options) || result.country_options.length === 0 || result.country_options.some((option: WatchlistCountry) => !option || typeof option.value !== "string" || typeof option.show_extended !== "boolean" || typeof option.charts_supported !== "boolean" || typeof option.use_pool !== "boolean" || !Number.isInteger(option.quote_refresh_seconds) || option.quote_refresh_seconds <= 0 || !Number.isInteger(option.quote_stale_seconds) || option.quote_stale_seconds <= 0) || result.lists.some((list: Watchlist) => !list || typeof list.id !== "string" || typeof list.name !== "string" || !validStocks(list.stocks)
       || !Array.isArray(list.groups) || list.groups.some((group) => !group || typeof group.id !== "string" || typeof group.name !== "string" || !validStocks(group.stocks))
-      || !result.country_options.some((option: WatchlistCountry) => option.value === list.country)) || !Number.isInteger(result.quote_refresh_seconds) || result.quote_refresh_seconds <= 0) {
+      || !result.country_options.some((option: WatchlistCountry) => option.value === list.country))) {
     throw new Error("관심목록 응답 형식이 올바르지 않습니다.");
   }
 }

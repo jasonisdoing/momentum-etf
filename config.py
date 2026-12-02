@@ -40,6 +40,8 @@ WATCHLIST_COUNTRIES = (
         "input_label": "미국 티커",
         "placeholder": "VOO / QQQ",
         "use_pool": False,
+        "quote_refresh_seconds": 10,
+        "quote_stale_seconds": 30,
     },
     {
         "value": "kor",
@@ -48,6 +50,8 @@ WATCHLIST_COUNTRIES = (
         "input_label": "한국 종목코드",
         "placeholder": "005930 / 0234N0",
         "use_pool": False,
+        "quote_refresh_seconds": 10,
+        "quote_stale_seconds": 30,
     },
     {
         "value": "au",
@@ -56,11 +60,23 @@ WATCHLIST_COUNTRIES = (
         "input_label": "호주 ETF",
         "placeholder": "티커·이름 검색 (예: VAS, ACDC)",
         "use_pool": True,
+        "quote_refresh_seconds": 60,
+        "quote_stale_seconds": 300,
     },
 )
 WATCHLIST_CHART_COUNTRIES = ("us", "kor")
-WATCHLIST_QUOTE_STALE_SECONDS = 30  # 마지막 정상 응답 이후 갱신 지연 표시 기준
-WATCHLIST_QUOTE_REFRESH_SECONDS = 10  # 관심목록을 보고 있는 동안의 공통 시세 신선도
+WATCHLIST_REFERENCE_REFRESH_SECONDS = 10  # 실시간 참고 시세(토스 지수 등) 공통 캐시 신선도(초)
+
+
+def watchlist_quote_refresh_seconds(country: str) -> int:
+    """관심목록 국가별 시세 갱신 주기(초) — 설정에 없는 국가는 즉시 에러를 낸다."""
+    key = str(country or "").strip().lower()
+    for option in WATCHLIST_COUNTRIES:
+        if option["value"] == key:
+            return int(option["quote_refresh_seconds"])
+    raise ValueError(f"지원하지 않는 관심목록 국가입니다: {country}")
+
+
 # 관심목록의 고정 참고 항목 — 저장 검증·시세 조회·화면 선택지를 함께 제공한다.
 # 원천은 시세·차트가 공유한다. 토스 실시간 항목은 지연 표기를 하지 않는다.
 # https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html

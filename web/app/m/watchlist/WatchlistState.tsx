@@ -13,8 +13,6 @@ type WatchlistState = {
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
   countryOptions: WatchlistCountry[];
-  refreshSeconds: number | null;
-  staleSeconds: number | null;
   chartRefreshSeconds: number | null;
   referenceOptions: ReferenceItem[];
   poolOptions: Record<string, PoolOption[]>;
@@ -130,8 +128,7 @@ export function WatchlistProvider({ children }: { children: ReactNode }) {
   }, []);
   return <WatchlistContext.Provider value={{
     lists: data?.lists ?? [], changeLists, selectedId, setSelectedId,
-    countryOptions: data?.country_options ?? [], refreshSeconds: data?.quote_refresh_seconds ?? null,
-    staleSeconds: data?.quote_stale_seconds ?? null, chartRefreshSeconds: data?.chart_refresh_seconds ?? null,
+    countryOptions: data?.country_options ?? [], chartRefreshSeconds: data?.chart_refresh_seconds ?? null,
     referenceOptions: data?.reference_options ?? [], poolOptions, loading, ready: data !== null,
     verified, editorLoading, editorError, loadEditorOptions, saving, error, reload,
   }}>{children}</WatchlistContext.Provider>;

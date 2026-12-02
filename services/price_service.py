@@ -8,7 +8,7 @@ from math import isfinite
 from threading import Lock
 from typing import Any
 
-from config import CACHE_TTL_COMPUTE, CACHE_TTL_LIVE, MARKET_SCHEDULES, WATCHLIST_QUOTE_REFRESH_SECONDS
+from config import CACHE_TTL_COMPUTE, CACHE_TTL_LIVE, MARKET_SCHEDULES, WATCHLIST_REFERENCE_REFRESH_SECONDS
 from utils.data_loader import (
     fetch_au_quoteapi_snapshot,
     fetch_naver_etf_inav_snapshot,
@@ -277,7 +277,7 @@ def get_toss_index_snapshot(codes: Sequence[str]) -> dict[str, dict[str, Any]]:
             if (
                 cached
                 and not cached["is_stale"]
-                and (now - cached["fetched_at"]).total_seconds() < WATCHLIST_QUOTE_REFRESH_SECONDS
+                and (now - cached["fetched_at"]).total_seconds() < WATCHLIST_REFERENCE_REFRESH_SECONDS
             ):
                 result[code] = dict(cached["data"])
                 continue
@@ -295,7 +295,7 @@ def get_toss_index_snapshot(codes: Sequence[str]) -> dict[str, dict[str, Any]]:
             _TICKER_PRICE_CACHE[key] = {
                 "data": row,
                 "fetched_at": now,
-                "expires_at": now + timedelta(seconds=WATCHLIST_QUOTE_REFRESH_SECONDS),
+                "expires_at": now + timedelta(seconds=WATCHLIST_REFERENCE_REFRESH_SECONDS),
                 "is_stale": False,
                 "source": "toss_index",
             }

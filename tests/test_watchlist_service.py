@@ -31,7 +31,10 @@ class WatchlistAustraliaPoolTest(TestCase):
             with self.assertRaises(ValueError):
                 watchlist_service.resolve_watchlist_stock("UNKNOWN", "au")
 
-    def test_public_includes_au_country_pool_options_and_stock_names(self):
+    def test_public_country_intervals_editor_options_and_au_memos(self):
+        import config
+        from services import price_service
+
         document = {
             "revision": 3,
             "lists": [
@@ -44,26 +47,41 @@ class WatchlistAustraliaPoolTest(TestCase):
                 }
             ],
         }
-        with (
-            patch("utils.stock_list_io.get_etfs", return_value=self.POOL_ROWS),
-            patch("services.price_service.quote_session_changes", return_value={"show_extended": False}),
-        ):
+        with patch.object(price_service, "quote_session_changes", return_value={"show_extended": False}):
             result = watchlist_service._public(document)
 
-        au_option = next(opt for opt in result["country_options"] if opt["value"] == "au")
-        self.assertTrue(au_option["use_pool"])
-        self.assertFalse(au_option["show_extended"])
+        self.assertNotIn("quote_refresh_seconds", result)
+        self.assertNotIn("quote_stale_seconds", result)
+        options_by_country = {opt["value"]: opt for opt in result["country_options"]}
+        self.assertEqual(options_by_country["us"]["quote_refresh_seconds"], 10)
+        self.assertEqual(options_by_country["us"]["quote_stale_seconds"], 30)
+        self.assertEqual(options_by_country["kor"]["quote_refresh_seconds"], 10)
+        self.assertEqual(options_by_country["kor"]["quote_stale_seconds"], 30)
+        self.assertTrue(options_by_country["au"]["use_pool"])
+        self.assertFalse(options_by_country["au"]["show_extended"])
+        self.assertEqual(options_by_country["au"]["quote_refresh_seconds"], 60)
+        self.assertEqual(options_by_country["au"]["quote_stale_seconds"], 300)
+
+        self.assertEqual(config.watchlist_quote_refresh_seconds("us"), 10)
+        self.assertEqual(config.watchlist_quote_refresh_seconds("kor"), 10)
+        self.assertEqual(config.watchlist_quote_refresh_seconds("au"), 60)
+        with self.assertRaises(ValueError):
+            config.watchlist_quote_refresh_seconds("jp")
+
+        with patch("utils.stock_list_io.get_etfs", return_value=self.POOL_ROWS):
+            editor = watchlist_service.load_watchlist_editor_options("au")
         self.assertEqual(
-            result["pool_options"]["au"],
+            editor["pool_options"],
             [
                 {"ticker": "ASX:ACDC", "name": "Global X Battery Tech & Lithium ETF"},
                 {"ticker": "ASX:VAS", "name": "Vanguard Australian Shares Index ETF"},
             ],
         )
-        au_list = result["lists"][0]
-        self.assertEqual(au_list["stocks"][0]["name"], "Vanguard Australian Shares Index ETF")
-        self.assertNotIn("name", au_list["stocks"][1])
-        self.assertEqual(au_list["groups"][0]["stocks"][0]["name"], "Global X Battery Tech & Lithium ETF")
+
+        with patch("utils.stock_memo_store.get_stock_memos", return_value={"ASX:VAS": "호주 지수"}) as mock_memos:
+            names_result = watchlist_service.load_watchlist_names("au", "ASX:VAS,ASX:ACDC,AUDKRW")
+        mock_memos.assert_called_once_with({"ASX:VAS", "ASX:ACDC"})
+        self.assertEqual(names_result, {"names": {"ASX:VAS": "호주 지수", "ASX:ACDC": None}})
 
     def test_validate_lists_normalizes_au_tickers_and_blocks_prefix_duplicates(self):
         raw = [
