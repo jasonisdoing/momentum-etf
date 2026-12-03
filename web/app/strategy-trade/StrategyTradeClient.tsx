@@ -1410,6 +1410,23 @@ function AccountSettingsCard({
                 backgroundColor: data?.heldFull ? "color-mix(in srgb, var(--tblr-red, #d63939) 15%, transparent)" : "transparent",
               }),
             } satisfies ColDef<TradeListRow>,
+            {
+              colId: "roundStatus",
+              headerName: "상태",
+              headerTooltip: "아래 회차 표의 상태 — 상태가 있는 회차만 회차 번호와 함께 보인다",
+              // `2호 도달 매수슬랙 매수주문`(--fs-sm 뱃지)이 들어가는 폭 — 칸 좌우 여백을 6px 로 줄였다.
+              // 넘치면 옆 칸을 덮지 않고 잘라낸다.
+              width: 185,
+              sortable: false,
+              cellStyle: { overflow: "hidden", paddingLeft: 6, paddingRight: 6 },
+              cellRenderer: ({ data }: { data?: TradeListRow }) => (
+                <span style={{ display: "inline-flex", gap: 6, alignItems: "center", whiteSpace: "nowrap", fontSize: "var(--fs-sm)" }}>
+                  {(data?.statusRounds ?? []).map((row) => (
+                    <RoundStatus key={row.round} row={row} compact showRound={true} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
+                  ))}
+                </span>
+              ),
+            } satisfies ColDef<TradeListRow>,
             averageDailyMoveColumn<TradeListRow>(),
           ]
           : []),
@@ -1426,23 +1443,6 @@ function AccountSettingsCard({
           : []),
       ];
     }),
-    {
-      colId: "roundStatus",
-      headerName: "상태",
-      headerTooltip: "아래 회차 표의 상태 — 상태가 있는 회차만 회차 번호와 함께 보인다",
-      // `2호 도달 매수슬랙 매수주문`(--fs-sm 뱃지)이 들어가는 폭 — 칸 좌우 여백을 6px 로 줄였다.
-      // 넘치면 옆 칸을 덮지 않고 잘라낸다.
-      width: 185,
-      sortable: false,
-      cellStyle: { overflow: "hidden", paddingLeft: 6, paddingRight: 6 },
-      cellRenderer: ({ data }: { data?: TradeListRow }) => (
-        <span style={{ display: "inline-flex", gap: 6, alignItems: "center", whiteSpace: "nowrap", fontSize: "var(--fs-sm)" }}>
-          {(data?.statusRounds ?? []).map((row) => (
-            <RoundStatus key={row.round} row={row} compact showRound={true} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
-          ))}
-        </span>
-      ),
-    } satisfies ColDef<TradeListRow>,
     { ...quantity, headerName: "보유수량", width: 88 },
     tradeWeightColumn,
     returnPct, valuation, pnl,
