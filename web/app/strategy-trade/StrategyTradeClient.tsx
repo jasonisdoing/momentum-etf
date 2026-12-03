@@ -240,11 +240,13 @@ type View = {
   strategies: Array<StrategyView | FailedStrategy>;
   /** 종목 메모(티커 → 메모) — 메모가 없는 종목은 빠진다. */
   memos: Record<string, string>;
-  /** 오늘 API 주문 한도와 사용량(금액은 원화, 순매수) — 계좌가 없으면 null. 한도를 비운 칸은 null. */
+  /** 오늘 API 주문 한도와 사용량(건수·금액 모두 순매수) — 계좌가 없으면 null. 한도를 비운 칸은 null. */
   order_limit: {
     enabled: boolean;
     max_count: number | null;
     used_count: number;
+    total_count: number;
+    max_total_count: number | null;
     max_amount: number | null;
     used_amount: number;
   } | null;
@@ -311,7 +313,7 @@ function AccountStatusSummary({
       {/* 1행: 오늘 주문 한도 / 오늘 실현손익 / 오늘 합계 손익 */}
       <div
         style={cellStyle}
-        title="계좌 설정의 하루 API 주문 건수·금액 한도 — 금액은 오늘 순매수(매수 − 매도)를 원화로 센다."
+        title="계좌 설정의 하루 API 주문 건수·금액 한도 — 건수·금액 모두 오늘 순매수(매수 − 매도, 음수 가능)로 센다."
       >
         <span style={labelStyle}>오늘 주문 한도</span>
         {limit ? (
@@ -360,7 +362,10 @@ function AccountStatusSummary({
         <b>{otherValuationKrw != null ? formatCurrencyPrice(otherValuationKrw, "KRW") : "-"}</b>
       </div>
       <div style={{ gridColumn: "1 / -1", color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
-        1호 매수는 회차 금액의 2배를 사용합니다.
+        1호 매수는 회차 금액의 2배를 사용합니다.{" "}
+        {limit?.max_total_count != null
+          ? `· 폭주 방지용 일일 총 주문 상한은 ${limit.max_total_count}건(매수+매도, 현재 ${limit.total_count}건)입니다.`
+          : "· 폭주 방지용 일일 총 주문 상한(건수 한도의 4배, 매수+매도)이 별도로 적용됩니다."}
       </div>
     </div>
   );

@@ -73,7 +73,7 @@ def _require_live_account(account_id: str) -> str:
     env = account_env(account_id)
     if env != "live":
         raise BrokerApiError("합성 주문은 운영 계좌에서만 사용할 수 있습니다.")
-    _require_order_allowed(account_id, env, 0, 1)
+    _require_order_allowed(account_id, env, 0, 0, 1)
     return env
 
 
@@ -380,7 +380,8 @@ def _prepare_mix_order(
     amount = price * quantity
     if side == "buy" and amount > balance["cash"]:
         raise BrokerApiError("증권사 조회 예수금으로 이 매수 수량을 주문할 수 없습니다.")
-    _require_order_allowed(account_id, env, amount if side == "buy" else -amount, 1)
+    sign = 1 if side == "buy" else -1
+    _require_order_allowed(account_id, env, sign * amount, sign, 1)
     return {
         "env": env,
         "account_id": account_id,

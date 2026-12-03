@@ -507,7 +507,7 @@ class ManualOrdersTest(TestCase):
             first.start()
             try:
                 self.assertTrue(entered.wait(5))
-                with self.assertRaisesRegex(BrokerApiError, "주문 건수 한도"):
+                with self.assertRaisesRegex(BrokerApiError, "순매수 건수 한도"):
                     orders.submit_order_record({**base, "ticker": "ETF2"}, "buy", 100)
                 self.assertEqual(broker.call_count, 1)
             finally:
@@ -545,10 +545,63 @@ class ManualOrdersTest(TestCase):
             patch.object(orders, "account_country", return_value="kor"),
             patch.object(orders, "krw_rate", return_value=1),
         ):
-            self.assertEqual(orders.order_limit_usage("a1")["used_amount"], -300)
-            orders._require_order_allowed("a1", "live", 1300, 1)
+            usage = orders.order_limit_usage("a1")
+            self.assertEqual(usage["used_amount"], -300)
+            self.assertEqual(usage["used_count"], -1)
+            self.assertEqual(usage["total_count"], 1)
+            self.assertEqual(usage["max_total_count"], 20)
+            orders._require_order_allowed("a1", "live", 1300, 1, 1)
             with self.assertRaisesRegex(Exception, "주문 금액 한도"):
-                orders._require_order_allowed("a1", "live", 1301, 1)
+                orders._require_order_allowed("a1", "live", 1301, 1, 1)
+
+            # 순매수 건수 한도(5건)에 닿으면 매수는 막히고 매도(-1)는 허용된다.
+            now_iso = orders._now().isoformat()
+            self.orders.docs.extend(
+                {
+                    "_id": f"b{i}",
+                    "account_id": "a1",
+                    "side": "buy",
+                    "price": 10,
+                    "quantity": 1,
+                    "status": "filled",
+                    "created_at": now_iso,
+                }
+                for i in range(6)
+            )
+            self.assertEqual(orders.order_limit_usage("a1")["used_count"], 5)
+            with self.assertRaisesRegex(Exception, "순매수 건수 한도"):
+                orders._require_order_allowed("a1", "live", 10, 1, 1)
+            orders._require_order_allowed("a1", "live", -10, -1, 1)
+
+            # 매수+매도 총 건수가 일일 총 주문 상한(max_count × 4 = 20)에 닿으면 순매수가 0이어도 막힌다.
+            self.orders.docs.clear()
+            for i in range(10):
+                self.orders.docs.append(
+                    {
+                        "_id": f"pair-b{i}",
+                        "account_id": "a1",
+                        "side": "buy",
+                        "price": 10,
+                        "quantity": 1,
+                        "status": "filled",
+                        "created_at": now_iso,
+                    }
+                )
+                self.orders.docs.append(
+                    {
+                        "_id": f"pair-s{i}",
+                        "account_id": "a1",
+                        "side": "sell",
+                        "price": 10,
+                        "quantity": 1,
+                        "status": "filled",
+                        "created_at": now_iso,
+                    }
+                )
+            self.assertEqual(orders.order_limit_usage("a1")["used_count"], 0)
+            self.assertEqual(orders.order_limit_usage("a1")["total_count"], 20)
+            with self.assertRaisesRegex(Exception, "총 주문 건수 상한"):
+                orders._require_order_allowed("a1", "live", -10, -1, 1)
 
     def test_live_reservation_renews_and_is_not_stolen_after_created_at_is_old(self):
         from datetime import UTC, timedelta

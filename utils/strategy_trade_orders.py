@@ -220,8 +220,20 @@ def _today_api_orders(account_id: str) -> list[dict[str, Any]]:
     )
 
 
+DAILY_TOTAL_ORDER_CAP_MULTIPLIER = 4
+
+
 def _net_buy_amount(orders: list[dict[str, Any]]) -> int | float:
     return sum(record["price"] * record["quantity"] * (1 if record["side"] == "buy" else -1) for record in orders)
+
+
+def _net_buy_count(orders: list[dict[str, Any]]) -> int:
+    """주문들의 순매수 건수(매수 − 매도, 순매도면 음수)."""
+    return sum(1 if record["side"] == "buy" else -1 for record in orders)
+
+
+def _daily_total_order_cap(max_count: int | None) -> int | None:
+    return max_count * DAILY_TOTAL_ORDER_CAP_MULTIPLIER if max_count else None
 
 
 def _net_buy_krw(account_id: str, orders: list[dict[str, Any]]) -> int:
@@ -235,35 +247,46 @@ def _net_buy_krw(account_id: str, orders: list[dict[str, Any]]) -> int:
 def order_limit_usage(account_id: str) -> dict[str, Any]:
     """오늘 API 주문 한도와 사용량(화면 표시용) — 주문 직전 검사(`_require_order_allowed`)와 같은 계산이다.
 
-    한도를 비워 두면 None 이다(그 계좌는 주문이 막힌다). 금액은 원화다.
+    한도를 비워 두면 None 이다(그 계좌는 주문이 막힌다). 건수·금액 모두 순매수(매수 − 매도) 기준이다.
     """
     doc = next(doc for doc in load_account_docs() if doc["account_id"] == account_id)
     used = _today_api_orders(account_id)
+    max_count = doc.get("api_order_max_count")
     return {
         "enabled": bool(doc.get("api_order_enabled")),
-        "max_count": doc.get("api_order_max_count"),
-        "used_count": len(used),
+        "max_count": max_count,
+        "used_count": _net_buy_count(used),
+        "total_count": len(used),
+        "max_total_count": _daily_total_order_cap(max_count),
         "max_amount": doc.get("api_order_max_amount"),
         "used_amount": _net_buy_krw(account_id, used),
     }
 
 
-def _require_order_allowed(account_id: str, env: str, amount: int, count: int) -> None:
-    """운영 계좌의 주문 안전 장치 — 계좌의 API 주문 스위치와 하루 주문 건수·금액 한도. 모의 계좌는 막지 않는다.
+def _require_order_allowed(account_id: str, env: str, amount: int | float, net_count: int, total_count: int) -> None:
+    """운영 계좌의 주문 안전 장치 — 계좌의 API 주문 스위치와 하루 순매수 건수·금액 한도 및 총 주문 상한. 모의 계좌는 막지 않는다.
 
-    ``count`` 는 이번에 낼 주문 건수(매도 후 재매수는 2건), ``amount`` 는 이번 주문의 순금액(종목 통화)이다 — 매수는 +, 매도는 −.
-    금액 한도는 원화로 입력하며, 오늘 API 로 낸 주문의 순매수(매수 − 매도, 순매도면 음수)를 원화로 환산해 비교한다.
-    매도는 한도를 쓰지 않고 오히려 되돌려 준다.
+    ``net_count`` 는 이번 주문의 순매수 건수(매수 +1, 매도 -1, 매도 후 재매수 0),
+    ``total_count`` 는 이번 주문의 총 API 건수(단건 1, 매도 후 재매수 2),
+    ``amount`` 는 이번 주문의 순금액(종목 통화)이다 — 매수는 +, 매도는 −.
+    매도는 순매수 한도를 쓰지 않고 오히려 되돌려 주되, 폭주 방지용 일일 총 건수 상한(설정의 4배)만 적용한다.
     """
     rate = _order_limit_rate(account_id, env, amount)
-    _check_order_allowed(account_id, env, amount, count, rate)
+    _check_order_allowed(account_id, env, amount, net_count, rate, total_count)
 
 
 def _order_limit_rate(account_id: str, env: str, amount: int | float) -> float | None:
     return krw_rate(account_country(account_id)) if env != ACCOUNT_ENV_MOCK and amount > 0 else None
 
 
-def _check_order_allowed(account_id: str, env: str, amount: int | float, count: int, rate: float | None) -> None:
+def _check_order_allowed(
+    account_id: str,
+    env: str,
+    amount: int | float,
+    net_count: int,
+    rate: float | None,
+    total_count: int,
+) -> None:
     """조회한 환율로 최신 계좌 설정·주문 기록을 검사한다. 외부 API는 호출하지 않는다."""
     if env == ACCOUNT_ENV_MOCK:
         return
@@ -276,8 +299,14 @@ def _check_order_allowed(account_id: str, env: str, amount: int | float, count: 
     if not max_count or not max_amount:
         raise BrokerApiError(f"'{doc['account_id']}' 계좌의 하루 주문 건수·금액 한도가 설정돼 있지 않습니다.")
     used = _today_api_orders(account_id)
-    if len(used) + count > max_count:
-        raise BrokerApiError(f"오늘 주문 건수 한도({max_count}건)를 넘습니다 — 이미 {len(used)}건입니다.")
+    max_total_count = _daily_total_order_cap(max_count)
+    if max_total_count is not None and len(used) + total_count > max_total_count:
+        raise BrokerApiError(
+            f"오늘 총 주문 건수 상한({max_total_count}건, 매수+매도)을 넘습니다 — 이미 {len(used)}건입니다."
+        )
+    used_net_count = _net_buy_count(used)
+    if net_count > 0 and used_net_count + net_count > max_count:
+        raise BrokerApiError(f"오늘 순매수 건수 한도({max_count}건)를 넘습니다 — 순매수 이미 {used_net_count}건입니다.")
     # 순매도 주문은 금액 한도를 넘길 수 없다 — 한도를 낮춘 뒤에도 매도는 나가야 한다(환율도 필요 없다).
     if amount <= 0:
         return
@@ -487,7 +516,7 @@ def place_order(
         order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=True)
         _require_no_duplicate(account_id, strategy_id, side)
         sign = 1 if side == "buy" else -1
-        _require_order_allowed(account_id, env, sign * order["price"] * order["quantity"], 1)
+        _require_order_allowed(account_id, env, sign * order["price"] * order["quantity"], sign, 1)
         base = _record_base(env, account_id, pool, strategy_id, round_no, order, slack)
     return {**submit_order_record(base, side, order["price"]), "signal_price": order["signal_price"]}
 
@@ -506,7 +535,7 @@ def place_swap(account_id: str, pool: str, strategy_id: str, round_no: int, slac
         _require_no_duplicate(account_id, strategy_id, "sell")
         _require_no_duplicate(account_id, strategy_id, "buy")
         amount = order["buy_price"] * order["buy_quantity"] - order["sell_price"] * order["sell_quantity"]
-        _require_order_allowed(account_id, env, amount, 2)
+        _require_order_allowed(account_id, env, amount, 0, 2)
         base = _record_base(
             env, account_id, pool, strategy_id, round_no, {**order, "quantity": order["sell_quantity"]}, slack
         )
@@ -593,11 +622,12 @@ def submit_order_record(base: dict[str, Any], side: str, price: int | float) -> 
         "slack_notified": False,
     }
     orders = _orders()
-    amount = price * base["quantity"] * (1 if side == "buy" else -1)
+    sign = 1 if side == "buy" else -1
+    amount = price * base["quantity"] * sign
     rate = _order_limit_rate(base["account_id"], base["env"], amount)
     # 다른 종목의 주문도 이 기록을 한도 사용량으로 보게 만든 뒤 외부 API를 호출한다.
     with order_limit_lock(base["account_id"]):
-        _check_order_allowed(base["account_id"], base["env"], amount, 1, rate)
+        _check_order_allowed(base["account_id"], base["env"], amount, sign, rate, 1)
         inserted = orders.insert_one(doc)
     logger.info(
         "[BROKER-ORDER] stage=submission outcome=started account=%s ticker=%s side=%s record_id=%s",
