@@ -2,6 +2,13 @@
 
 /* 미니앱은 본문만 스크롤하고 하단 메뉴는 레이아웃 안에서 항상 자리를 차지한다. */
 .frame {
+  --bg: #ffffff;
+  --bg-muted: #f6f8fb;
+  --ink: #182433;
+  --line: #e6e8ec;
+  --up-color: #d64545;
+  --down-color: #2f6fd0;
+  color-scheme: light;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -12,7 +19,7 @@
   color: var(--ink);
 }
 
-/* 리스트 모드 전용 다크 테마 — 트레이딩뷰 스타일 순수 블랙 표면. */
+/* 어두운 모드에서는 검은 표면을 쓰고 등락색은 같은 방향으로 유지한다. */
 .dark {
   --bg: #000000;
   --bg-muted: #12151c;

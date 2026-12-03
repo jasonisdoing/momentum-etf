@@ -66,7 +66,8 @@
 }
 .iconButton { min-width: 36px; padding: 4px; }
 .editButton { color: var(--accent); font-weight: 700; }
-.actions { display: flex; align-items: center; gap: 6px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.themeField { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--fs-sm); }
 .actions button { color: var(--accent); }
 .count { margin-left: auto; color: var(--text-muted); font-size: var(--fs-sm); }
 .editor { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -147,15 +148,14 @@ button.stockIdentity { min-height: 44px; cursor: pointer; }
 .cardChart small, .cardChart > span { color: var(--text-muted); font-size: var(--fs-sm); }
 .stockCard .orderControls { grid-column: 1 / -1; justify-content: flex-end; }
 
-/* 리스트 모드 전용 — 트레이딩뷰 스타일 다크 UI·시각 위계(카드 모드에는 적용하지 않음). */
+/* 리스트 모드에서 숫자와 종목 이름의 배치를 맞춘다. */
 .listMode { --quote-columns: minmax(0, 1fr) minmax(74px, 0.9fr) minmax(72px, 0.85fr); }
 .listMode.hasExtended { --quote-columns: minmax(0, 1fr) minmax(72px, 0.9fr) minmax(68px, 0.85fr) minmax(68px, 0.85fr); }
 .listMode.korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 5.2) calc(var(--fs-base) * 4.8); }
-.listMode .listChip { background: #12151c; border-color: rgba(255, 255, 255, 0.14); color: #cbd2dc; }
-.listMode .listChip[aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+.listMode .listChip:not([aria-pressed="true"]) { background: var(--bg-muted); color: var(--text-muted); }
 .listMode .viewSelect { background: var(--bg-muted); color: var(--ink); border-color: var(--line); }
 .listMode .columnHeader { min-height: 30px; padding: 6px 4px; font-size: var(--fs-sm); font-weight: 500; color: var(--text-muted); border-bottom: 1px solid var(--line); }
-.listMode .stockRow { min-height: 42px; padding: 8px 4px; gap: 6px; line-height: 1.25; border-bottom: 1px solid rgba(255, 255, 255, 0.08); -webkit-tap-highlight-color: transparent; }
+.listMode .stockRow { min-height: 42px; padding: 8px 4px; gap: 6px; line-height: 1.25; -webkit-tap-highlight-color: transparent; }
 .listMode .stockIdentity strong { font-size: var(--fs-base); font-weight: 600; letter-spacing: 0.01em; color: var(--ink); }
 .listMode .price { font-size: var(--fs-base); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--ink); }
 .listMode .change { font-size: var(--fs-base); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--text-muted); }

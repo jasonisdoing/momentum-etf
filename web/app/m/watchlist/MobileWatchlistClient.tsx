@@ -14,6 +14,7 @@ import { useWatchlistCardData } from "./useWatchlistCardData";
 import { useWatchlistQuotes } from "./useWatchlistQuotes";
 import { PwaInstallButton } from "../PwaInstallButton";
 import { MobileFrame } from "../MobileFrame";
+import { MobileThemeSelect, useMobileTheme } from "../MobileTheme";
 import { moveItem, updateStocks, useWatchlists, type Watchlist, type WatchStock } from "./WatchlistState";
 import styles from "./watchlist.module.css";
 
@@ -42,6 +43,7 @@ function OrderControls({ label, index, count, onMove, onDelete }: {
 }
 
 export function MobileWatchlistClient() {
+  const { error: themeError } = useMobileTheme();
   const { lists, marketCapTabs, marketCapCacheSeconds, changeLists, selectedId, setSelectedId, countryOptions, chartRefreshSeconds, referenceOptions, poolOptions, verified, editorLoading, editorError, loadEditorOptions, loading, ready, saving, error, reload } = useWatchlists();
   const [editing, setEditing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -267,7 +269,7 @@ export function MobileWatchlistClient() {
     </div>
   ); })}</div>;
 
-  return <MobileFrame title="종목" showHeader={false} showMaskToggle={false} theme={viewMode === "list" ? "dark" : "light"}>
+  return <MobileFrame title="종목" showHeader={false} showMaskToggle={false}>
     {saving ? <p role="status" className={styles.notice}>저장 중…</p> : null}
     {loading && !ready ? <p className={styles.notice}>관심목록을 불러오는 중…</p> : null}
     {error ? <p role="alert" className={styles.formError}>{error} {!verified ? <button type="button" onClick={() => void reload()}>다시 시도</button> : null}</p> : null}
@@ -275,6 +277,7 @@ export function MobileWatchlistClient() {
     {isFixedList && marketCap.error ? <p role="status" className={styles.notice}>{marketCap.error}</p> : null}
     {viewMode === "cards" && cardData.storageError ? <p role="status" className={styles.notice}>{cardData.storageError}</p> : null}
     {viewError ? <p role="status" className={styles.notice}>{viewError}</p> : null}
+    {themeError ? <p role="status" className={styles.notice}>{themeError}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
     <fieldset hidden={!ready} disabled={saving || !ready} className={styles.editor}>
     <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editingList ? styles.editing : ""} ${showExtended ? styles.hasExtended : ""}`}>
@@ -299,6 +302,7 @@ export function MobileWatchlistClient() {
           <select className={styles.viewSelect} aria-label="종목 표시 모드" value={viewMode} onChange={(event) => changeViewMode(event.target.value)}>
             <option value="list">목록</option><option value="cards">카드</option>
           </select>
+          <label className={styles.themeField}>테마 <MobileThemeSelect className={styles.viewSelect} /></label>
           <button type="button" className={styles.iconButton} aria-label="관심목록 추가" onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: null, name: "", country: "" }); }}><IconPlus size={21} /></button>
         </div>
         {isFixedList ? <p className={styles.notice}>시총 상위 고정 목록은 편집할 수 없습니다.</p> : null}

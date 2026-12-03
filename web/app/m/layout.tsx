@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { MiniAppUpdateGate } from "./MiniAppUpdateGate";
 import { MobileMaskProvider } from "./MobileFrame";
+import { MobileThemeProvider } from "./MobileTheme";
 import { WatchlistProvider } from "./watchlist/WatchlistState";
 
 export const metadata: Metadata = {
@@ -13,5 +14,5 @@ export const metadata: Metadata = {
 
 /** `/m` 하위 공통 — 금액 가림 상태를 화면 이동 사이에 유지한다(앱을 다시 열면 초기화). */
 export default function MobileLayout({ children }: { children: ReactNode }) {
-  return <MobileMaskProvider><WatchlistProvider>{children}</WatchlistProvider><MiniAppUpdateGate /></MobileMaskProvider>;
+  return <MobileThemeProvider><MobileMaskProvider><WatchlistProvider>{children}</WatchlistProvider><MiniAppUpdateGate /></MobileMaskProvider></MobileThemeProvider>;
 }

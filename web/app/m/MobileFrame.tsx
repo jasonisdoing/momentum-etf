@@ -6,6 +6,7 @@ import { IconChartLine, IconWallet, IconListDetails } from "@tabler/icons-react"
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import styles from "./mobile.module.css";
+import { useMobileTheme } from "./MobileTheme";
 
 /** 금액 가림 — `/m` 화면들이 공유하는 상태. 저장값이 없으면 **가림**으로 시작한다.
  *  데스크톱 전역 설정(`jason-invest-hide-money`)과는 키를 나눈다 — 폰은 남이 볼 수 있어
@@ -49,7 +50,6 @@ type Props = {
   title: string;
   showHeader: boolean;
   showMaskToggle: boolean;
-  theme: "light" | "dark";
   /** 기준 시각 — 이 화면 데이터를 받아온 시점. */
   loadedAt?: Date | null;
   onRefresh?: () => void;
@@ -75,17 +75,18 @@ export function MobileFrame({
   title,
   showHeader,
   showMaskToggle,
-  theme,
   loadedAt,
   onRefresh,
   refreshing,
   children,
 }: Props) {
   const { hidden, toggle } = useContext(MobileMaskContext);
+  const { resolvedTheme } = useMobileTheme();
   const pathname = usePathname();
 
   return (
-    <div className={`${styles.frame} ${showHeader ? "" : styles.withoutHeader} ${theme === "dark" ? styles.dark : ""}`}>
+    <div data-bs-theme={resolvedTheme}
+      className={`${styles.frame} ${showHeader ? "" : styles.withoutHeader} ${resolvedTheme === "dark" ? styles.dark : ""}`}>
       {showHeader ? <header className={styles.header}>
         <span className={styles.headerLeft}>
           <span className={styles.headerTitle}>{title}</span>
