@@ -534,16 +534,30 @@ class ManualOrdersTest(TestCase):
         self.assertEqual(len(self.orders.docs), 1)
 
     def test_order_limit_usage_keeps_negative_net_sell_and_allows_offsetting_buy(self):
-        self.orders.docs.append(
-            {
-                "_id": "s1",
-                "account_id": "a1",
-                "side": "sell",
-                "price": 300,
-                "quantity": 1,
-                "status": "filled",
-                "created_at": orders._now().isoformat(),
-            }
+        self.orders.docs.extend(
+            [
+                {
+                    "_id": "s1",
+                    "account_id": "a1",
+                    "strategy_id": "s1",
+                    "side": "sell",
+                    "price": 300,
+                    "quantity": 1,
+                    "status": "filled",
+                    "created_at": orders._now().isoformat(),
+                },
+                # 합성('mix') 주문은 사고팔기 일일 건수·금액 한도 집계에서 제외된다.
+                {
+                    "_id": "mix1",
+                    "account_id": "a1",
+                    "strategy_id": "mix",
+                    "side": "buy",
+                    "price": 999999,
+                    "quantity": 10,
+                    "status": "filled",
+                    "created_at": orders._now().isoformat(),
+                },
+            ]
         )
         with (
             patch.object(

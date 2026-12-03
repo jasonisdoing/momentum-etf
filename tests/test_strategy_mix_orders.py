@@ -53,6 +53,7 @@ class MixOrderTest(TestCase):
         self.orders = Mock()
         self.orders.find_one.return_value = None
         self.balance = {"holdings": [{"ticker": "ETF", "quantity": 100}], "cash": 50000}
+        self._real_require_api_order_enabled = order_store.require_api_order_enabled
         patches = [
             patch(
                 "utils.db_manager.get_db_connection", side_effect=AssertionError("테스트에서는 DB 연결을 열지 않는다.")
@@ -69,9 +70,9 @@ class MixOrderTest(TestCase):
             patch.object(mix, "mix_positions", return_value=self.positions),
             patch.object(mix, "account_env", return_value="live"),
             patch.object(slack, "account_env", return_value="live"),
-            patch.object(mix, "_require_order_allowed"),
+            patch.object(mix, "require_api_order_enabled"),
             patch.object(order_store, "order_limit_lock", return_value=nullcontext()),
-            patch.object(order_store, "_check_order_allowed"),
+            patch.object(order_store, "require_api_order_enabled"),
             patch.object(mix, "account_country", return_value="kor"),
             patch.object(order_store, "is_instrument_trading_time", return_value=True),
             patch.object(order_store, "_order_venue", return_value="KRX"),
@@ -454,6 +455,57 @@ class MixOrderTest(TestCase):
         self.db.update_one.assert_not_called()
         submit.assert_not_called()
 
+    def test_mix_ignores_daily_trade_limits_and_checks_only_order_enabled_switch(self):
+        with (
+            patch.object(mix, "require_api_order_enabled", side_effect=self._real_require_api_order_enabled),
+            patch.object(order_store, "require_api_order_enabled", side_effect=self._real_require_api_order_enabled),
+            patch.object(order_store, "_today_api_orders", side_effect=AssertionError("일일 한도 조회 금지")),
+            patch.object(order_store, "load_account_docs") as docs,
+            patch.object(order_store, "_orders") as orders_col,
+            patch.object(
+                order_store,
+                "place_limit_order",
+                return_value={"order_no": "1", "message": "접수", "status": "pending", "filled_quantity": 0},
+            ),
+            patch.object(order_store, "serialize_order", side_effect=lambda row: row),
+        ):
+            # 일일 건수·금액 한도가 비어 있어도 주문허용 스위치가 켜져 있으면 합성 사전검사·제출이 통과한다.
+            docs.return_value = [
+                {
+                    "account_id": "a1",
+                    "api_order_enabled": True,
+                    "api_order_max_count": None,
+                    "api_order_max_amount": None,
+                }
+            ]
+            orders_col.return_value = Mock(insert_one=Mock(return_value=SimpleNamespace(inserted_id="rec-1")))
+            prepared = mix.resolve_mix_order(self.request, "root")
+            self.assertEqual(prepared["quantity"], 36)
+            order_store.submit_order_record(
+                {
+                    "env": "live",
+                    "account_id": "a1",
+                    "pool": "mix",
+                    "strategy_id": "mix",
+                    "round": None,
+                    "mix_action_key": "action",
+                    "ticker": "ETF",
+                    "strategy_label": "종목",
+                    "country": "kor",
+                    "instrument_kind": "etf",
+                    "quantity": 36,
+                    "venue": "KRX",
+                    "slack": {"channel": "test", "thread_ts": "root", "message_ts": "reply"},
+                },
+                "buy",
+                100,
+            )
+
+            # 반대로 주문허용 스위치가 꺼져 있으면 합성은 차단된다.
+            docs.return_value = [{"account_id": "a1", "api_order_enabled": False}]
+            with self.assertRaisesRegex(BrokerApiError, "주문 허용"):
+                mix.resolve_mix_order(self.request, "root")
+
     def test_sell_uses_common_submission_and_cancel_controls(self):
         self.request["side"] = self.signal["side"] = self.item["side"] = "sell"
         terms = {"quantity": 36, "price": 100, "venue": "KRX"}
@@ -562,6 +614,7 @@ class OverseasOrderStateTest(TestCase):
         self.store = Mock()
         self.store.find_one.return_value = None
         self.store.find.return_value = []
+        self._real_require_api_order_enabled = order_store.require_api_order_enabled
         patches = [
             patch.object(
                 broker, "_account_doc", return_value={"country_code": "us", "broker_api": {"provider": "MERITZ"}}

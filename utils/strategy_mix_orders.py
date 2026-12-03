@@ -20,9 +20,9 @@ from utils.strategy_trade_orders import (
     RoundNotOrderableError,
     _now,
     _orders,
-    _require_order_allowed,
     order_precheck,
     register_signal_thread,
+    require_api_order_enabled,
     require_order_session,
     resolve_order_quote,
     submit_order_record,
@@ -73,7 +73,7 @@ def _require_live_account(account_id: str) -> str:
     env = account_env(account_id)
     if env != "live":
         raise BrokerApiError("합성 주문은 운영 계좌에서만 사용할 수 있습니다.")
-    _require_order_allowed(account_id, env, 0, 0, 1)
+    require_api_order_enabled(account_id, env)
     return env
 
 
@@ -380,8 +380,7 @@ def _prepare_mix_order(
     amount = price * quantity
     if side == "buy" and amount > balance["cash"]:
         raise BrokerApiError("증권사 조회 예수금으로 이 매수 수량을 주문할 수 없습니다.")
-    sign = 1 if side == "buy" else -1
-    _require_order_allowed(account_id, env, sign * amount, sign, 1)
+    require_api_order_enabled(account_id, env)
     return {
         "env": env,
         "account_id": account_id,

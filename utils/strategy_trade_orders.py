@@ -207,12 +207,13 @@ def _require_no_manual_order(strategy: dict[str, Any], side: str) -> None:
 
 
 def _today_api_orders(account_id: str) -> list[dict[str, Any]]:
-    """오늘 API 로 낸 주문 중 한도에 세는 것 — 진행 중이거나 체결된 주문."""
+    """오늘 API 로 낸 사고팔기 주문 중 한도에 세는 것 — 합성(`mix`)은 제외하고 진행 중이거나 체결된 주문만 센다."""
     today = _now().strftime("%Y-%m-%d")
     return list(
         _orders().find(
             {
                 "account_id": account_id,
+                "strategy_id": {"$ne": "mix"},
                 "created_at": {"$gte": today},
                 "status": {"$in": [*ACTIVE_STATUSES, "filled"]},
             }
@@ -279,6 +280,18 @@ def _order_limit_rate(account_id: str, env: str, amount: int | float) -> float |
     return krw_rate(account_country(account_id)) if env != ACCOUNT_ENV_MOCK and amount > 0 else None
 
 
+def require_api_order_enabled(account_id: str, env: str) -> dict[str, Any] | None:
+    """운영 계좌의 API 주문 허용 스위치(`api_order_enabled`)를 확인하고 계좌 설정을 반환한다."""
+    if env == ACCOUNT_ENV_MOCK:
+        return None
+    doc = next(doc for doc in load_account_docs() if doc["account_id"] == account_id)
+    if not doc.get("api_order_enabled"):
+        raise BrokerApiError(
+            f"'{doc['account_id']}' 계좌는 API 주문이 꺼져 있습니다 — 계좌 설정에서 주문 허용을 켜세요."
+        )
+    return doc
+
+
 def _check_order_allowed(
     account_id: str,
     env: str,
@@ -288,13 +301,9 @@ def _check_order_allowed(
     total_count: int,
 ) -> None:
     """조회한 환율로 최신 계좌 설정·주문 기록을 검사한다. 외부 API는 호출하지 않는다."""
-    if env == ACCOUNT_ENV_MOCK:
+    doc = require_api_order_enabled(account_id, env)
+    if doc is None:
         return
-    doc = next(doc for doc in load_account_docs() if doc["account_id"] == account_id)
-    if not doc.get("api_order_enabled"):
-        raise BrokerApiError(
-            f"'{doc['account_id']}' 계좌는 API 주문이 꺼져 있습니다 — 계좌 설정에서 주문 허용을 켜세요."
-        )
     max_count, max_amount = doc.get("api_order_max_count"), doc.get("api_order_max_amount")
     if not max_count or not max_amount:
         raise BrokerApiError(f"'{doc['account_id']}' 계좌의 하루 주문 건수·금액 한도가 설정돼 있지 않습니다.")
@@ -622,13 +631,18 @@ def submit_order_record(base: dict[str, Any], side: str, price: int | float) -> 
         "slack_notified": False,
     }
     orders = _orders()
-    sign = 1 if side == "buy" else -1
-    amount = price * base["quantity"] * sign
-    rate = _order_limit_rate(base["account_id"], base["env"], amount)
-    # 다른 종목의 주문도 이 기록을 한도 사용량으로 보게 만든 뒤 외부 API를 호출한다.
-    with order_limit_lock(base["account_id"]):
-        _check_order_allowed(base["account_id"], base["env"], amount, sign, rate, 1)
+    is_mix = base.get("strategy_id") == "mix" or base.get("mix_action_key") is not None
+    if is_mix:
+        require_api_order_enabled(base["account_id"], base["env"])
         inserted = orders.insert_one(doc)
+    else:
+        sign = 1 if side == "buy" else -1
+        amount = price * base["quantity"] * sign
+        rate = _order_limit_rate(base["account_id"], base["env"], amount)
+        # 다른 종목의 주문도 이 기록을 한도 사용량으로 보게 만든 뒤 외부 API를 호출한다.
+        with order_limit_lock(base["account_id"]):
+            _check_order_allowed(base["account_id"], base["env"], amount, sign, rate, 1)
+            inserted = orders.insert_one(doc)
     logger.info(
         "[BROKER-ORDER] stage=submission outcome=started account=%s ticker=%s side=%s record_id=%s",
         base["account_id"],

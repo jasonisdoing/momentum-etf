@@ -320,7 +320,7 @@ function AccountStatusSummary({
       {/* 1행: 오늘 주문 한도 / 오늘 실현손익 / 오늘 합계 손익 */}
       <div
         style={cellStyle}
-        title="계좌 설정의 하루 API 주문 건수·금액 한도 — 건수·금액 모두 오늘 순매수(매수 − 매도, 음수 가능)로 센다."
+        title="계좌 설정의 사고팔기 하루 API 주문 건수·금액 한도(합성 주문 제외) — 건수·금액 모두 오늘 순매수(매수 − 매도, 음수 가능)로 센다."
       >
         <span style={labelStyle}>오늘 주문 한도</span>
         {limit ? (
