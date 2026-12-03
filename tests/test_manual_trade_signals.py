@@ -1401,6 +1401,50 @@ class ManualOrdersTest(TestCase):
             trades = _day_trades(rows, "ETF", datetime(2030, 1, 2).date(), sources)
         self.assertEqual([t.source for t in trades], ["hts", "manual_order", "confirmed"])
 
+    def test_first_round_uses_double_amount_and_later_rounds_use_single(self):
+        from utils.strategy_trade_config import round_amount_manwon, strategy_max_capital_krw
+
+        self.assertEqual(round_amount_manwon(100, 1), 200)
+        self.assertEqual(round_amount_manwon(100, 2), 100)
+        with self.assertRaises(ValueError):
+            round_amount_manwon(100, 0)
+
+        self.assertEqual(strategy_max_capital_krw(100, 0), 0)
+        self.assertEqual(strategy_max_capital_krw(100, 1), 2_000_000)
+        self.assertEqual(strategy_max_capital_krw(100, 5), 6_000_000)
+
+        self.strategy["config"]["round_size"] = 100
+        self.strategy["cash"] = 10_000_000
+        with (
+            patch.object(orders, "require_order_session"),
+            patch.object(orders, "resolve_order_quote", return_value=("KRX", "매수 1호가", 10_000, None)),
+            patch.object(orders, "krw_rate", return_value=1.0),
+        ):
+            first = orders.resolve_order("a1", "test", "s1", "buy", 1, fresh=False)
+            self.strategy["status"]["held_count"] = 1
+            self.strategy["rounds"] = [
+                {"round": 1, "held": True, "is_next": False, "quantity": 200, "sell_limit": 10_800},
+                {
+                    "round": 2,
+                    "held": False,
+                    "is_next": True,
+                    "buy_limit": 9_200,
+                    "close_entry": False,
+                    "sell_limit": None,
+                },
+            ]
+            second = orders.resolve_order("a1", "test", "s1", "buy", 2, fresh=False)
+            # round_no 를 넘기지 않는 자동/단건 경로도 held_count+1 회차 금액을 사용한다.
+            self.strategy["status"]["held_count"] = 0
+            self.strategy["rounds"] = [
+                {"round": 1, "held": False, "is_next": True, "buy_limit": None, "close_entry": True, "sell_limit": None}
+            ]
+            auto_first = orders.resolve_order("a1", "test", "s1", "buy", None, fresh=False)
+
+        self.assertEqual(first["quantity"], 200)
+        self.assertEqual(auto_first["quantity"], 200)
+        self.assertEqual(second["quantity"], 100)
+
 
 class TradeLedgerRecoveryTest(TestCase):
     """회차 복구·설정 저장·주문 차단이 실제 보유를 추정값으로 바꾸지 않는지 검증한다."""

@@ -359,6 +359,9 @@ function AccountStatusSummary({
         <span style={labelStyle}>기타 종목 금액</span>
         <b>{otherValuationKrw != null ? formatCurrencyPrice(otherValuationKrw, "KRW") : "-"}</b>
       </div>
+      <div style={{ gridColumn: "1 / -1", color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
+        1호 매수는 회차 금액의 2배를 사용합니다.
+      </div>
     </div>
   );
 }
@@ -1366,7 +1369,7 @@ function AccountSettingsCard({
           ? [{
             field: "roundQuantity",
             headerName: "회차수량",
-            headerTooltip: "회차금액 ÷ (현재가 × 환율), 내림 — 현재가 기준 참고값",
+            headerTooltip: "회차금액 ÷ (현재가 × 환율), 내림 — 현재가 기준 참고값 (1호 매수는 2배 적용)",
             width: 88,
             type: "rightAligned",
             valueFormatter: ({ value, node }) => (node?.rowPinned || value == null ? "" : `${formatNumber(value)}주`),

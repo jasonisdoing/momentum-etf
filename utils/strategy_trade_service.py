@@ -27,6 +27,7 @@ from utils.strategy_trade_config import (
     TRADE_MODE_AUTO,
     TRADE_MODE_DISABLED,
     TRADE_MODE_OPTIONS,
+    round_amount_manwon,
     round_buy_quantity,
     validate_strategy_trade_config,
 )
@@ -955,7 +956,8 @@ def _build_strategy_view(
                 and next_buy_after_sell is not None
                 and next_buy_after_sell >= sell_limit
                 and (close <= 0 or close <= next_buy_after_sell)
-                and 0 < (rebuy_quantity := round_buy_quantity(round_size, sell_limit, rate))
+                and 0
+                < (rebuy_quantity := round_buy_quantity(round_amount_manwon(round_size, round_no), sell_limit, rate))
                 and rebuy_quantity * sell_limit <= cash
             )
             rows.append(
@@ -1005,7 +1007,7 @@ def _build_strategy_view(
             buy_price = close
         else:
             buy_price = min(close, buy_limit) if is_next and 0 < close <= buy_limit else buy_limit
-        buy_quantity = round_buy_quantity(round_size, buy_price, rate)
+        buy_quantity = round_buy_quantity(round_amount_manwon(round_size, round_no), buy_price, rate)
         budget_short = is_next and buy_quantity == 0
         cash_short = is_next and buy_quantity * buy_price > cash
         rows.append(

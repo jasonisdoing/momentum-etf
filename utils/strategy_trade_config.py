@@ -121,3 +121,20 @@ def round_buy_quantity(size: int, price: float, krw_rate: float) -> int:
     if not isfinite(price) or price <= 0 or not isfinite(krw_rate) or krw_rate <= 0:
         raise ValueError("회차 매수가와 환율은 양수여야 합니다.")
     return int((size * ROUND_SIZE_UNIT_KRW) // (price * krw_rate))
+
+
+FIRST_ROUND_SIZE_MULTIPLIER = 2
+
+
+def round_amount_manwon(round_size: int, round_no: int) -> int:
+    """회차별 매수 금액(만원) — 처음 진입하는 1호만 회차 금액의 2배, 2호 이상은 1배."""
+    if round_no < 1:
+        raise ValueError(f"회차 번호는 1 이상이어야 합니다: {round_no}")
+    return round_size * FIRST_ROUND_SIZE_MULTIPLIER if round_no == 1 else round_size
+
+
+def strategy_max_capital_krw(round_size: int, rounds: int) -> int:
+    """전략 최대 투입 자본(원) — 회차 수 0(대기)은 0원, 1 이상은 1호(2배)+2~N호(각 1배)."""
+    if rounds <= 0:
+        return 0
+    return (round_size * FIRST_ROUND_SIZE_MULTIPLIER + round_size * (rounds - 1)) * ROUND_SIZE_UNIT_KRW

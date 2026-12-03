@@ -41,7 +41,7 @@ from utils.db_manager import get_db_connection
 from utils.logger import get_app_logger
 from utils.market_session import is_instrument_trading_time, trading_time_closed_message
 from utils.portfolio_io import return_pct_from_avg_price
-from utils.strategy_trade_config import round_buy_quantity
+from utils.strategy_trade_config import round_amount_manwon, round_buy_quantity
 from utils.strategy_trade_ledger import (
     SOURCE_API,
     SOURCE_AUTO,
@@ -345,7 +345,13 @@ def resolve_order(
             rate_fut = executor.submit(krw_rate, strategy["country"])
             venue, label, price, depth = quote_fut.result()
             rate = rate_fut.result()
-        quantity = _buy_quantity(strategy, price, account_id, rate)
+        quantity = _buy_quantity(
+            strategy,
+            price,
+            account_id,
+            rate,
+            round_no=target_round if target_round is not None else strategy["status"]["held_count"] + 1,
+        )
     else:
         venue, label, price, depth = resolve_order_quote(strategy, side)
         quantity = row["quantity"]
@@ -373,12 +379,12 @@ def resolve_order_quote(strategy: dict[str, Any], side: str) -> tuple[str, str, 
     return venue, label, price, quote["depth"]
 
 
-def _buy_quantity(strategy: dict[str, Any], price: int, account_id: str, rate: float) -> int:
-    size = strategy["config"]["round_size"]
+def _buy_quantity(strategy: dict[str, Any], price: int, account_id: str, rate: float, *, round_no: int) -> int:
+    size = round_amount_manwon(strategy["config"]["round_size"], round_no)
     quantity = round_buy_quantity(size, price, rate)
     if quantity == 0:
         raise BrokerApiError(
-            f"{strategy['label']}: 회차 금액 {size:,}만원으로 "
+            f"{strategy['label']}: {round_no}호 매수 금액 {size:,}만원으로 "
             f"{format_money(price, strategy['country'])}에 1주도 살 수 없습니다."
         )
     if account_id == strategy["account_id"] and quantity * price > strategy["cash"]:
@@ -447,7 +453,7 @@ def resolve_swap(account_id: str, pool: str, strategy_id: str, round_no: int, *,
         "strategy_label": strategy["label"],
         "ticker": strategy["ticker"],
         "sell_quantity": row["quantity"],
-        "buy_quantity": _buy_quantity(strategy, quote["bid"], account_id, rate),
+        "buy_quantity": _buy_quantity(strategy, quote["bid"], account_id, rate, round_no=round_no),
         "sell_price": quote["ask"],
         "buy_price": quote["bid"],
         "quote_depth": quote["depth"],
