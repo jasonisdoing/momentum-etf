@@ -7,7 +7,7 @@ import { createRefreshQueue, requestWatchlistJson, type SymbolPriority } from ".
 type QuoteState = { country: string; quotes: SavedQuotes; showExtended: boolean; errors: Record<string, string>; storageError: string | null };
 
 /** 저장 시세를 즉시 표시하고, 현재 보이는 종목부터 갱신한다. */
-export function useWatchlistQuotes(country: string | null, symbols: string, refreshSeconds: number | null, staleSeconds: number | null, initialShowExtended: boolean | null, priority: SymbolPriority, visibleKey: string) {
+export function useWatchlistQuotes(country: string | null, symbols: string, refreshSeconds: number | null, staleSeconds: number | null, initialShowExtended: boolean | null, priority: SymbolPriority, visibleKey: string, isFixedList: boolean) {
   const cached = useMemo<{ entries: SavedQuotes; error: string | null }>(() => {
     if (!country) return { entries: {}, error: null };
     try { return { entries: loadQuoteCache(country), error: null }; }
@@ -33,7 +33,7 @@ export function useWatchlistQuotes(country: string | null, symbols: string, refr
     const queue = createRefreshQueue({
       symbols: symbols.split(","), intervalMs: refreshSeconds * 1000, priority,
       run: async (symbol, signal) => {
-        const query = new URLSearchParams({ country, tickers: symbol, profile: "watchlist" });
+        const query = new URLSearchParams({ country, tickers: symbol, profile: isFixedList ? "market-cap" : "watchlist" });
         const result = await requestWatchlistJson<{ show_extended: boolean; quotes: Record<string, WatchQuote> }>(`/api/quotes?${query}`, signal, 15000);
         if (typeof result.show_extended !== "boolean") throw new Error("거래 세션 정보 누락");
         const quote = result.quotes?.[symbol];
@@ -60,7 +60,7 @@ export function useWatchlistQuotes(country: string | null, symbols: string, refr
       document.removeEventListener("visibilitychange", visible);
       if (queueRef.current === queue) queueRef.current = null;
     };
-  }, [country, symbols, refreshSeconds, staleSeconds, initialShowExtended, cached, priority]);
+  }, [country, symbols, refreshSeconds, staleSeconds, initialShowExtended, cached, priority, isFixedList]);
   useEffect(() => { queueRef.current?.prioritize(); }, [visibleKey]);
   const current = state?.country === country ? state : null;
   const quotes = current?.quotes ?? cached.entries;

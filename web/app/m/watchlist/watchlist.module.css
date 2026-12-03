@@ -88,6 +88,8 @@
 button.stockIdentity { min-height: 44px; cursor: pointer; }
 .stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }
 .price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.futuresChange { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; column-gap: 4px; }
+.futuresChange small { color: var(--text-muted); font-size: var(--fs-sm); }
 .price { color: var(--ink); }
 .groupHeader { display: flex; align-items: center; gap: 2px; min-height: 40px; padding-top: 5px; }
 .groupHeader h2, .renameButton {

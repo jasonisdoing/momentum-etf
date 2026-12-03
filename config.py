@@ -75,6 +75,7 @@ WATCHLIST_MARKET_CAP_TABS = (
         "country": "us",
         "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT,
         "leading_symbols": ("SP500", "NDX100"),
+        "extended_futures": {"SP500": "SP500_FUT", "NDX100": "NQ_FUT"},
     },
     {
         "id": "market-cap:kor",
@@ -82,6 +83,7 @@ WATCHLIST_MARKET_CAP_TABS = (
         "country": "kor",
         "limit": WATCHLIST_MARKET_CAP_TOP_LIMIT,
         "leading_symbols": ("KOSPI", "KOSDAQ"),
+        "extended_futures": {},
     },
 )
 

@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from config import WATCHLIST_REFERENCE_ITEMS, watchlist_quote_refresh_seconds
+from config import WATCHLIST_MARKET_CAP_TABS, WATCHLIST_REFERENCE_ITEMS, watchlist_quote_refresh_seconds
 from fastapi_app.dependencies import require_internal_token
 
 router = APIRouter(prefix="/internal/quotes", tags=["quotes"])
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/internal/quotes", tags=["quotes"])
 def get_quotes(
     country: str = Query(...),
     tickers: str = Query(..., description="쉼표로 구분한 티커 목록"),
-    profile: Literal["standard", "watchlist"] = Query("standard"),
+    profile: Literal["standard", "watchlist", "market-cap"] = Query("standard"),
     _: None = Depends(require_internal_token),
 ) -> dict:
     """티커별 현재가와 등락률을 돌려준다 — `{ticker: {price, change_pct}}`."""
@@ -37,18 +37,30 @@ def get_quotes(
     if not codes:
         return {"quotes": {}}
 
-    reference_codes = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS} if profile == "watchlist" else set()
+    watchlist = profile in ("watchlist", "market-cap")
+    reference_codes = {item["symbol"] for item in WATCHLIST_REFERENCE_ITEMS} if watchlist else set()
     stocks = [code for code in codes if code not in reference_codes]
     references = [code for code in codes if code in reference_codes]
     if not stocks:
         snapshot = {}
-    elif profile == "watchlist":
+    elif watchlist:
         snapshot = get_realtime_snapshot_with_max_age(country, stocks, watchlist_quote_refresh_seconds(country))
     else:
         snapshot = get_realtime_snapshot(country, stocks)
-    session_changes = quote_session_changes(country, stocks, snapshot) if profile == "watchlist" else None
-    if references:
-        snapshot = {**snapshot, **get_reference_quote_snapshot(references)}
+    session_changes = quote_session_changes(country, stocks, snapshot) if watchlist else None
+    futures_by_index = {}
+    if profile == "market-cap" and session_changes is not None and session_changes["show_extended"]:
+        tab = next((tab for tab in WATCHLIST_MARKET_CAP_TABS if tab["country"] == country), None)
+        if tab is not None:
+            futures_by_index = {
+                symbol: future for symbol, future in tab["extended_futures"].items() if symbol in references
+            }
+    reference_quotes = get_reference_quote_snapshot([*references, *futures_by_index.values()]) if references else {}
+    if reference_quotes:
+        snapshot = {
+            **snapshot,
+            **{symbol: reference_quotes[symbol] for symbol in references if symbol in reference_quotes},
+        }
     quotes: dict[str, dict] = {}
     for ticker, entry in (snapshot or {}).items():
         price = (entry or {}).get("nowVal")
@@ -59,7 +71,7 @@ def get_quotes(
             "price": float(price),
             "change_pct": float(change) if change is not None else None,
         }
-        if profile == "watchlist":
+        if watchlist:
             quotes[ticker]["delay_label"] = entry.get("delay_label")
             if ticker in reference_codes:
                 quotes[ticker]["refresh_ok"] = entry["refresh_ok"]
@@ -68,6 +80,12 @@ def get_quotes(
                 quotes[ticker]["refresh_ok"] = meta is not None and meta["is_stale"] is False
         if session_changes is not None and ticker in session_changes["changes"]:
             quotes[ticker].update(session_changes["changes"][ticker])
+        if ticker in futures_by_index:
+            future = reference_quotes.get(futures_by_index[ticker], {})
+            quotes[ticker].update(
+                extended_source="futures",
+                extended_change_pct=future.get("changeRate") if future.get("refresh_ok") is True else None,
+            )
     result = {"quotes": quotes}
     if session_changes is not None:
         result.update(session=session_changes["session"], show_extended=session_changes["show_extended"])

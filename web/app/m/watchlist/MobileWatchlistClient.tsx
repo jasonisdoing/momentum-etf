@@ -93,7 +93,7 @@ export function MobileWatchlistClient() {
   const stockCount = allListStocks.length;
   const symbols = selected ? [...new Set(allListStocks.map((stock) => stock.symbol))].sort().join(",") : "";
   const { priority, visibleKey } = useVisibleWatchlistSymbols(watchlistRef, JSON.stringify([country, symbols, viewMode]));
-  const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey);
+  const { quotes, showExtended, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey, isFixedList);
   const nameSymbols = isFixedList ? "" : allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
   const stockNames = useWatchlistNames(country, nameSymbols);
   useEffect(() => {
@@ -237,6 +237,8 @@ export function MobileWatchlistClient() {
     const title = reference ? `${reference.name} (${stock.symbol})` : stockName ? `${stockName} (${stock.symbol})` : stock.symbol;
     const quote = quotes[stock.symbol];
     const change = reference ? quote?.change_pct : quote?.regular_change_pct;
+    const hasFutures = isFixedList && quote?.extended_source === "futures";
+    const extended = hasFutures && staleSymbols.has(stock.symbol) ? null : quote?.extended_change_pct;
     const refreshDelay = staleSymbols.has(stock.symbol) ? <span className={styles.refreshDelay} role="img" aria-label="시세 갱신 지연" title={`${staleSeconds}초 넘게 시세를 갱신하지 못했습니다.`}>❌</span> : null;
     const cardTitleOnly = reference !== undefined || country === "kor";
     const identity = viewMode === "cards" ? <span className={styles.cardHeading}>
@@ -257,8 +259,10 @@ export function MobileWatchlistClient() {
         title={!reference && quote?.regular_change_pending ? "정규장 등락률 확인 중" : undefined}>
         {viewMode === "cards" && showExtended && !reference ? <small className={styles.cardValueLabel}>정규장</small> : null}{change == null ? "—" : formatSignedPct(change)}{refreshDelay}
       </span>
-      {showExtended && (viewMode === "list" || !reference) ? <span className={styles.change} style={pctColorStyle(quote?.extended_change_pct)}>
-        {reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(quote?.extended_change_pct)}{refreshDelay}</>}
+      {showExtended && (viewMode === "list" || !reference || hasFutures) ? <span className={styles.change} style={pctColorStyle(extended)}>
+        {hasFutures ? extended == null ? "—" : <span className={styles.futuresChange} title="선물 기준가 대비 등락률">
+          <small>선물</small><span>{formatSignedPct(extended)}</span>
+        </span> : reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(extended)}{refreshDelay}</>}
       </span> : null}
       {viewMode === "cards" && supportsChart(stock) ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
       {editingList ? <OrderControls label={label} index={index} count={stocks.length}
