@@ -24,12 +24,22 @@ export function formatMonthDayWithWeekday(date: string): string {
   return `${parsed.getMonth() + 1}월 ${parsed.getDate()}일(${WEEKDAYS[parsed.getDay()]})`;
 }
 
+function formatSlashWeekday(date: string, withParens: boolean): string {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  const weekday = WEEKDAYS[parsed.getDay()];
+  return `${parsed.getMonth() + 1}/${parsed.getDate()}${withParens ? `(${weekday})` : `,${weekday}`}`;
+}
+
 /** `2026-09-04` → `9/4(금)`. 표 셀처럼 아주 좁은 자리에서 날짜를 붙일 때 쓴다.
  *  `formatMonthDayWithWeekday`(8월 23일(월))보다 짧다. */
 export function formatSlashDateWithWeekday(date: string): string {
-  const parsed = new Date(`${date}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return date;
-  return `${parsed.getMonth() + 1}/${parsed.getDate()}(${WEEKDAYS[parsed.getDay()]})`;
+  return formatSlashWeekday(date, true);
+}
+
+/** `2026-09-04` → `9/4,금`. 괄호 안 헤더(`거래(9/4,금)`)처럼 괄호 중첩을 피할 때 쓴다. */
+export function formatSlashDateCommaWeekday(date: string): string {
+  return formatSlashWeekday(date, false);
 }
 
 export function formatKstDateTime(input?: string | null): string {

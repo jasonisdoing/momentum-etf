@@ -47,7 +47,7 @@ from utils.strategy_trade_ledger import (
     refresh_ledgers,
     trade_layout,
 )
-from utils.strategy_trade_market import krw_rate
+from utils.strategy_trade_market import krw_rate, session_trade_date
 from utils.strategy_trade_signal_lock import settings_signal_lock, signal_lock
 
 KST = ZoneInfo("Asia/Seoul")
@@ -847,24 +847,14 @@ def _trade_badges(
     ]
 
 
-def _is_recent_24h(trade: Trade, *, cutoff: datetime) -> bool:
-    if not trade.filled_at:
-        return False
-    return datetime.fromisoformat(trade.filled_at) >= cutoff
-
-
-def _realized_summary(ledger: Ledger) -> dict[str, Any]:
-    """원장이 가진 체결에서 실현손익(종목 통화)과 오늘(미장은 최근 24시간) 매수·매도 건수를 모은다.
+def _realized_summary(ledger: Ledger, *, market_date: str) -> dict[str, Any]:
+    """원장이 가진 체결에서 실현손익(종목 통화)과 당일(시장 거래 세션 날짜 기준) 매수·매도 건수를 모은다.
 
     실현손익은 기록을 시작한 날(`REALIZED_RECORDED_SINCE`) 이후 보관 기간 안의 매도만 더한다. 그 뒤인데도 팔린 로트의
     체결가를 몰라 값이 없는 매도는 합계에 넣지 않고 건수(`realized_unknown_sells`)로 알린다.
     """
     sells = [trade for trade in ledger.trades if not trade.buy and trade.day >= REALIZED_RECORDED_SINCE]
-    if ledger.country == "us":
-        cutoff = datetime.now(KST) - timedelta(hours=24)
-        today_trades = [trade for trade in ledger.trades if _is_recent_24h(trade, cutoff=cutoff)]
-    else:
-        today_trades = [trade for trade in ledger.trades if trade.day == ledger.market_date]
+    today_trades = [trade for trade in ledger.trades if trade.day == market_date]
     return {
         "realized_today": sum(
             t.realized
@@ -1108,7 +1098,7 @@ def _build_strategy_view(
             # 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률 — 회차 체결가 기준 손익과 다를 수 있어 참고로 보여 준다.
             "average_price": ledger.average_price if quantity > 0 else None,
             "average_profit_pct": return_pct_from_avg_price(close, ledger.average_price) if quantity > 0 else None,
-            **_realized_summary(ledger),
+            **_realized_summary(ledger, market_date=session_trade_date(country, datetime.now(KST)).isoformat()),
             # 다음 회차를 살 현금이 없어 매수를 멈췄는지(한도 소진).
             "cash_short": bool(next_row is not None and next_row["cash_short"]),
             "budget_short": bool(next_row is not None and next_row["budget_short"]),
@@ -1489,6 +1479,7 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
         ],
         "account_id": selected,
         "country_code": country,
+        "market_date": session_trade_date(country, datetime.now(KST)).isoformat() if country is not None else None,
         "slack_enabled": account["slack_enabled"],
         "groups": _normalize_trade_groups(account.get("groups", [])),
         "pool_options": pool_options(list(pools)),

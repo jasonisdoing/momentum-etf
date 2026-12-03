@@ -15,6 +15,7 @@ import {
   tickerColumn,
 } from "@/lib/grid-cells";
 import type { HoldingsGroup } from "@/lib/holdings-store";
+import { formatSlashDateCommaWeekday } from "@/lib/datetime";
 import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
 import { useFitDensity } from "@/lib/use-fit-one-line";
 import { formatCurrencyPrice, formatPrice } from "@/lib/price-format";
@@ -229,6 +230,8 @@ type View = {
   account_id: string | null;
   /** 지금 보는 계좌의 국가(kor·us) — 통화·금액 단위·가격 표기가 이 값으로 정해진다. */
   country_code: string | null;
+  /** 현재 시장의 거래 세션 날짜(YYYY-MM-DD) — 당일 거래 건수 컬럼 헤더에 쓴다. */
+  market_date: string | null;
   /** 이 계좌의 사고팔기 슬랙 스위치(합성 슬랙과 별개). */
   slack_enabled: boolean;
   groups: HoldingsGroup[];
@@ -1386,8 +1389,8 @@ function AccountSettingsCard({
             } satisfies ColDef<TradeListRow>,
             tradeCountColumn(
               "todayTradeCount",
-              view.country_code === "us" ? "거래(최근24시간)" : "거래(오늘)",
-              view.country_code === "us" ? "최근 24시간 매수 / 매도 체결 횟수" : "오늘 매수 / 매도 체결 횟수",
+              view.market_date ? `거래(${formatSlashDateCommaWeekday(view.market_date)})` : "거래",
+              view.market_date ? `${view.market_date} 거래 세션 매수 / 매도 체결 횟수` : "당일 거래 세션 매수 / 매도 체결 횟수",
             ),
             tradeCountColumn("recentTradeCount", "거래(30일)", "최근 30일(달력) 매수 / 매도 체결 횟수"),
             {
@@ -1441,7 +1444,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.country_code, nowMs]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, nowMs]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",

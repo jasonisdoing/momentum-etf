@@ -1604,6 +1604,34 @@ class ManualOrdersTest(TestCase):
         view = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})
         self.assertEqual(view["strategies"][0]["rounds"][0]["order_failures"], [])
 
+    def test_realized_summary_filters_by_market_date_for_kor_and_us(self):
+        # 국장·미장 모두 최근 24시간이 아니라 market_date 와 일치하는 거래 세션 날짜 체결만 당일 집계에 포함한다.
+        for country in ("kor", "us"):
+            snapshot = ledger.Ledger(
+                quantity=10,
+                lots=(),
+                trades=(
+                    ledger.Trade("2026-12-02", True, 5, 100.0, ledger.SOURCE_AUTO, "1"),
+                    ledger.Trade("2026-12-02", False, 5, 110.0, ledger.SOURCE_AUTO, "2", realized=50.0),
+                    ledger.Trade("2026-12-03", True, 3, 120.0, ledger.SOURCE_AUTO, "3"),
+                    ledger.Trade("2026-12-03", False, 2, 130.0, ledger.SOURCE_AUTO, "4", realized=20.0),
+                ),
+                manual_orders=(),
+                computed_at="2026-12-03T17:00:00+09:00",
+                country=country,
+                market_date="2026-12-02",
+                average_price=100.0,
+            )
+            summary = trade_service._realized_summary(snapshot, market_date="2026-12-03")
+            self.assertEqual(summary["today_buy_count"], 1, country)
+            self.assertEqual(summary["today_sell_count"], 1, country)
+            self.assertEqual(summary["today_buy_amount"], 360.0, country)
+            self.assertEqual(summary["today_sell_amount"], 260.0, country)
+            self.assertEqual(summary["realized_today"], 20.0, country)
+            self.assertEqual(summary["recent_buy_count"], 2, country)
+            self.assertEqual(summary["recent_sell_count"], 2, country)
+            self.assertEqual(summary["realized_recent"], 70.0, country)
+
 
 class TradeLedgerRecoveryTest(TestCase):
     """회차 복구·설정 저장·주문 차단이 실제 보유를 추정값으로 바꾸지 않는지 검증한다."""
