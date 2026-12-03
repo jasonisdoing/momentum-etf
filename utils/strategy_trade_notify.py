@@ -338,13 +338,14 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
-    """화면용 — 회차마다 활성 슬랙 신호의 방향·발송 기록 키·회수 가능 여부(`slack_signals`)와
-    아직 끝나지 않은 주문의 방향(`order_sides`)을 행에 적는다. 회차 원장을 못 만든 전략(`error`)은 건너뛴다.
+    """화면용 — 회차마다 활성 슬랙 신호의 방향·발송 기록 키·회수 가능 여부(`slack_signals`),
+    아직 끝나지 않은 주문의 방향(`order_sides`), 체결 후 원장 반영 전 주문(`pending_sync_sides`)을 행에 적는다.
+    회차 원장을 못 만든 전략(`error`)은 건너뛴다.
 
     지정가에 닿아 있는지와 무관하다 — 신호·주문이 나간 뒤 가격이 물러나도 표시가 남아야 한다.
     활성 상태는 배치와 같은 체결 판정으로 걸러낸다.
     """
-    from utils.strategy_trade_orders import active_order_keys
+    from utils.strategy_trade_orders import active_order_keys, filled_since_keys
     from utils.strategy_trade_threads import can_withdraw_signal
 
     held_counts = _held_counts(view)
@@ -370,6 +371,10 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
         }
     strategy_ids = [strategy_view["strategy_id"] for strategy_view in view["strategies"]]
     order_keys = active_order_keys(strategy_ids)
+    ledger_at_by_strategy = {
+        s["strategy_id"]: s["ledger_at"] for s in view["strategies"] if "error" not in s and s.get("ledger_at")
+    }
+    pending_sync_keys = filled_since_keys(ledger_at_by_strategy)
     today = datetime.now(KST).strftime("%Y-%m-%d")
     failures = {
         failure_key: failure
@@ -385,10 +390,18 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
                 {"side": side, **slack_keys[(*key, side)]} for side in ("buy", "sell") if (*key, side) in slack_keys
             ]
             row["order_sides"] = [side for side in ("buy", "sell") if (*key, side) in order_keys]
+            row["pending_sync_sides"] = [
+                side
+                for side in ("buy", "sell")
+                if (*key, side) in pending_sync_keys
+                and side not in row["order_sides"]
+                and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
+            ]
             row["order_failures"] = [
                 {"side": side, "reason": failure["reason"], "at": failure["at"]}
                 for side in ("buy", "sell")
                 if side not in row["order_sides"]
+                and side not in row["pending_sync_sides"]
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
                 and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))
                 is not None
@@ -1022,6 +1035,8 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
         _order_strategy,
         _require_no_manual_order,
         _require_round_state,
+        filled_since_keys,
+        find_duplicate_order,
         require_order_session,
     )
 
@@ -1043,6 +1058,10 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
     require_order_session(strategy, now=datetime.now(KST))
     row = _require_round_state(strategy, side, round_no)
     _require_no_manual_order(strategy, side)
+    if find_duplicate_order(account_id, sid, side) is not None:
+        raise ValueError("같은 방향의 주문이 진행 중입니다.")
+    if (ledger_at := strategy.get("ledger_at")) and (sid, round_no, side) in filled_since_keys({sid: ledger_at}):
+        raise ValueError("방금 체결된 주문이 원장에 반영 중입니다. 잠시 후 새로고침하세요.")
     if row["quantity"] <= 0 or (side == "buy" and (row["cash_short"] or row["budget_short"])):
         raise ValueError("주문 가능한 수량 또는 예수금이 부족합니다.")
     forced = deepcopy(strategy)

@@ -1632,6 +1632,106 @@ class ManualOrdersTest(TestCase):
             self.assertEqual(summary["recent_sell_count"], 2, country)
             self.assertEqual(summary["realized_recent"], 70.0, country)
 
+    def test_mark_sent_rounds_marks_pending_sync_only_for_unapplied_filled_orders(self):
+        self.strategy["ledger_at"] = "2026-12-03T19:03:00+09:00"
+        self.strategy["status"]["held_count"] = 1
+        self.strategy["rounds"] = [
+            {**self.strategy["rounds"][0], "round": 1, "held": False, "is_next": False},
+            {**self.strategy["rounds"][0], "round": 2, "held": True, "is_next": False},
+            {**self.strategy["rounds"][0], "round": 3, "held": False, "is_next": True},
+        ]
+        # 1호 매수(원장 계산 이전 체결), 2호 매수(이미 보유 반영), 2호 매도(만료), 3호 매수(원장 이후 체결·미반영)
+        self.orders.insert_one(
+            {
+                "strategy_id": "s1",
+                "round": 1,
+                "side": "buy",
+                "status": "filled",
+                "updated_at": "2026-12-03T19:02:00+09:00",
+            }
+        )
+        self.orders.insert_one(
+            {
+                "strategy_id": "s1",
+                "round": 2,
+                "side": "buy",
+                "status": "filled",
+                "updated_at": "2026-12-03T19:04:00+09:00",
+            }
+        )
+        self.orders.insert_one(
+            {
+                "strategy_id": "s1",
+                "round": 2,
+                "side": "sell",
+                "status": "expired",
+                "updated_at": "2026-12-03T19:04:00+09:00",
+            }
+        )
+        self.orders.insert_one(
+            {
+                "strategy_id": "s1",
+                "round": 3,
+                "side": "buy",
+                "status": "filled",
+                "updated_at": "2026-12-03T19:04:00+09:00",
+            }
+        )
+        view = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})
+        by_round = {row["round"]: row["pending_sync_sides"] for row in view["strategies"][0]["rounds"]}
+        self.assertEqual(by_round[1], [])
+        self.assertEqual(by_round[2], [])
+        self.assertEqual(by_round[3], ["buy"])
+
+    def test_preview_manual_order_blocks_in_flight_or_pending_sync_orders(self):
+        self.strategy["ledger_at"] = "2026-12-03T19:03:00+09:00"
+        with patch.object(orders, "find_duplicate_order", return_value={"status": "pending"}):
+            with self.assertRaisesRegex(ValueError, "진행 중"):
+                notify.preview_manual_order(self.payload)
+
+        self.orders.insert_one(
+            {
+                "account_id": "a1",
+                "strategy_id": "s1",
+                "round": 1,
+                "side": "buy",
+                "status": "filled",
+                "updated_at": "2026-12-03T19:04:00+09:00",
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "반영 중"):
+            notify.preview_manual_order(self.payload)
+
+    def test_notify_finished_orders_refreshes_filled_trade_ledgers_and_ignores_errors(self):
+        records = [
+            {"_id": "o1", "account_id": "a1", "ticker": "AAPL", "round": 3, "filled_quantity": 1},
+            {"_id": "o2", "account_id": "a1", "ticker": "SPY", "round": None, "filled_quantity": 2},
+            {"_id": "o3", "account_id": "a1", "ticker": "QQQ", "round": 1, "filled_quantity": 0},
+            {"_id": "o4", "account_id": "a2", "ticker": "NVDA", "round": 2, "filled_quantity": 3},
+        ]
+
+        def fake_refresh(account_id, tickers):
+            if account_id == "a2":
+                raise RuntimeError("refresh failed")
+            return {}
+
+        with (
+            patch.object(slack, "refresh_slack_order_accounts", return_value={}),
+            patch.object(slack, "finished_slack_orders", return_value=records),
+            patch.object(slack, "_target_of", side_effect=lambda record: record),
+            patch.object(slack, "serialize_order", side_effect=lambda record: record),
+            patch.object(slack, "_finish"),
+            patch.object(slack, "mark_slack_notified"),
+            patch.object(slack, "refresh_ledgers", side_effect=fake_refresh) as refresh_mock,
+            patch.object(slack, "logger"),
+        ):
+            sent, failures = slack.notify_finished_orders()
+
+        self.assertEqual(sent, 4)
+        self.assertEqual(failures, {})
+        self.assertEqual(refresh_mock.call_args_list[0].args, ("a1", ["AAPL"]))
+        self.assertEqual(refresh_mock.call_args_list[1].args, ("a2", ["NVDA"]))
+
 
 class TradeLedgerRecoveryTest(TestCase):
     """회차 복구·설정 저장·주문 차단이 실제 보유를 추정값으로 바꾸지 않는지 검증한다."""

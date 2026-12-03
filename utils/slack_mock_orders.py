@@ -30,6 +30,7 @@ from services.broker_trade_service import account_env
 from utils.account_settings_store import ACCOUNT_ENV_MOCK
 from utils.notification import get_slack_client
 from utils.settings_loader import get_slack_channel
+from utils.strategy_trade_ledger import refresh_ledgers
 from utils.strategy_trade_market import format_money
 from utils.strategy_trade_orders import (
     ACTIVE_STATUSES,
@@ -1116,9 +1117,10 @@ def _target_of(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def notify_finished_orders() -> tuple[int, dict[str, Exception]]:
-    """결과 알림을 계좌별로 격리하고 (알린 건수, 보류·실패 계좌)를 돌려준다."""
+    """결과 알림을 계좌별로 격리하고 (알린 건수, 보류·실패 계좌)를 돌려준다. 체결된 사고팔기 종목은 원장도 즉시 갱신한다."""
     failures = refresh_slack_order_accounts()
     sent = 0
+    filled_by_account: dict[str, set[str]] = {}
     for record in finished_slack_orders():
         if record["account_id"] in failures:
             continue
@@ -1126,9 +1128,19 @@ def notify_finished_orders() -> tuple[int, dict[str, Exception]]:
             _finish(_target_of(record), serialize_order(record))
             mark_slack_notified(record["_id"])
             sent += 1
+            if record.get("round") is not None and int(record.get("filled_quantity") or 0) > 0 and record.get("ticker"):
+                filled_by_account.setdefault(record["account_id"], set()).add(record["ticker"])
         except Exception as exc:
             failures[record["account_id"]] = exc
             logger.exception("슬랙 주문 결과 알림 실패: account=%s record=%s", record["account_id"], record["_id"])
+    for account_id, tickers in filled_by_account.items():
+        if account_id in failures:
+            continue
+        sorted_tickers = sorted(tickers)
+        try:
+            refresh_ledgers(account_id, sorted_tickers)
+        except Exception:
+            logger.exception("체결 직후 원장 갱신 실패: account=%s tickers=%s", account_id, sorted_tickers)
     return sent, failures
 
 

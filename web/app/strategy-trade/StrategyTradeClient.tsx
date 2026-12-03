@@ -126,9 +126,10 @@ export type RoundRow = {
   // 이 회차를 팔면 다음 매수선이 매도가 이상이라 바로 다시 사게 된다 — 신호를 '매도 후 재매수'로 낸다.
   rebuy_after_sell: boolean;
   sell_reached: boolean;
-  // 활성 슬랙 신호와 아직 끝나지 않은 주문의 방향·당일 주문 실패.
+  // 활성 슬랙 신호와 아직 끝나지 않은 주문·원장 반영 대기 주문·당일 주문 실패.
   slack_signals: SlackSignal[];
   order_sides: Array<"buy" | "sell">;
+  pending_sync_sides?: Array<"buy" | "sell">;
   order_failures?: OrderFailure[];
   // 활성 API 기록에 없는 증권사 미체결 주문도 새 슬랙 주문을 막는다.
   manual_orders: Array<{ side: "buy" | "sell"; price: number; quantity: number; source?: "api" | "hts" }>;
@@ -463,23 +464,26 @@ function hasRoundStatus(row: RoundRow): boolean {
     || row.sell_reached
     || row.slack_signals.length > 0
     || row.order_sides.length > 0
+    || (row.pending_sync_sides?.length ?? 0) > 0
     || (row.order_failures?.length ?? 0) > 0
     || row.manual_orders.length > 0
   );
 }
 
 /** 상태 칸 — 지정가에 닿았으면 도달(빨강), 슬랙 신호·주문이 나갔으면 방향을 붙여 매도슬랙·매수주문처럼(녹색),
- *  최근 주문 실패가 있으면 실패(주황)로 사유를 보여준다.
+ *  체결 후 원장 반영 전이면 반영중(청록), 최근 주문 실패가 있으면 실패(주황)로 사유를 보여준다.
  *  회수할 수 있는 신호에만 버튼을 표시한다.
- *  `compact` 는 좁은 칸용 — 회차 번호를 글자로 앞에 두고 뱃지 여백·간격을 줄인다. */
+ *  `compact` 는 좁은 칸용(패딩·간격 축소), `showRound` 는 상단 목록처럼 회차 번호를 앞에 붙일 때 켠다. */
 function RoundStatus({
   row,
   compact,
+  showRound,
   onOpenSignal,
   onOpenFailure,
 }: {
   row: RoundRow;
   compact: boolean;
+  showRound: boolean;
   onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
   onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
 }) {
@@ -508,6 +512,11 @@ function RoundStatus({
         {SIDE_WORDS[side]}주문
       </StatusBadge>
     )),
+    ...(row.pending_sync_sides ?? []).map((side) => (
+      <StatusBadge key={`sync-${side}`} color="var(--tblr-cyan, #17a2b8)" compact={compact}>
+        {SIDE_WORDS[side]}반영중
+      </StatusBadge>
+    )),
     ...(row.order_failures ?? []).map((failure) => (
       <button
         key={`failure-${failure.side}`}
@@ -529,7 +538,7 @@ function RoundStatus({
   ];
   return (
     <span style={{ display: "inline-flex", gap: compact ? 2 : 4, alignItems: "center", whiteSpace: "nowrap" }}>
-      {compact ? <span>{row.round}호</span> : null}
+      {showRound ? <span>{row.round}호</span> : null}
       {badges}
     </span>
   );
@@ -1429,7 +1438,7 @@ function AccountSettingsCard({
       cellRenderer: ({ data }: { data?: TradeListRow }) => (
         <span style={{ display: "inline-flex", gap: 6, alignItems: "center", whiteSpace: "nowrap", fontSize: "var(--fs-sm)" }}>
           {(data?.statusRounds ?? []).map((row) => (
-            <RoundStatus key={row.round} row={row} compact onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
+            <RoundStatus key={row.round} row={row} compact showRound={true} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
           ))}
         </span>
       ),
@@ -1861,6 +1870,7 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
   if (side === null) return null;
   const active = row.slack_signals.some((signal) => signal.side === side);
   const ordered = row.order_sides.includes(side) || row.manual_orders.some((order) => order.side === side);
+  const pendingSync = (row.pending_sync_sides ?? []).includes(side);
   const request = { account_id: view.account_id, strategy_id: view.strategy_id, round: row.round, side };
   const call = async (path: string, body: object) => {
     const response = await fetch(`/api/strategy-trade/manual-order${path}`, {
@@ -1892,8 +1902,8 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
   };
   return (
     <>
-      <button type="button" className="btn btn-sm" disabled={active || ordered || busy}
-        title={active ? "이미 처리 중인 주문 요청이 있습니다" : ordered ? "진행 중인 주문이 있습니다" : "현재 호가로 바로 주문"}
+      <button type="button" className="btn btn-sm" disabled={active || ordered || pendingSync || busy}
+        title={active ? "이미 처리 중인 주문 요청이 있습니다" : ordered ? "진행 중인 주문이 있습니다" : pendingSync ? "방금 체결된 주문이 원장에 반영 중입니다" : "현재 호가로 바로 주문"}
         onClick={() => void prepare()}>{SIDE_WORDS[side]}주문</button>
       <AppModal open={preview !== null} title={`${SIDE_WORDS[side]}주문 확인`}
         onClose={() => { if (!busy) setPreview(null); }}
@@ -1997,12 +2007,16 @@ function TradeHistorySummary({
   today,
   prices,
   dayChangePcts,
+  onOpenSignal,
+  onOpenFailure,
 }: {
   slots: HistorySlot[];
   summaryDays: string[];
   today: string;
   prices: StrategyView["position_prices"];
   dayChangePcts: StrategyView["trade_day_change_pcts"];
+  onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
+  onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
 }) {
   const currency = useTradeCurrency();
   const { headRowRef, stickyCell } = useStickyLefts(4);
@@ -2049,9 +2063,14 @@ function TradeHistorySummary({
         <tbody>
           {slots.map(({ position, row, trades }) => (
             <tr key={position}>
-              <th scope="row" style={stickyCell(0)}>
-                {row ? `${row.round}호` : "—"}
-                {row?.held ? <span style={{ marginLeft: 4 }}><StatusBadge color="var(--tblr-green, #2fb344)" compact>보유</StatusBadge></span> : null}
+              <th scope="row" style={{ ...stickyCell(0), textAlign: "left" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}>
+                  <span>{row ? `${row.round}호` : "—"}</span>
+                  {row?.held ? <StatusBadge color="var(--tblr-green, #2fb344)" compact>보유</StatusBadge> : null}
+                  {row && hasRoundStatus(row) ? (
+                    <RoundStatus row={row} compact showRound={false} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
+                  ) : null}
+                </span>
               </th>
               <td style={stickyCell(1)}>{formatPrice(prices[String(position)], currency)}</td>
               <td style={stickyCell(2)}>{row?.held ? formatPrice(row.fill_price, currency) : "—"}</td>
@@ -2177,6 +2196,8 @@ function StrategySection({
           today={today}
           prices={view.position_prices}
           dayChangePcts={view.trade_day_change_pcts}
+          onOpenSignal={onOpenSignal}
+          onOpenFailure={onOpenFailure}
         />
       </div>
     );
@@ -2342,7 +2363,7 @@ function StrategySection({
                       ) : null}
                     </td>
                     <td style={{ ...tdStyle, textAlign: "left", ...stickyCell(2) }}>
-                      <RoundStatus row={row} compact={false} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
+                      <RoundStatus row={row} compact={false} showRound={false} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
                     </td>
                     <td style={{ ...tdStyle, color: "var(--text-muted)", ...stickyCell(3) }}>
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>

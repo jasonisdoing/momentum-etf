@@ -184,6 +184,27 @@ def finished_since_keys(strategy_ids: list[str], since: str) -> set[tuple[str, i
     return _signal_order_keys(strategy_ids, {"status": {"$in": list(FINISHED_STATUSES)}, "updated_at": {"$gt": since}})
 
 
+def filled_since_keys(ledger_at_by_strategy: dict[str, str]) -> set[tuple[str, int, str]]:
+    """전략별 원장 계산 시각 이후 체결 완료(`filled`)됐으나 원장에 아직 반영되지 않은 (전략, 회차, 구분) 집합."""
+    if not ledger_at_by_strategy:
+        return set()
+    earliest = min(ledger_at_by_strategy.values())
+    records = _orders().find(
+        {
+            "strategy_id": {"$in": list(ledger_at_by_strategy)},
+            "status": "filled",
+            "round": {"$ne": None},
+            "updated_at": {"$gt": earliest},
+        },
+        {"strategy_id": 1, "round": 1, "side": 1, "updated_at": 1},
+    )
+    return {
+        (record["strategy_id"], record["round"], record["side"])
+        for record in records
+        if str(record.get("updated_at") or "") > ledger_at_by_strategy[record["strategy_id"]]
+    }
+
+
 def active_order_count(account_id: str) -> int:
     """이 계좌의 아직 끝나지 않은 신호 주문 수(요약 알림용)."""
     return _orders().count_documents({"account_id": account_id, "status": {"$in": list(ACTIVE_STATUSES)}})
