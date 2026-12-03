@@ -125,12 +125,19 @@ export type RoundRow = {
   // 이 회차를 팔면 다음 매수선이 매도가 이상이라 바로 다시 사게 된다 — 신호를 '매도 후 재매수'로 낸다.
   rebuy_after_sell: boolean;
   sell_reached: boolean;
-  // 활성 슬랙 신호와 아직 끝나지 않은 주문의 방향.
+  // 활성 슬랙 신호와 아직 끝나지 않은 주문의 방향·당일 주문 실패.
   slack_signals: SlackSignal[];
   order_sides: Array<"buy" | "sell">;
+  order_failures?: OrderFailure[];
   // 활성 API 기록에 없는 증권사 미체결 주문도 새 슬랙 주문을 막는다.
   manual_orders: Array<{ side: "buy" | "sell"; price: number; quantity: number; source?: "api" | "hts" }>;
   is_next: boolean;
+};
+
+export type OrderFailure = {
+  side: "buy" | "sell";
+  reason: string;
+  at: string;
 };
 
 export type SlackSignal = {
@@ -448,20 +455,30 @@ const SIDE_WORDS = { buy: "매수", sell: "매도" } as const;
 
 /** 회차 상태 칸에 보일 것이 있는지 — 설정 표의 상태 요약도 같은 기준을 쓴다. */
 function hasRoundStatus(row: RoundRow): boolean {
-  return row.buy_reached || row.sell_reached || row.slack_signals.length > 0 || row.order_sides.length > 0 || row.manual_orders.length > 0;
+  return (
+    row.buy_reached
+    || row.sell_reached
+    || row.slack_signals.length > 0
+    || row.order_sides.length > 0
+    || (row.order_failures?.length ?? 0) > 0
+    || row.manual_orders.length > 0
+  );
 }
 
-/** 상태 칸 — 지정가에 닿았으면 도달(빨강), 슬랙 신호·주문이 나갔으면 방향을 붙여 매도슬랙·매수주문처럼(녹색).
+/** 상태 칸 — 지정가에 닿았으면 도달(빨강), 슬랙 신호·주문이 나갔으면 방향을 붙여 매도슬랙·매수주문처럼(녹색),
+ *  최근 주문 실패가 있으면 실패(주황)로 사유를 보여준다.
  *  회수할 수 있는 신호에만 버튼을 표시한다.
  *  `compact` 는 좁은 칸용 — 회차 번호를 글자로 앞에 두고 뱃지 여백·간격을 줄인다. */
 function RoundStatus({
   row,
   compact,
   onOpenSignal,
+  onOpenFailure,
 }: {
   row: RoundRow;
   compact: boolean;
   onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
+  onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
 }) {
   const currency = useTradeCurrency();
   const badges = [
@@ -487,6 +504,19 @@ function RoundStatus({
       <StatusBadge key={`order-${side}`} color="var(--tblr-green, #2fb344)" compact={compact}>
         {SIDE_WORDS[side]}주문
       </StatusBadge>
+    )),
+    ...(row.order_failures ?? []).map((failure) => (
+      <button
+        key={`failure-${failure.side}`}
+        type="button"
+        title={`${failure.at.slice(11, 16)} · ${failure.reason}`}
+        onClick={() => onOpenFailure(row, failure)}
+        style={{ all: "unset", cursor: "pointer", whiteSpace: "nowrap" }}
+      >
+        <StatusBadge color="var(--tblr-orange, #f76707)" compact={compact}>
+          {SIDE_WORDS[failure.side]}실패
+        </StatusBadge>
+      </button>
     )),
     ...row.manual_orders.map((order, index) => (
       <span key={`manual-${index}`} title={`${formatCurrencyPrice(order.price, currency)} · ${order.quantity.toLocaleString()}주`}>
@@ -985,6 +1015,7 @@ function AccountSettingsCard({
   onAccountChange,
   onSaved,
   onOpenSignal,
+  onOpenFailure,
   onSignalSent,
 }: {
   view: View;
@@ -994,6 +1025,7 @@ function AccountSettingsCard({
   onAccountChange: (accountId: string) => void;
   onSaved: (next: View) => void;
   onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
+  onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
   onSignalSent: () => Promise<void>;
 }) {
   const toast = useToast();
@@ -1394,7 +1426,7 @@ function AccountSettingsCard({
       cellRenderer: ({ data }: { data?: TradeListRow }) => (
         <span style={{ display: "inline-flex", gap: 6, alignItems: "center", whiteSpace: "nowrap", fontSize: "var(--fs-sm)" }}>
           {(data?.statusRounds ?? []).map((row) => (
-            <RoundStatus key={row.round} row={row} compact onOpenSignal={onOpenSignal} />
+            <RoundStatus key={row.round} row={row} compact onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
           ))}
         </span>
       ),
@@ -1409,7 +1441,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, updateRow, view.country_code, nowMs]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.country_code, nowMs]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",
@@ -1728,7 +1760,7 @@ function AccountSettingsCard({
         {details ? (
           <StrategySection key={details.strategy_id} view={details} mode={detailMode}
             poolLabel={poolLabel(details.pool)} krwRate={view.krw_rate}
-            onOpenSignal={onOpenSignal} onSignalSent={onSignalSent} />
+            onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} onSignalSent={onSignalSent} />
         ) : (
           <div className="tableMuted">전략을 저장하면 운용 상세가 표시됩니다.</div>
         )}
@@ -2060,6 +2092,7 @@ function StrategySection({
   poolLabel,
   krwRate,
   onOpenSignal,
+  onOpenFailure,
   onSignalSent,
 }: {
   view: StrategyView | FailedStrategy;
@@ -2068,6 +2101,7 @@ function StrategySection({
   poolLabel: string;
   krwRate: number | null;
   onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
+  onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
   onSignalSent: () => Promise<void>;
 }) {
   const currency = useTradeCurrency();
@@ -2305,7 +2339,7 @@ function StrategySection({
                       ) : null}
                     </td>
                     <td style={{ ...tdStyle, textAlign: "left", ...stickyCell(2) }}>
-                      <RoundStatus row={row} compact={false} onOpenSignal={onOpenSignal} />
+                      <RoundStatus row={row} compact={false} onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} />
                     </td>
                     <td style={{ ...tdStyle, color: "var(--text-muted)", ...stickyCell(3) }}>
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
@@ -2378,6 +2412,7 @@ export function StrategyTradeClient() {
   const [pendingAccountId, setPendingAccountId] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const [managingSignal, setManagingSignal] = useState<SlackSignalActionTarget | null>(null);
+  const [failureModal, setFailureModal] = useState<{ row: RoundRow; failure: OrderFailure } | null>(null);
 
   const load = useCallback(
     async (accountId: string | null, remembered = false) => {
@@ -2499,6 +2534,7 @@ export function StrategyTradeClient() {
             onAccountChange={(next) => void load(next)}
             onSaved={setView}
             onOpenSignal={openSignalModal}
+            onOpenFailure={(row, failure) => setFailureModal({ row, failure })}
             onSignalSent={() => load(view.account_id)}
           />
         </div>
@@ -2508,6 +2544,23 @@ export function StrategyTradeClient() {
           onClose={() => setManagingSignal(null)}
           onChanged={() => void load(view.account_id)}
         />
+        <AppModal
+          open={failureModal !== null}
+          title={failureModal ? `${failureModal.row.round}호 ${SIDE_WORDS[failureModal.failure.side]}실패` : "주문 실패"}
+          onClose={() => setFailureModal(null)}
+          footer={<button type="button" className="btn btn-primary" onClick={() => setFailureModal(null)}>확인</button>}
+        >
+          {failureModal ? (
+            <dl style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: 8, marginBottom: 12 }}>
+              <dt>종목</dt><dd>{failureModal.row.name} ({failureModal.row.ticker})</dd>
+              <dt>시각</dt><dd>{failureModal.failure.at.slice(0, 19).replace("T", " ")}</dd>
+              <dt>실패 사유</dt><dd style={{ color: "var(--up-color, #d64545)", fontWeight: 600 }}>{failureModal.failure.reason}</dd>
+            </dl>
+          ) : null}
+          <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+            슬랙 신호는 사유와 함께 회수됐으며, 한도·현금 등 조건이 해소되면 자동 또는 수동으로 다시 주문할 수 있습니다.
+          </p>
+        </AppModal>
       </TradeCurrencyContext.Provider>
     </PageFrame>
   );

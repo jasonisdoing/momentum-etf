@@ -805,9 +805,52 @@ def _run_post_order_updates(target: dict[str, Any], thread_text: str, blocks: li
             future.result()
 
 
+_PRECHECK_DETAIL_MARKER = "상세: "
+
+
 def _order_failure_text(label: str, exc: Exception) -> str:
     """주문 전 미전송 오류와 전송 단계 오류의 표현을 공통으로 결정한다."""
     return f"❌ {exc}" if isinstance(exc, OrderPrecheckError) else f"❌ {label} 주문 실패: {exc}"
+
+
+def _order_failure_detail(exc: Exception) -> str:
+    """슬랙 회수 한 줄과 화면 상태 사유에 넣을 핵심 실패 내용을 추출한다."""
+    text = " ".join(str(exc).split())
+    if isinstance(exc, OrderPrecheckError) and _PRECHECK_DETAIL_MARKER in text:
+        return text.split(_PRECHECK_DETAIL_MARKER, 1)[1].strip() or text
+    return text
+
+
+def _handle_order_failure(target: dict[str, Any], label: str, exc: Exception) -> None:
+    """미전송·거부가 확정된 주문 실패 시 슬랙 신호를 사유와 함께 회수하고 화면 흔적을 남긴다."""
+    from utils.strategy_trade_notify import forget_signal_log, record_order_failure
+
+    request = target["request"]
+    detail = _order_failure_detail(exc)
+    _release_reservation(target)
+    if request.get("mix_action_key") is None and request.get("round") is not None:
+        record_order_failure(request["strategy_id"], request["round"], request["side"], detail)
+    try:
+        withdrawn = withdraw_signal(target["thread_ts"], "order_failed", detail)
+    except ValueError:
+        withdrawn = False
+    if withdrawn:
+        if request.get("mix_action_key") is not None:
+            from utils.strategy_mix_orders import clear_mix_signal_thread
+
+            clear_mix_signal_thread(request["account_id"], request["ticker"], target["thread_ts"])
+        else:
+            forget_signal_log(target["thread_ts"])
+        return
+    send_thread_message(_order_failure_text(label, exc), thread_ts=target["thread_ts"])
+    _update_message(target, _open_blocks(request))
+
+
+def _clear_strategy_order_failure(request: dict[str, Any]) -> None:
+    if request.get("mix_action_key") is None and request.get("round") is not None:
+        from utils.strategy_trade_notify import clear_order_failure
+
+        clear_order_failure(request["strategy_id"], request["round"], request["side"])
 
 
 def _place_swap(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] | None:
@@ -828,14 +871,13 @@ def _place_swap(target: dict[str, Any], *, reraise: bool = False) -> dict[str, A
         if reraise:
             raise BrokerApiError(str(exc)) from exc
         return None
-    except Exception as exc:  # 슬랙 요청은 이미 응답했으므로 실패도 스레드로 알린다.
+    except Exception as exc:  # 슬랙 요청은 이미 응답했으므로 실패 시 사유를 남기고 신호를 회수한다.
         logger.exception("슬랙 매도 후 재매수 처리 실패")
-        send_thread_message(_order_failure_text(word, exc), thread_ts=target["thread_ts"])
-        _update_message(target, _open_blocks(request))
-        _release_reservation(target)
+        _handle_order_failure(target, word, exc)
         if reraise:
             raise
         return None
+    _clear_strategy_order_failure(request)
     sell, buy = result["sell"], result["buy"]
     text = f"✅ {word} 접수: {sell['strategy_label']} — 매도 {sell['quantity']:,}주 × {format_money(sell['price'], sell['country'])}"
     if buy is not None:
@@ -881,14 +923,13 @@ def _place(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] |
         if reraise:
             raise BrokerApiError(str(exc)) from exc
         return None
-    except Exception as exc:  # 슬랙 요청은 이미 응답했으므로 실패도 스레드로 알린다.
+    except Exception as exc:  # 슬랙 요청은 이미 응답했으므로 실패 시 사유를 남기고 신호를 회수한다.
         logger.exception("슬랙 모의 주문 처리 실패")
-        send_thread_message(_order_failure_text(side, exc), thread_ts=target["thread_ts"])
-        _update_message(target, _open_blocks(request))
-        _release_reservation(target)
+        _handle_order_failure(target, side, exc)
         if reraise:
             raise
         return None
+    _clear_strategy_order_failure(request)
     gap_pct = _signal_gap_pct(order)
     gap = f" · 신호 대비 {gap_pct:+.2f}%" if gap_pct is not None else ""
     request = _with_venue(request, order["venue"])

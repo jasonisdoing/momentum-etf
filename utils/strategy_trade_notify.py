@@ -25,6 +25,7 @@ KST = ZoneInfo("Asia/Seoul")
 logger = get_app_logger()
 _CONFIG_COLLECTION = "system_config"
 _SETTINGS_KEY = "strategy_trade_settings"
+_ORDER_FAILURES_KEY = "strategy_trade_order_failures"
 
 
 class _SentLog(dict):
@@ -76,6 +77,58 @@ def forget_signal_log(signal_ts: str) -> None:
     for key in removed:
         del sent_log[key]
     _save_sent_log(sent_log)
+
+
+def _failure_key(strategy_id: str, round_no: int, side: str) -> str:
+    return f"{strategy_id}:{round_no}-{side}"
+
+
+def _load_order_failures() -> dict[str, dict[str, Any]]:
+    """당일 주문 실패 흔적을 읽는다."""
+    from utils.db_manager import get_db_connection
+
+    db = get_db_connection()
+    if db is None:
+        return {}
+    doc = db[_CONFIG_COLLECTION].find_one({"_id": _ORDER_FAILURES_KEY}) or {}
+    stored = doc.get("failures")
+    return {str(k): v for k, v in stored.items() if isinstance(v, dict)} if isinstance(stored, dict) else {}
+
+
+def record_order_failure(strategy_id: str, round_no: int, side: str, reason: str) -> None:
+    """주문 실패 사유를 화면 상태 표시용으로 남긴다."""
+    from utils.db_manager import get_db_connection
+
+    db = get_db_connection()
+    if db is None:
+        return
+    key = _failure_key(strategy_id, round_no, side)
+    db[_CONFIG_COLLECTION].update_one(
+        {"_id": _ORDER_FAILURES_KEY},
+        {
+            "$set": {
+                f"failures.{key}": {
+                    "strategy_id": strategy_id,
+                    "round": round_no,
+                    "side": side,
+                    "reason": str(reason).strip(),
+                    "at": datetime.now(KST).isoformat(),
+                }
+            }
+        },
+        upsert=True,
+    )
+
+
+def clear_order_failure(strategy_id: str, round_no: int, side: str) -> None:
+    """후속 주문이 접수되면 이전 실패 흔적을 지운다."""
+    from utils.db_manager import get_db_connection
+
+    db = get_db_connection()
+    if db is None:
+        return
+    key = _failure_key(strategy_id, round_no, side)
+    db[_CONFIG_COLLECTION].update_one({"_id": _ORDER_FAILURES_KEY}, {"$unset": {f"failures.{key}": ""}})
 
 
 def _trigger_key(trigger: dict[str, Any]) -> str:
@@ -317,13 +370,29 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
         }
     strategy_ids = [strategy_view["strategy_id"] for strategy_view in view["strategies"]]
     order_keys = active_order_keys(strategy_ids)
+    today = datetime.now(KST).strftime("%Y-%m-%d")
+    failures = {
+        failure_key: failure
+        for failure_key, failure in _load_order_failures().items()
+        if str(failure.get("at") or "").startswith(today)
+    }
     for strategy_view in view["strategies"]:
+        if "error" in strategy_view:
+            continue
         for row in strategy_view["rounds"]:
             key = (strategy_view["strategy_id"], row["round"])
             row["slack_signals"] = [
                 {"side": side, **slack_keys[(*key, side)]} for side in ("buy", "sell") if (*key, side) in slack_keys
             ]
             row["order_sides"] = [side for side in ("buy", "sell") if (*key, side) in order_keys]
+            row["order_failures"] = [
+                {"side": side, "reason": failure["reason"], "at": failure["at"]}
+                for side in ("buy", "sell")
+                if side not in row["order_sides"]
+                and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
+                and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))
+                is not None
+            ]
     return view
 
 

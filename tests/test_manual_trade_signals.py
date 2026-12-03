@@ -130,6 +130,7 @@ class ManualOrdersTest(TestCase):
         self.messages = MemoryCollection()
         self.orders = MemoryCollection()
         self.sent = {}
+        self.failures = {}
         self.strategy = {
             "strategy_id": "s1",
             "account_id": "a1",
@@ -183,6 +184,9 @@ class ManualOrdersTest(TestCase):
             ),
             patch.object(notify, "_load_sent_log", side_effect=lambda: deepcopy(self.sent)),
             patch.object(notify, "_save_sent_log", side_effect=self.save),
+            patch.object(notify, "_load_order_failures", side_effect=lambda: deepcopy(self.failures)),
+            patch.object(notify, "record_order_failure", side_effect=self._record_failure),
+            patch.object(notify, "clear_order_failure", side_effect=self._clear_failure),
             patch.object(notify, "build_message", return_value="신호"),
             patch.object(orders, "find_duplicate_order", return_value=None),
             patch.object(orders, "is_instrument_trading_time", return_value=True),
@@ -217,6 +221,18 @@ class ManualOrdersTest(TestCase):
         ):
             p.start()
             self.addCleanup(p.stop)
+
+    def _record_failure(self, strategy_id, round_no, side, reason):
+        self.failures[notify._failure_key(strategy_id, round_no, side)] = {
+            "strategy_id": strategy_id,
+            "round": round_no,
+            "side": side,
+            "reason": str(reason).strip(),
+            "at": datetime.now(notify.KST).isoformat(),
+        }
+
+    def _clear_failure(self, strategy_id, round_no, side):
+        self.failures.pop(notify._failure_key(strategy_id, round_no, side), None)
 
     def save(self, value):
         if isinstance(value, notify._SentLog):
@@ -1498,6 +1514,82 @@ class ManualOrdersTest(TestCase):
         self.assertEqual(auto_first["quantity"], 200)
         self.assertEqual(second["quantity"], 100)
 
+    def test_order_failure_withdraws_with_reason_records_screen_status_and_clears_on_success(self):
+        from utils.strategy_trade_orders import OrderPrecheckError
+
+        target = {
+            "request": {
+                "env": "live",
+                "account_id": "a1",
+                "ticker": "ETF",
+                "strategy_id": "s1",
+                "pool": "test",
+                "side": "buy",
+                "round": 1,
+                "label": "종목",
+                "quantity": 10,
+                "rebuy": False,
+            },
+            "channel": "test",
+            "message_ts": "reply",
+            "thread_ts": "1",
+        }
+        self.manual()
+        self.assertIn("s1:1-buy", self.sent)
+        failure = OrderPrecheckError(
+            "주문 전 확인에 실패했습니다. 주문은 전송하지 않았습니다. 다시 시도해주세요. 상세: 오늘 순매수 건수 한도(5건)를 넘습니다."
+        )
+        with (
+            patch.object(slack, "place_order", side_effect=failure),
+            patch.object(slack, "_update_message"),
+            patch.object(slack, "_note_blocks", return_value=[]),
+            patch.object(slack, "_open_blocks", return_value=[]) as reopen,
+            patch.object(slack, "_release_reservation") as release,
+            patch.object(slack, "logger"),
+            patch.object(threads, "update_slack_message") as slack_update,
+            patch.object(threads, "_delete_replies"),
+            patch.object(threads, "_forget_replies"),
+        ):
+            self.assertIsNone(slack._place(target))
+
+        release.assert_called_once_with(target)
+        reopen.assert_not_called()
+        slack_update.assert_called_once()
+        withdrawn_line = slack_update.call_args.args[0]
+        self.assertIn("주문 실패", withdrawn_line)
+        self.assertIn("오늘 순매수 건수 한도(5건)를 넘습니다.", withdrawn_line)
+        # 발송 이력이 비워져 조건 해소 시 다음 배치·수동 주문이 다시 시도할 수 있고, 화면 상태에 실패 사유가 남는다.
+        self.assertNotIn("s1:1-buy", self.sent)
+        view = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})
+        self.assertEqual(view["strategies"][0]["rounds"][0]["slack_signals"], [])
+        self.assertEqual(len(view["strategies"][0]["rounds"][0]["order_failures"]), 1)
+        self.assertEqual(view["strategies"][0]["rounds"][0]["order_failures"][0]["side"], "buy")
+        self.assertIn("순매수 건수 한도", view["strategies"][0]["rounds"][0]["order_failures"][0]["reason"])
+
+        # 이후 주문이 접수되면 실패 흔적은 지워진다.
+        with (
+            patch.object(
+                slack,
+                "place_order",
+                return_value={
+                    "id": "ord-1",
+                    "strategy_label": "종목",
+                    "quantity": 10,
+                    "price": 100,
+                    "country": "kor",
+                    "venue": "KRX",
+                    "signal_price": None,
+                },
+            ),
+            patch.object(slack, "_run_post_order_updates"),
+            patch.object(slack, "_update_message"),
+            patch.object(slack, "_note_blocks", return_value=[]),
+            patch.object(slack, "_cancel_blocks", return_value=[]),
+        ):
+            self.assertIsNotNone(slack._place(target))
+        view = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})
+        self.assertEqual(view["strategies"][0]["rounds"][0]["order_failures"], [])
+
 
 class TradeLedgerRecoveryTest(TestCase):
     """회차 복구·설정 저장·주문 차단이 실제 보유를 추정값으로 바꾸지 않는지 검증한다."""
@@ -1835,15 +1927,24 @@ class MeritzOrderTransportTest(TestCase):
                 patch.object(slack, "_open_blocks", return_value=[]) as reopen,
                 patch.object(slack, "send_thread_message") as send,
                 patch.object(slack, "_release_reservation") as release,
+                patch.object(slack, "withdraw_signal", return_value=True) as withdraw,
+                patch("utils.strategy_trade_notify.forget_signal_log") as forget,
+                patch("utils.strategy_trade_notify.record_order_failure") as record_fail,
                 patch.object(slack, "logger"),
             ):
                 self.assertIsNone(slack._place(target))
                 if safe_to_retry:
                     release.assert_called_once_with(target)
-                    reopen.assert_called_once()
-                    self.assertIn("주문은 전송하지 않았습니다", send.call_args.args[0])
+                    withdraw.assert_called_once_with(
+                        "root", "order_failed", "주문 전 조회 실패. 주문은 전송하지 않았습니다."
+                    )
+                    forget.assert_called_once_with("root")
+                    record_fail.assert_called_once()
+                    reopen.assert_not_called()
+                    send.assert_not_called()
                 else:
                     release.assert_not_called()
+                    withdraw.assert_not_called()
                     reopen.assert_not_called()
                     self.assertIn("접수 여부", send.call_args.args[0])
         self.mocks["post"].assert_not_called()
