@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from fastapi_app.dependencies import require_internal_token
 from utils.system_service import (
     BatchAlreadyRunningError,
+    BatchUnavailableError,
     JobCancelForbiddenError,
     SystemAction,
     extract_job_logs_for_run,
@@ -39,7 +40,7 @@ def get_system_config(_: None = Depends(require_internal_token)) -> dict[str, ob
 def post_system_action(payload: SystemActionRequest, _: None = Depends(require_internal_token)) -> dict[str, str]:
     try:
         return {"message": trigger_system_action(payload.action)}
-    except BatchAlreadyRunningError as exc:
+    except (BatchAlreadyRunningError, BatchUnavailableError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

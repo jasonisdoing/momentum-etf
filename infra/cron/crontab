@@ -92,5 +92,7 @@ APP_DIR=/home/ubuntu/apps/momentum-etf
 0,10,20,30,40,50 0-3 * * 2-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py strategy_mix_notify_us python scripts/strategy_mix_notify.py us >> logs/cron/strategy_mix_notify_us.log 2>&1
 0,10,20,30,40,50 4,5 * * 2-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py strategy_mix_notify_us python scripts/strategy_mix_notify.py us >> logs/cron/strategy_mix_notify_us.log 2>&1
 
-# ── 증권사 잔고 동기화 (월~토 24시간, 10분 간격) — 데이터 집계(00·10·…분) 2분 전 ──
-8-58/10 * * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py broker_balance_sync python scripts/broker_balance_sync.py >> logs/cron/broker_balance_sync.log 2>&1
+# ── 메리츠 잔고 동기화 — 점검 시간(23:50~00:15)을 제외하고 데이터 집계 2분 전 ──
+18-58/10 0 * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py broker_balance_sync python scripts/broker_balance_sync.py >> logs/cron/broker_balance_sync.log 2>&1
+8-58/10 1-22 * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py broker_balance_sync python scripts/broker_balance_sync.py >> logs/cron/broker_balance_sync.log 2>&1
+8-48/10 23 * * 1-6 cd $APP_DIR && mkdir -p logs/cron && docker compose exec -T fastapi_app python infra/cron/run_batch.py broker_balance_sync python scripts/broker_balance_sync.py >> logs/cron/broker_balance_sync.log 2>&1

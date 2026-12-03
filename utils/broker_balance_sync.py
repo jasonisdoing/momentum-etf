@@ -1,4 +1,4 @@
-"""증권사 잔고 동기화 배치 — `broker_api` 연동이 저장된 계좌를 순회해 잔고를 덮어쓴다.
+"""메리츠 잔고 동기화 배치 — 메리츠 API 연동 계좌의 잔고를 덮어쓴다.
 
 수동 '증권사 데이터 덮어쓰기' 와 같은 저장·알림 함수(`apply_broker_balance`)를 쓴다 — 배치든 사람이든
 현금·수량·평단이 하나라도 바뀌면 슬랙으로 알린다.
@@ -8,20 +8,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime
 from time import sleep
 from time import time as epoch_time
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from utils.batch_windows import MERITZ_BALANCE_JOB, batch_resume_at
 from utils.logger import get_app_logger
 
 logger = get_app_logger()
 
 _STATE_KEY = "broker_balance_sync_state"
 _KST = ZoneInfo("Asia/Seoul")
-_MERITZ_BALANCE_OPEN = time(0, 15)
-_MERITZ_BALANCE_CLOSE = time(23, 50)
 # 갱신 가능 시각을 기다린 뒤 계좌별로 짧게 재시도한다. 소진 시에만 장애로 확정한다.
 _MERITZ_RETRY_DELAYS_SECONDS = (2, 5, 10)
 
@@ -130,7 +129,7 @@ def apply_broker_balance(account_id: str, fetched: dict[str, Any], *, trigger: s
 
     ``trigger`` 는 누가 바꿨는지(슬랙 문구) — "배치"·"수동 덮어쓰기".
     """
-    from services.broker_api_service import apply_fetched_balance
+    from services.broker_api_service import MERITZ_PROVIDER, apply_fetched_balance
     from utils.portfolio_io import load_portfolio_master
 
     diff = _diff_lines(load_portfolio_master(account_id), fetched)
@@ -138,8 +137,9 @@ def apply_broker_balance(account_id: str, fetched: dict[str, Any], *, trigger: s
     if diff:
         valuation = _account_valuation_label(account_id)
         changes = "\n".join(f"{index}. {line}" for index, line in enumerate(diff, start=1))
+        label = "메리츠" if fetched["provider"] == MERITZ_PROVIDER else "증권사"
         _notify(
-            f"🔄 증권사 잔고 반영({trigger}) — {account_id} ({fetched['provider']}) {valuation}\n"
+            f"🔄 {label} 잔고 반영({trigger}) — {account_id} ({fetched['provider']}) {valuation}\n"
             f"변경 {len(diff)}건\n{changes}"
         )
     return {**applied, "changed": bool(diff)}
@@ -210,27 +210,25 @@ def _retry_lines(history: dict[str, list[str]], account_id: str) -> str:
 
 
 def sync_all() -> dict[str, Any]:
-    """연동 계좌를 동기화하고, 메리츠 인증 갱신은 계좌별 가능 시각 이후 제한적으로 다시 조회한다."""
+    """메리츠 계좌를 동기화하고, 인증 갱신은 계좌별 가능 시각 이후 제한적으로 다시 조회한다."""
     from services.broker_api_service import MERITZ_PROVIDER
     from services.meritz_api_service import MeritzTokenExpiredError, MeritzTokenRefreshPendingError
     from utils.account_settings_store import load_live_account_docs
 
-    accounts: list[tuple[str, str]] = []
-    for doc in load_live_account_docs():
-        provider = str((doc.get("broker_api") or {}).get("provider") or "").strip().upper()
-        if provider:
-            accounts.append((doc["account_id"], provider))
+    accounts = [
+        doc["account_id"]
+        for doc in load_live_account_docs()
+        if str((doc.get("broker_api") or {}).get("provider") or "").strip().upper() == MERITZ_PROVIDER
+    ]
 
     results: dict[str, dict[str, Any]] = {}
     history: dict[str, list[str]] = {}  # 토큰 만료로 재시도 대상이 된 계좌의 시도 기록
-    new_failures: list[tuple[str, str, str]] = []
+    new_failures: list[tuple[str, str]] = []
     retry_times: dict[str, float] = {}
 
-    def attempt(account_id: str, provider: str) -> bool:
+    def attempt(account_id: str) -> bool:
         """동기화 한 번 — 토큰 만료로 다시 시도할 계좌면 True. 그 밖의 실패는 바로 확정한다."""
-        if provider == MERITZ_PROVIDER and not (
-            _MERITZ_BALANCE_OPEN <= datetime.now(_KST).time() < _MERITZ_BALANCE_CLOSE
-        ):
+        if batch_resume_at(MERITZ_BALANCE_JOB, datetime.now(_KST)) is not None:
             results[account_id] = {"account_id": account_id, "ok": True, "skipped": True}
             return False
         try:
@@ -248,38 +246,36 @@ def sync_all() -> dict[str, Any]:
             results[account_id] = {"account_id": account_id, "ok": False, "error": message}
             logger.warning("[BROKER-SYNC] %s 동기화 실패: %s", account_id, message)
             if not _load_failing(account_id):
-                new_failures.append((account_id, provider, message))
+                new_failures.append((account_id, message))
             return False
         if account_id in history:
             history[account_id].append(_attempt_record("성공"))
         if _load_failing(account_id):
             _save_failing(account_id, False)
             if account_id not in history:
-                _notify(f"✅ 증권사 잔고 동기화 복구 — {account_id} ({provider})")
+                _notify(f"✅ 메리츠 잔고 동기화 복구 — {account_id}")
         return False
 
-    pending: dict[str, tuple[str, int, float]] = {}
-    for account_id, provider in accounts:
-        if attempt(account_id, provider):
+    pending: dict[str, tuple[int, float]] = {}
+    for account_id in accounts:
+        if attempt(account_id):
             pending[account_id] = (
-                provider,
                 0,
                 max(retry_times[account_id], epoch_time() + _MERITZ_RETRY_DELAYS_SECONDS[0]),
             )
     while pending:
-        account_id = min(pending, key=lambda key: pending[key][2])
-        provider, index, due = pending[account_id]
+        account_id = min(pending, key=lambda key: pending[key][1])
+        index, due = pending[account_id]
         remaining = due - epoch_time()
         if remaining > 0:
             sleep(min(remaining, 30))
             continue
         del pending[account_id]
-        if not attempt(account_id, provider):
+        if not attempt(account_id):
             continue
         index += 1
         if index < len(_MERITZ_RETRY_DELAYS_SECONDS):
             pending[account_id] = (
-                provider,
                 index,
                 max(retry_times[account_id], epoch_time() + _MERITZ_RETRY_DELAYS_SECONDS[index]),
             )
@@ -287,27 +283,26 @@ def sync_all() -> dict[str, Any]:
             message = results[account_id]["error"]
             logger.warning("[BROKER-SYNC] %s 인증 갱신 재시도 소진: %s", account_id, message)
             if not _load_failing(account_id):
-                new_failures.append((account_id, provider, message))
+                new_failures.append((account_id, message))
 
     retried_ok = [
         account_id for account_id in history if results[account_id]["ok"] and not results[account_id].get("skipped")
     ]
     if retried_ok:
         body = "\n".join(f"• {account_id}\n{_retry_lines(history, account_id)}" for account_id in retried_ok)
-        _notify(f"ℹ️ *증권사 잔고 동기화 — 인증 갱신 후 성공 ({len(retried_ok)}개 계좌)*\n{body}")
+        _notify(f"ℹ️ *메리츠 잔고 동기화 — 인증 갱신 후 성공 ({len(retried_ok)}개 계좌)*\n{body}")
 
     notification_handled = True
     if new_failures:
         lines = "\n".join(
-            f"• {account_id} ({provider}): {message}"
-            + (f"\n{_retry_lines(history, account_id)}" if account_id in history else "")
-            for account_id, provider, message in new_failures
+            f"• {account_id}: {message}" + (f"\n{_retry_lines(history, account_id)}" if account_id in history else "")
+            for account_id, message in new_failures
         )
-        notification_handled = _notify(f"<!channel> 🚨 *증권사 잔고 동기화 실패 — {len(new_failures)}개 계좌*\n{lines}")
+        notification_handled = _notify(f"<!channel> 🚨 *메리츠 잔고 동기화 실패 — {len(new_failures)}개 계좌*\n{lines}")
         if notification_handled:
-            for account_id, _, message in new_failures:
+            for account_id, message in new_failures:
                 _save_failing(account_id, True, message)
     return {
-        "accounts": [results[account_id] for account_id, _ in accounts],
+        "accounts": [results[account_id] for account_id in accounts],
         "notification_handled": notification_handled,
     }

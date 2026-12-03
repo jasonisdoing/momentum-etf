@@ -2594,8 +2594,7 @@ class TokenRefreshBatchRecoveryTest(TestCase):
             patch.object(sync, "_notify", return_value=True) as notify_slack,
             patch.object(sync, "epoch_time", side_effect=lambda: clock[0]),
             patch.object(sync, "sleep", side_effect=sleep),
-            patch.object(sync, "_MERITZ_BALANCE_OPEN", datetime.min.time()),
-            patch.object(sync, "_MERITZ_BALANCE_CLOSE", datetime.max.time()),
+            patch.object(sync, "batch_resume_at", return_value=None),
         ):
             result = sync.sync_all()
         return result, calls, notify_slack, save

@@ -3,13 +3,14 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from config import LOCAL_QUEUE_WORKER_ENABLED
 from utils.batch_queue import LOCAL_ONLY_JOBS, lane_of
+from utils.batch_windows import MERITZ_BALANCE_JOB, batch_pause_message, batch_resume_at, is_meritz_balance_time
 from utils.db_manager import get_db_connection
 from utils.env import load_env_if_present
 from utils.ticker_registry import load_ticker_type_configs
@@ -131,14 +132,21 @@ SCHEDULE_ROWS = [
     # ② 증권사 연동 — 잔고 동기화 → 사고팔기 신호·주문 버튼 → 슬랙 주문 결과 순서로 이어진다.
     {
         "no": 5,
-        "key": "broker_balance_sync",
+        "key": MERITZ_BALANCE_JOB,
         "group": "증권사 연동",
-        "job": "증권사 잔고 동기화",
-        "target": "API 연동(broker_api) 저장된 계좌",
-        "cadence": "월~토 24시간 10분 간격 KST (08·18·…·58분)",
+        "job": "메리츠 잔고 동기화",
+        "target": "메리츠 API 연동 계좌",
+        "cadence": "월~토 10분 간격 KST · 메리츠 점검 시간 제외",
         "command": "python scripts/broker_balance_sync.py",
-        # 데이터 집계(00·10·…분) 2분 전에 실행한다. 메리츠 서비스 시간 외에는 해당 계좌 동기화를 건너뛴다.
-        "schedule": {"minutes": list(range(8, 60, 10)), "hours": list(range(24)), "weekdays": _WEEKDAYS_MON_SAT},
+        "schedule": {
+            "slots": [
+                {"hour": hour, "minute": minute}
+                for hour in range(24)
+                for minute in range(8, 60, 10)
+                if is_meritz_balance_time(time(hour, minute))
+            ],
+            "weekdays": _WEEKDAYS_MON_SAT,
+        },
     },
     {
         "no": 6,
@@ -1347,6 +1355,7 @@ def load_system_data() -> dict[str, object]:
                     else ("SERVER/LOCAL" if LOCAL_QUEUE_WORKER_ENABLED else "SERVER")
                 ),
                 "lane": lane_of(row["key"]),
+                "blocked_reason": _batch_blocked_reason(row["key"]),
             }
             for row in SCHEDULE_ROWS
         ],
@@ -1382,12 +1391,21 @@ def _build_next_run_payload(schedule: dict | None) -> dict[str, str | None]:
     }
 
 
+def _batch_blocked_reason(job_key: str) -> str | None:
+    resume = batch_resume_at(job_key, datetime.now(timezone.utc))
+    return batch_pause_message(resume) if resume is not None else None
+
+
 class BatchAlreadyRunningError(RuntimeError):
     """다른 배치가 실행 중일 때 트리거 요청을 거부하기 위한 예외."""
 
 
 class DeployInProgressError(RuntimeError):
     """배포 진행 중에는 수동 배치를 거부한다."""
+
+
+class BatchUnavailableError(RuntimeError):
+    """배치가 서비스 점검 시간이라 실행할 수 없다."""
 
 
 class JobCancelForbiddenError(RuntimeError):
@@ -1451,6 +1469,8 @@ def trigger_system_action(action: SystemAction) -> str:
     script_rel = _SCRIPT_BY_ACTION[action]
     label = _LABEL_BY_ACTION.get(action, action)
     result = enqueue(action, script_rel, triggered_by="manual", arguments=_ARGS_BY_ACTION.get(action))
+    if result.get("blocked_until") is not None:
+        raise BatchUnavailableError(str(result["reason"]))
     if not result.get("enqueued"):
         return f"[시스템-배치] {label} 이미 큐에 있습니다 ({result.get('reason')})."
     return f"[시스템-배치] {label} 큐에 추가됨. 워커가 순서대로 실행합니다."

@@ -1,4 +1,4 @@
-"""증권사 잔고 동기화 배치 (무인자 실행 — 스케줄러용).
+"""메리츠 잔고 동기화 배치 (무인자 실행 — 스케줄러용).
 
 계좌 설정에 API 연동(broker_api)이 저장된 계좌들의 잔고·보유를 증권사 값으로
 덮어쓴다. 실패는 계좌별로 격리되고, 슬랙은 실패 시작·복구 시 1회씩만 보낸다.
@@ -22,7 +22,7 @@ def main() -> int:
     result = sync_all()
     rows = result["accounts"]
     if not rows:
-        print("[broker_balance_sync] 연동된 계좌 없음")
+        print("[broker_balance_sync] 메리츠 연동 계좌 없음")
         return 0
     for row in rows:
         if row.get("skipped"):

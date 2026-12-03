@@ -30,6 +30,7 @@ from typing import Any
 
 from pymongo.errors import DuplicateKeyError
 
+from utils.batch_windows import batch_pause_message, batch_resume_at
 from utils.db_manager import get_db_connection
 from utils.logger import get_app_logger
 
@@ -50,7 +51,6 @@ _HEARTBEAT_STALE_MINUTES = 5
 # 무거운 계산이라 서버(약한 VM)에서 돌리면 안 되고, 로컬 워커(APP_TYPE=Local)만 픽하게 하는 잡들.
 # (서버 워커는 이 잡들을 claim 하지 않는다 → 로컬이 꺼져 있으면 pending 으로 대기)
 # db_backup: 백업 폴더가 로컬 디스크라 서버 워커가 잡으면 안 된다.
-# (broker_balance_sync 는 나무증권 토큰을 DB 로 공유하므로 어느 워커든 잡아도 된다 — broker_api_service 참고)
 LOCAL_ONLY_JOBS: set[str] = {"db_backup"}
 
 # 잡 → 레인. 레인당 running 1건(서버·로컬 합산), 레인끼리는 병렬.
@@ -157,6 +157,10 @@ def enqueue(
     같은 job_name 이 pending/running 이면 추가하지 않고 기존 항목 반환.
     triggered_by: "manual" (사용자 클릭) 또는 "schedule" (스케줄러).
     """
+    now = _now_utc()
+    resume = batch_resume_at(job_name, now)
+    if resume is not None:
+        return {"enqueued": False, "reason": batch_pause_message(resume), "blocked_until": resume}
     db = get_db_connection()
     if db is None:
         raise RuntimeError("DB 연결 실패 — 큐 enqueue 불가")
@@ -166,7 +170,6 @@ def enqueue(
     if existing:
         return {"enqueued": False, "reason": f"이미 큐에 있음 (status={existing.get('status')})", "item": existing}
 
-    now = _now_utc()
     doc = {
         "job_name": job_name,
         "script_path": script_path,
@@ -201,7 +204,6 @@ def claim_next_pending() -> dict[str, Any] | None:
     if db is None:
         return None
     coll = db[BATCH_QUEUE_COLLECTION]
-    now = _now_utc()
     worker_app_type = (os.environ.get("APP_TYPE") or "").strip() or "Server"
     from config import LOCAL_QUEUE_WORKER_ENABLED
 
@@ -214,7 +216,7 @@ def claim_next_pending() -> dict[str, Any] | None:
         claim_filter["local_only"] = True
 
     busy_lanes: set[str] = set()
-    skipped_ids: list[Any] = []  # lane 필드가 없는 옛 문서는 레인 제외 조건에 안 걸려 id 로 뺀다
+    skipped_ids: list[Any] = []  # 시간 제한이 있거나 레인 조건으로 제외할 수 없는 옛 문서를 건너뛴다.
     while True:
         candidate_filter = dict(claim_filter)
         if busy_lanes:
@@ -224,6 +226,10 @@ def claim_next_pending() -> dict[str, Any] | None:
         candidate = coll.find_one(candidate_filter, sort=[("triggered_at", 1)])
         if not candidate:
             return None
+        now = _now_utc()
+        if batch_resume_at(candidate["job_name"], now) is not None:
+            skipped_ids.append(candidate["_id"])
+            continue
         # 배포 전에 쌓인 옛 문서는 lane 이 없다 — claim 시점에 채워야 인덱스가 레인으로 센다.
         lane = str(candidate.get("lane") or lane_of(str(candidate.get("job_name") or "")))
         try:

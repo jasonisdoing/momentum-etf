@@ -18,6 +18,7 @@ type SystemScheduleRow = {
   lane: string;
   cadence: string;
   command: string;
+  blocked_reason?: string | null;
 };
 
 type SystemLastRunInfo = {
@@ -376,6 +377,7 @@ const scheduleColumns: ColDef<ScheduleGridRow>[] = [
       const row = params.data as SystemScheduleGridRow | undefined;
       if (!row) return { cursor: "default" };
       if (row.running) return { cursor: "default", backgroundColor: "#fff8e1" };
+      if (row.blocked_reason) return { cursor: "not-allowed", color: "var(--text-muted)" };
       // 큐 기반: 다른 배치가 실행 중이어도 클릭 가능 (대기 큐에 추가됨)
       // 실행 중이 아닌 행은 명령어만 있어 한 줄로 둔다 — 2줄은 실행 중 prefix 가 붙을 때만.
       return { cursor: "pointer", whiteSpace: "nowrap" };
@@ -383,11 +385,13 @@ const scheduleColumns: ColDef<ScheduleGridRow>[] = [
     tooltipValueGetter: (params) => {
       const row = params.data as SystemScheduleGridRow | undefined;
       if (!row) return "";
+      if (row.blocked_reason) return row.blocked_reason;
       if (row.running) return "현재 실행 중입니다.";
       return `클릭 시 "${row.job}" 배치를 큐에 추가합니다 (워커가 순서대로 실행).`;
     },
     cellRenderer: (params: { value: string; data?: SystemScheduleGridRow }) => {
       const row = params.data;
+      if (row?.blocked_reason && !row.running) return <span aria-disabled="true">{row.blocked_reason}</span>;
       let badge: React.ReactNode = null;
       let cancelBtn: React.ReactNode = null;
       if (row?.running) {
@@ -714,6 +718,7 @@ export function SystemManager({
                   if (event.colDef.field !== "command") return;
                   const row = event.data as ScheduleGridRow | undefined;
                   if (!row || isGroupRow(row) || !row.key) return;
+                  if (row.blocked_reason) return;
                   // 큐 기반: 모든 작업 클릭 허용. running/pending 중복은 handleTriggerJob 내부에서 토스트 안내.
                   handleTriggerJob(row.key as SystemJobKey, row.job);
                 },

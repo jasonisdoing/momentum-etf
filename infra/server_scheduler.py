@@ -151,7 +151,7 @@ def _enqueue_from_schedule(job_name: str, script_path: str, arguments: list[str]
         if result.get("enqueued"):
             log.info("스케줄 → 큐 추가: %s", job_name)
         else:
-            log.info("스케줄 → 큐 무시 (중복): %s — %s", job_name, result.get("reason"))
+            log.info("스케줄 → 큐 추가 생략: %s — %s", job_name, result.get("reason"))
     except Exception as exc:
         log.exception("스케줄 enqueue 실패: %s — %s", job_name, exc)
 
