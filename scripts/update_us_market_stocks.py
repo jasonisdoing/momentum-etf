@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import argparse
-import functools
 import re
 import sys
 import time
@@ -44,7 +43,6 @@ from utils.index_constituents_loader import (  # noqa: E402
 )
 from utils.index_pool_alert import US_ALERT_COMBINED_TOP, notify_unregistered_market_stocks  # noqa: E402
 from utils.perf_metrics import period_sortino  # noqa: E402
-from utils.us_stock_market_service import load_us_market_companies  # noqa: E402
 from utils.yfinance_guard import download_daily_batched  # noqa: E402
 
 _HEADERS = {
@@ -128,26 +126,13 @@ def _fetch_classification(tickers: list[str]) -> dict[str, dict[str, str]]:
         return dict(pool.map(one, tickers))
 
 
-@functools.lru_cache(maxsize=1)
-def _us_companies() -> tuple[dict[str, Any], ...]:
-    """네이버 미국 상장 회사 명단 — S&P500 종목명(같은 회사 판정용 표기)에 쓴다. 한 실행에서 한 번만 받는다."""
-    return tuple(load_us_market_companies())
-
-
 def _fetch_sp500() -> list[dict[str, Any]]:
-    """S&P500 구성종목 — SPY(SPDR) 공식 전체 구성종목 중 **주식**(시세 조회 가능)만.
-
-    위키피디아 표를 쓰다가 옮겼다 — 문서 구조가 바뀌면 조용히 깨지고(나스닥100 이 그랬다), SPY 는
-    매일 공시돼 지수 변경이 하루 안에 반영된다. 현금·정리 중 증권(코드형 티커)은 시세 조회 대상이
-    아니라 빠진다. 이름은 네이버 미국 상장 회사 명단의 표기를 쓰고(같은 회사 판정이 이름 기준이다),
-    네이버 명단에 없을 때만 SPDR 표기를 쓴다.
-    """
+    """SPY 공식 보유 목록에서 시세 조회가 가능한 주식의 티커와 종목명을 가져온다."""
     holdings = fetch_spdr_us_holdings("SPY")
     if holdings is None:
         raise RuntimeError("SPY 가 SPDR 공식 상품 명단에 없습니다.")
-    names = {row["ticker"]: row["name"] for row in _us_companies()}
     return [
-        {"ticker": item["ticker"], "name": names.get(item["ticker"]) or item["name"]}
+        {"ticker": item["ticker"], "name": item["name"]}
         for item in holdings["holdings"]
         if item["price_lookup_supported"]
     ]
@@ -377,10 +362,14 @@ def _company_key(name: str) -> str:
     """클래스 표기를 뗀 회사명 정규화 키 — 같은 회사의 이중 상장(GOOGL/GOOG 등)을 묶는다.
 
     관측된 표기: "Alphabet Inc. (Class A)" · "Alphabet Inc. Class C Capital Stock" ·
-    "Fox Corporation (Class B)" · 보통주/우선주 ADR "Petroleo Brasileiro ADR Reptg 2" /
+    "ALPHABET INC CL C" · "FOX CORP CLASS B" · 보통주/우선주 ADR "Petroleo Brasileiro ADR Reptg 2" /
     "… ADR Reptg 2 Pref Shs"(PBR·PBR-A). 클래스·우선주 문구를 제거하고 영숫자만 남겨 비교한다.
     """
-    text = re.sub(r"\(class [a-z]\)|class [a-z]( capital| common)?( stock)?", "", str(name or "").lower())
+    text = re.sub(
+        r"\(class [a-z]\)|\b(?:class|cl) [a-z]\b(?: (?:capital|common) stock| stock| shares)?",
+        "",
+        str(name or "").lower(),
+    )
     text = re.sub(r"\b(pref|prf|preferred)( shs| shares| stock)?\b", "", text)
     return re.sub(r"[^a-z0-9]", "", text)
 

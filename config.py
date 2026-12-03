@@ -313,7 +313,7 @@ TOSS_INVEST_HEADERS = {
 
 
 # 네이버 미국 개별주 시가총액/업종 정보
-NAVER_US_STOCK_MARKET_VALUE_URL = "https://stock.naver.com/api/foreign/market/stock/global"
+NAVER_US_STOCK_MARKET_VALUE_URL = "https://stock.naver.com/api/stockSecurity/individual-stocks/v1/foreign"
 
 # 호주 MarketIndex QuoteAPI 설정
 AU_QUOTEAPI_URL = "https://quoteapi.com/api/v5/symbols"

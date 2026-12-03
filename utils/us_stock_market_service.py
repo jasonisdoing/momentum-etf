@@ -18,7 +18,12 @@ from utils.portfolio_io import load_all_holding_tickers
 logger = logging.getLogger(__name__)
 
 _SUPPORTED_MARKETS = {"NYS", "NSQ"}
-_NAVER_US_PAGE_SIZE_MAX = 200
+_NAVER_EXCHANGE_BY_MARKET = {"NSQ": "NASDAQ", "NYS": "NYSE", "AMX": "AMEX"}
+_NAVER_US_PAGE_SIZE_MAX = 100
+
+
+class _NaverPageServerError(RuntimeError):
+    """특정 종목이 포함된 페이지에서 발생할 수 있는 HTTP 500."""
 
 
 def _parse_float(value: Any) -> float | None:
@@ -41,13 +46,12 @@ def _fetch_us_market_value_page(
     market: str, start_idx: int, page_size: int, *, max_attempts: int = 3
 ) -> list[dict[str, Any]]:
     params = {
-        "nation": "USA",
-        "tradeType": market,
-        "orderType": "marketValue",
-        "startIdx": str(start_idx),
-        "pageSize": str(page_size),
+        "nationType": "USA",
+        "exchangeType": _NAVER_EXCHANGE_BY_MARKET[market],
+        "sortType": "marketCap",
+        "index": start_idx,
+        "size": page_size,
     }
-    # 네이버 API 가 간헐적으로 5xx/타임아웃을 내므로 짧게 재시도한다 (일시 장애 흡수).
     for attempt in range(1, max_attempts + 1):
         try:
             resp = requests.get(
@@ -55,8 +59,12 @@ def _fetch_us_market_value_page(
             )
             resp.raise_for_status()
             payload = resp.json()
-        except Exception as exc:
-            if attempt < max_attempts:
+        except requests.RequestException as exc:
+            status = (
+                exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+            )
+            retryable = status is None or status in (408, 429) or status >= 500
+            if retryable and attempt < max_attempts:
                 logger.warning(
                     "네이버 미국 주식 리스트 일시 오류 재시도 (%d/%d, market=%s): %s",
                     attempt,
@@ -66,18 +74,19 @@ def _fetch_us_market_value_page(
                 )
                 time.sleep(0.7 * attempt)
                 continue
-            logger.error("네이버 미국 주식 리스트 조회 실패 (market=%s, page_size=%s): %s", market, page_size, exc)
-            raise RuntimeError(f"네이버 미국 주식 리스트 조회에 실패했습니다: {exc}") from exc
+            error_type = _NaverPageServerError if status == 500 else RuntimeError
+            raise error_type(f"네이버 미국 주식 리스트 조회 실패 ({market}, {start_idx}페이지): {exc}") from exc
 
-        if not isinstance(payload, list):
-            raise RuntimeError("네이버 미국 주식 리스트 응답 형식이 올바르지 않습니다.")
-        return payload
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise RuntimeError(f"네이버 미국 주식 리스트 응답 형식 오류 ({market}, {start_idx}페이지)")
+        return items
 
-    raise RuntimeError("네이버 미국 주식 리스트 조회에 실패했습니다.")  # 도달 불가, 안전망
+    raise RuntimeError("네이버 미국 주식 리스트 조회에 실패했습니다.")
 
 
-# 페이지를 쪼갤 때 쓰는 크기 사다리 — 앞 크기가 다음 크기의 정수배라 `startIdx`(쪽 번호)가 정확히 이어진다.
-_SPLIT_PAGE_SIZES = (200, 100, 50, 25, 5, 1)
+# 페이지를 쪼갤 때 쓰는 크기 사다리 — 앞 크기가 다음 크기의 정수배라 `index`(쪽 번호)가 정확히 이어진다.
+_SPLIT_PAGE_SIZES = (_NAVER_US_PAGE_SIZE_MAX, 50, 25, 5, 1)
 # 한 번의 시총 수집에서 건너뛸 수 있는 항목 수 — 이보다 많으면 항목 문제가 아니라 장애로 보고 실패시킨다.
 _MAX_SKIPPED_ITEMS = 3
 
@@ -87,13 +96,11 @@ def _fetch_page_skipping_bad_items(
 ) -> list[dict[str, Any]]:
     """한 쪽을 받되, 특정 항목 때문에 쪽 전체가 500 이면 쪽을 쪼개 그 항목만 건너뛴다.
 
-    네이버 시총 목록에는 응답을 만들다 죽는 항목이 가끔 있다(NSQ 3874번째: 그 항목이 든 구간은
-    어떤 크기로 요청해도 500). 그대로 두면 미국 시총 순위 전체가 실패한다. 건너뛴 항목의
-    개수를 `skipped` 에 쌓고, 한도를 넘으면 장애로 보고 예외를 낸다.
+    건너뛴 항목의 개수를 `skipped` 에 쌓고, 한도를 넘으면 장애로 보고 예외를 낸다.
     """
     try:
         return _fetch_us_market_value_page(market, start_idx=page_index, page_size=page_size, max_attempts=2)
-    except RuntimeError as exc:
+    except _NaverPageServerError as exc:
         if page_size == 1:
             skipped.append(page_index)
             logger.warning(
@@ -127,10 +134,8 @@ _FUND_INDUSTRY_CODE_PREFIX = "5550"
 _PREFERRED_SYMBOL = re.compile(r"\S+ PR[A-Z]?")
 # 심볼에 PR 이 없는 우선주(GOOGM·GOOGN 「Alphabet … Mandatory Conv Prf Shs」, STRC)는 이름으로 거른다.
 # 단 ADR 은 남긴다 — 해외 회사의 미국 상장이 우선주 ADR 하나뿐인 경우가 있다(BBD 브라데스코).
-_PREFERRED_NAME = re.compile(r"\b(?:Prf|Pref|Preferred)\b", re.IGNORECASE)
+_PREFERRED_NAME = re.compile(r"\b(?:Prf|Pref|Preferred)\b|우선주", re.IGNORECASE)
 _ADR_NAME = re.compile(r"\bADRs?\b", re.IGNORECASE)
-# 거래정지 종목 — 네이버 `tradeStopType.code` 2(정지.Halted). 상장폐지·합병 진행 중이라 시세가 없다(CTRA).
-_HALTED_TRADE_STOP_CODE = "2"
 
 
 def _normalize_us_company_ticker(item: dict[str, Any]) -> str:
@@ -140,48 +145,14 @@ def _normalize_us_company_ticker(item: dict[str, Any]) -> str:
 
 def _is_eligible_us_company_item(item: dict[str, Any]) -> bool:
     """미국 상장 회사(펀드 업종·우선주·거래정지 제외) 여부."""
-    if str(item.get("reutersIndustryCode") or "").startswith(_FUND_INDUSTRY_CODE_PREFIX):
+    if str(item.get("sectorCode") or "").startswith(_FUND_INDUSTRY_CODE_PREFIX):
         return False
     if _PREFERRED_SYMBOL.fullmatch(str(item.get("symbolCode") or "").strip()):
         return False
-    name = str(item.get("englishCodeName") or "")
+    name = str(item.get("itemName") or "")
     if _PREFERRED_NAME.search(name) and not _ADR_NAME.search(name):
         return False
-    return str((item.get("tradeStopType") or {}).get("code") or "") != _HALTED_TRADE_STOP_CODE
-
-
-def _iter_us_market_companies():
-    """네이버 미국 시총 명단의 회사 항목(펀드 업종·우선주·거래정지 제외)을 `(티커, 항목)` 으로 낸다 — 시장별 시총 내림차순."""
-    skipped: list[int] = []
-    for market in _US_MARKET_CAP_MARKETS:
-        page_index = 0
-        market_tickers: set[str] = set()
-        while True:
-            skipped_before = len(skipped)
-            items = _fetch_page_skipping_bad_items(market, page_index, _NAVER_US_PAGE_SIZE_MAX, skipped)
-            page_skipped = len(skipped) - skipped_before
-            if not items and not page_skipped:
-                if page_index == 0:
-                    raise RuntimeError(f"네이버 미국 시총 명단이 비어 있습니다: {market}")
-                break
-
-            page_tickers: set[str] = set()
-            for item in items:
-                ticker = _normalize_us_company_ticker(item)
-                if not ticker:
-                    raise RuntimeError(f"네이버 미국 시총 명단에 티커가 없습니다: {market} {page_index}페이지")
-                if ticker in market_tickers or ticker in page_tickers:
-                    raise RuntimeError(f"네이버 미국 시총 명단의 페이지가 중복되었습니다: {market} {ticker}")
-                page_tickers.add(ticker)
-                if not _is_eligible_us_company_item(item):
-                    continue
-                yield ticker, item
-
-            market_tickers.update(page_tickers)
-            # 건너뛴 항목도 쪽을 채우던 자리라 개수에 더해야 마지막 쪽 판정이 어긋나지 않는다.
-            if len(items) + page_skipped < _NAVER_US_PAGE_SIZE_MAX:
-                break
-            page_index += 1
+    return item.get("tradableStatus") != "halt"
 
 
 def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
@@ -213,10 +184,10 @@ def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
                 page_tickers.add(ticker)
                 if not _is_eligible_us_company_item(item):
                     continue
-                cap = _parse_float(item.get("marketValue"))
+                cap = _parse_float(item.get("marketCap"))
                 if cap is None or cap <= 0:
                     continue
-                name = str(item.get("englishCodeName") or item.get("koreanCodeName") or ticker).strip()
+                name = str(item.get("itemName") or ticker).strip()
                 if cap > by_ticker.get(ticker, (0.0, ""))[0]:
                     by_ticker[ticker] = (cap, name)
                 collected += 1
@@ -231,20 +202,6 @@ def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
     if not by_ticker:
         raise RuntimeError("미국 시총 상위 종목을 불러오지 못했습니다.")
     ranked = sorted(by_ticker.items(), key=lambda pair: (-pair[1][0], pair[0]))[:limit]
-    return [{"ticker": ticker, "name": name, "market_cap": cap} for ticker, (cap, name) in ranked]
-
-
-def load_us_market_companies() -> list[dict[str, Any]]:
-    """미국 상장 회사 전체 `{ticker, name, market_cap}` — 시총 내림차순(네이버, 펀드·우선주·거래정지 제외)."""
-    by_ticker: dict[str, tuple[float, str]] = {}
-    for ticker, item in _iter_us_market_companies():
-        cap = _parse_float(item.get("marketValue"))
-        if cap is None or cap <= 0:
-            continue
-        name = str(item.get("englishCodeName") or item.get("koreanCodeName") or ticker).strip()
-        if cap > by_ticker.get(ticker, (0.0, ""))[0]:
-            by_ticker[ticker] = (cap, name)
-    ranked = sorted(by_ticker.items(), key=lambda pair: (-pair[1][0], pair[0]))
     return [{"ticker": ticker, "name": name, "market_cap": cap} for ticker, (cap, name) in ranked]
 
 
@@ -266,7 +223,7 @@ def load_us_stock_market(market: str, limit: int, min_market_cap_ukm: int = 0) -
     rows: list[dict[str, Any]] = []
 
     start_idx = 0
-    page_size = 100
+    page_size = _NAVER_US_PAGE_SIZE_MAX
 
     while len(rows) < target_count:
         items = _fetch_us_market_value_page(market, start_idx=start_idx, page_size=page_size)
@@ -274,34 +231,31 @@ def load_us_stock_market(market: str, limit: int, min_market_cap_ukm: int = 0) -
             break
 
         for item in items:
-            market_cap = _parse_float(item.get("marketValue"))
+            market_cap = _parse_float(item.get("marketCap"))
             if market_cap is None or market_cap < min_market_cap_usd:
                 continue
 
-            raw_ticker = str(item.get("symbolCode") or "").strip().upper()
-            if not raw_ticker:
+            ticker = _normalize_us_company_ticker(item)
+            if not ticker:
                 continue
-            ticker = raw_ticker.replace(".", "-") if "." in raw_ticker else raw_ticker
 
-            exchange = item.get("stockExchangeType") or {}
-            exchange_code = str(exchange.get("code") or market).strip().upper()
-            current_price = _parse_float(item.get("currentPrice") or item.get("closePrice"))
-            change_pct = _parse_float(item.get("fluctuationsRatio"))
+            current_price = _parse_float(item.get("currentPrice"))
+            change_pct = _parse_float(item.get("changeRate"))
 
             rows.append(
                 {
                     "rank": 0,
                     "ticker": ticker,
-                    "name": item.get("koreanCodeName") or item.get("englishCodeName") or ticker,
-                    "english_name": item.get("englishCodeName") or "",
-                    "industry": item.get("reutersIndustryName") or "",
-                    "market": exchange_code,
+                    "name": item.get("itemName") or ticker,
+                    "english_name": "",
+                    "industry": item.get("sectorName") or "",
+                    "market": market,
                     "ticker_pools": ", ".join(ticker_pool_map.get(ticker, [])),
                     "ticker_pool_types": ticker_pool_type_map.get(ticker, []),
                     "is_held": ticker in held_tickers,
                     "current_price": current_price,
                     "change_pct": change_pct,
-                    "volume": _parse_int(item.get("accumulatedTradingVolume")),
+                    "volume": _parse_int(item.get("tradingVolume")),
                     "market_cap": market_cap,
                     "return_1m_base_date": None,
                     "return_1m_base_price": None,
@@ -319,7 +273,9 @@ def load_us_stock_market(market: str, limit: int, min_market_cap_ukm: int = 0) -
             if len(rows) >= target_count:
                 break
 
-        start_idx += page_size
+        if len(items) < page_size:
+            break
+        start_idx += 1
 
     _apply_us_realtime_overlay(rows)
     rows.sort(key=lambda row: (-(row["market_cap"] or 0), row["ticker"]))
@@ -429,21 +385,19 @@ def fetch_naver_us_stock_info_map(tickers: set[str] | list[str] | tuple[str, ...
                 break
 
             for item in page:
-                raw_ticker = str(item.get("symbolCode") or "").strip().upper()
-                ticker = raw_ticker.replace(".", "-") if "." in raw_ticker else raw_ticker
+                ticker = _normalize_us_company_ticker(item)
                 if ticker not in targets or ticker in found:
                     continue
-                exchange = item.get("stockExchangeType") or {}
                 found[ticker] = {
                     "ticker": ticker,
-                    "name": item.get("koreanCodeName") or item.get("englishCodeName") or ticker,
-                    "english_name": item.get("englishCodeName") or "",
-                    "market": str(exchange.get("code") or market).strip().upper(),
-                    "industry": item.get("reutersIndustryName") or "",
-                    "market_cap": _parse_float(item.get("marketValue")),
-                    "dividend_yield_ttm": _parse_float(item.get("dividendYieldRatio")),
-                    "dividend_per_share_ttm": _parse_float(item.get("dividend")),
-                    "listing_date": item.get("listedAt"),
+                    "name": item.get("itemName") or ticker,
+                    "english_name": "",
+                    "market": market,
+                    "industry": item.get("sectorName") or "",
+                    "market_cap": _parse_float(item.get("marketCap")),
+                    "dividend_yield_ttm": _parse_float(item.get("dividendYield")),
+                    "dividend_per_share_ttm": _parse_float(item.get("dps")),
+                    "listing_date": None,
                 }
 
             if len(page) < _NAVER_US_PAGE_SIZE_MAX:

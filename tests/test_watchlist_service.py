@@ -143,29 +143,29 @@ class WatchlistAustraliaPoolTest(TestCase):
             calls.append((market, start_idx, page_size))
             if market == "NSQ":
                 return [
-                    {"symbolCode": "AAPL", "englishCodeName": "Apple Inc", "marketValue": "3500"},
+                    {"symbolCode": "AAPL", "itemName": "Apple Inc", "marketCap": "3500"},
                     {
                         "symbolCode": "TQQQ",
-                        "englishCodeName": "ProShares ETF",
-                        "reutersIndustryCode": "5550",
-                        "marketValue": "9999",
+                        "itemName": "ProShares ETF",
+                        "sectorCode": "5550",
+                        "marketCap": "9999",
                     },
-                    {"symbolCode": "GOOGM", "englishCodeName": "Alphabet Conv Prf", "marketValue": "9998"},
-                    {"symbolCode": "MSFT", "englishCodeName": "Microsoft Corp", "marketValue": "3200"},
+                    {"symbolCode": "GOOGM", "itemName": "Alphabet Conv Prf", "marketCap": "9998"},
+                    {"symbolCode": "MSFT", "itemName": "Microsoft Corp", "marketCap": "3200"},
                 ]
             if market == "NYS":
                 return [
-                    {"symbolCode": "BRK B", "englishCodeName": "Berkshire Hathaway", "marketValue": "1000"},
-                    {"symbolCode": "BAC PRL", "englishCodeName": "Bank of America PRL", "marketValue": "9997"},
+                    {"symbolCode": "BRK B", "itemName": "Berkshire Hathaway", "marketCap": "1000"},
+                    {"symbolCode": "BAC PRL", "itemName": "Bank of America PRL", "marketCap": "9997"},
                     {
                         "symbolCode": "HALT",
-                        "englishCodeName": "Halted Corp",
-                        "tradeStopType": {"code": "2"},
-                        "marketValue": "9996",
+                        "itemName": "Halted Corp",
+                        "tradableStatus": "halt",
+                        "marketCap": "9996",
                     },
-                    {"symbolCode": "BBD", "englishCodeName": "Banco Bradesco Preferred ADR", "marketValue": "900"},
+                    {"symbolCode": "BBD", "itemName": "Banco Bradesco Preferred ADR", "marketCap": "900"},
                 ]
-            return [{"symbolCode": "CBOEX", "englishCodeName": "Amex Corp", "marketValue": "100"}]
+            return [{"symbolCode": "CBOEX", "itemName": "Amex Corp", "marketCap": "100"}]
 
         with patch.object(us_stock_market_service, "_fetch_us_market_value_page", side_effect=fake_fetch):
             rows = us_stock_market_service.load_us_top_market_cap_companies(2)
@@ -178,7 +178,7 @@ class WatchlistAustraliaPoolTest(TestCase):
             ],
         )
         # 각 시장에서 상위 limit개만 채우면 다음 페이지(start_idx=1)를 조회하지 않는다.
-        self.assertEqual(calls, [("NSQ", 0, 200), ("NYS", 0, 200), ("AMX", 0, 200)])
+        self.assertEqual(calls, [("NSQ", 0, 100), ("NYS", 0, 100), ("AMX", 0, 100)])
 
     def test_load_kor_top_market_cap_stocks_filters_etfs_and_keeps_preferred(self):
         from utils import kor_stock_market_service
