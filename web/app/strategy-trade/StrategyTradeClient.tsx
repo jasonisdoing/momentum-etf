@@ -1337,7 +1337,7 @@ function AccountSettingsCard({
       field: "mode",
       headerName: "활성화",
       headerTooltip: "수동: 슬랙/웹 확인 주문 · 자동: 신호 시 즉시 주문 · 중단: 사고팔기 제외",
-      width: 102,
+      width: 88,
       pinned: "left",
       sortable: false,
       editable: false,
@@ -1418,7 +1418,7 @@ function AccountSettingsCard({
               },
             } satisfies ColDef<TradeListRow>,
             sessionTradeColumn(view.market_date, currency),
-            tradeCountColumn("recentTradeCount", "거래(30일)", "최근 30일(달력) 매수 / 매도 체결 횟수"),
+            { ...tradeCountColumn("recentTradeCount", "거래(30일)", "최근 30일(달력) 매수 / 매도 체결 횟수"), width: 155 },
             {
               field: "heldRounds", headerName: "보유", headerTooltip: "보유 회차 / 저장된 전체 회차", width: 58, type: "rightAligned",
               cellStyle: ({ data }) => ({
