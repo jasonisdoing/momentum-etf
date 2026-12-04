@@ -172,7 +172,7 @@ export type StrategyView = {
   status: Status;
   /** 사다리 위치별 · 날짜별 매수·매도(체결 순서) — 최근 30일(및 진행 중 사이클). */
   trades_by_position: Record<string, Record<string, TradeBadge[]>>;
-  /** 요약 표에 표시할 최근 30일 거래일 목록(오래된 순). */
+  /** 요약 표에 표시할 거래일 목록(오래된 순) — 첫 체결일부터, 최대 30일. */
   summary_days: string[];
   /** 사다리 위치별 가격 — 지금 1호 체결가 × (1 − 간격%)^(위치−1)을 호가로 맞춘 값. 보유가 없으면 비어 있다. */
   position_prices: Record<string, number>;

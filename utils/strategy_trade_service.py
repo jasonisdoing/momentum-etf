@@ -508,7 +508,7 @@ def _cached_closes(pool: str, ticker: str, name: str) -> Any:
 def _history_calendar(
     view: dict[str, Any], as_of: date, trade_days: set[str]
 ) -> tuple[list[str], dict[str, float | None]]:
-    """요약 30일 거래일과 날짜별 일간 등락률(%) — 요약은 30일 안의 모든 거래일, 등락률은 상세의 이전 체결일까지 계산한다.
+    """요약 거래일과 날짜별 일간 등락률(%) — 요약은 첫 체결일(최대 30일 전)부터의 모든 거래일, 등락률은 상세의 이전 체결일까지 계산한다.
 
     그 시장의 오늘은 현재가 등락률(`index.change_pct`), 지난 날은 확정 종가(직전 종가가 없으면 None)로 계산한다.
     """
@@ -519,13 +519,16 @@ def _history_calendar(
     closes = {stamp.strftime("%Y-%m-%d"): float(value) for stamp, value in close.items()}
     ordered = sorted(closes)
 
+    # 요약은 첫 체결일부터 — 30일보다 오래됐거나 체결이 없으면 30일 창 전체를 보여 준다.
     window_start = (as_of - timedelta(days=LOOKBACK_DAYS)).isoformat()
+    if trade_days:
+        window_start = max(window_start, min(trade_days))
     window_end = as_of.isoformat()
     summary_set = {day for day in ordered if window_start <= day <= window_end}
     today_trading = trading_day_today(view["country"])
     if today_trading is not None and window_start <= (today_iso := today_trading.isoformat()) <= window_end:
         summary_set.add(today_iso)
-    # 종가 캐시에 없는 당일/오버나이트 체결일도 30일 창 안이면 요약 열에 포함한다.
+    # 종가 캐시에 없는 당일/오버나이트 체결일도 요약 창 안이면 요약 열에 포함한다.
     summary_set.update(day for day in trade_days if window_start <= day <= window_end)
     summary_days = sorted(summary_set)
 

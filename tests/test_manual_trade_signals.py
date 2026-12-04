@@ -3097,6 +3097,25 @@ class HistoryCalendarTest(TestCase):
         self.assertEqual(pcts["2026-11-02"], 5.0)
         self.assertEqual(pcts["2026-12-01"], 1.25)
 
+    def test_summary_days_start_at_first_trade_within_window(self):
+        view = {
+            "pool": "kor_etf",
+            "ticker": "229200",
+            "label": "KODEX 코스닥150",
+            "country": "kor",
+            "index": {"change_pct": 1.25},
+        }
+        as_of = date(2026, 12, 1)
+        with (
+            patch.object(trade_service, "_cached_closes", return_value=self._closes_series()),
+            patch("utils.market_session.market_today", return_value=as_of),
+            patch("utils.market_session.trading_day_today", return_value=as_of),
+        ):
+            summary_days, _ = trade_service._history_calendar(view, as_of, {"2026-11-02"})
+
+        # 첫 체결일(11-02)이 30일 안이면 그날부터 — 그 전 거래일(11-01)은 빠진다.
+        self.assertEqual(summary_days, ["2026-11-02", "2026-11-03", "2026-12-01"])
+
     def test_empty_holdings_still_populates_summary_days(self):
         snapshot = ledger.Ledger(
             quantity=0,
