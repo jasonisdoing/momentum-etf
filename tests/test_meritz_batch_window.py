@@ -1,6 +1,6 @@
 """메리츠 배치 점검 시간과 큐 차단을 검증한다."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
@@ -29,7 +29,7 @@ class MeritzBatchWindowTest(TestCase):
         self.assertIsNone(batch_resume_at(MERITZ_BALANCE_JOB, datetime(2026, 12, 4, 0, 15, tzinfo=KST)))
 
     def test_manual_and_scheduled_requests_do_not_enter_queue(self):
-        now = datetime(2026, 12, 4, 0, 8, tzinfo=KST)
+        now = datetime(2026, 12, 3, 15, 8)  # 큐의 UTC 시각. 한국 시각 12월 4일 00:08.
         with (
             patch.object(batch_queue, "_now_utc", return_value=now),
             patch.object(batch_queue, "get_db_connection") as db,
@@ -42,8 +42,27 @@ class MeritzBatchWindowTest(TestCase):
             self.assertIn("00:15", raised.exception.detail)
             db.assert_not_called()
 
+    def test_manual_enqueue_and_worker_claim_at_0911_kst(self):
+        clock = datetime(2026, 12, 4, 0, 11, tzinfo=timezone.utc)
+        meritz = {"_id": 1, "job_name": MERITZ_BALANCE_JOB}
+        coll = Mock()
+        coll.find_one.side_effect = [None, meritz]
+        coll.find_one_and_update.return_value = meritz
+        with (
+            patch.object(batch_queue, "datetime", wraps=datetime) as queue_clock,
+            patch.object(batch_queue, "get_db_connection", return_value={batch_queue.BATCH_QUEUE_COLLECTION: coll}),
+        ):
+            queue_clock.now.return_value = clock
+            response = post_system_action(SystemActionRequest(action=MERITZ_BALANCE_JOB), None)
+            self.assertIn("큐에 추가됨", response["message"])
+            self.assertEqual(batch_queue.claim_next_pending(), meritz)
+
+        stored_at = datetime(2026, 12, 4, 0, 11)
+        self.assertEqual(coll.insert_one.call_args.args[0]["triggered_at"], stored_at)
+        self.assertEqual(coll.find_one_and_update.call_args.args[1]["$set"]["started_at"], stored_at)
+
     def test_pending_meritz_does_not_block_other_jobs(self):
-        now = datetime(2026, 12, 4, 0, 8, tzinfo=KST)
+        now = datetime(2026, 12, 3, 15, 8)  # 큐의 UTC 시각. 한국 시각 12월 4일 00:08.
         meritz = {"_id": 1, "job_name": MERITZ_BALANCE_JOB}
         other = {"_id": 2, "job_name": "data_aggregate"}
         coll = Mock()

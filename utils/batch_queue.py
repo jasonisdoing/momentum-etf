@@ -99,6 +99,7 @@ _LEGACY_SINGLE_RUNNING_INDEX = "only_one_running"
 
 
 def _now_utc() -> datetime:
+    """MongoDB 큐에서 사용하는 시간대 표기 없는 UTC 시각을 반환한다."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
@@ -158,7 +159,7 @@ def enqueue(
     triggered_by: "manual" (사용자 클릭) 또는 "schedule" (스케줄러).
     """
     now = _now_utc()
-    resume = batch_resume_at(job_name, now)
+    resume = batch_resume_at(job_name, now.replace(tzinfo=timezone.utc))
     if resume is not None:
         return {"enqueued": False, "reason": batch_pause_message(resume), "blocked_until": resume}
     db = get_db_connection()
@@ -227,7 +228,7 @@ def claim_next_pending() -> dict[str, Any] | None:
         if not candidate:
             return None
         now = _now_utc()
-        if batch_resume_at(candidate["job_name"], now) is not None:
+        if batch_resume_at(candidate["job_name"], now.replace(tzinfo=timezone.utc)) is not None:
             skipped_ids.append(candidate["_id"])
             continue
         # 배포 전에 쌓인 옛 문서는 lane 이 없다 — claim 시점에 채워야 인덱스가 레인으로 센다.
