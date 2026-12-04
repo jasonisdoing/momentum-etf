@@ -725,6 +725,11 @@ function judgeWhen(status: Status): string | null {
   return status.judge_time;
 }
 
+// 남은 폭은 소수 1자리로 올림한다 — 반올림하면 아직 닿지 않았는데 0.0% 로 보인다. 백엔드 값은 소수 2자리.
+function remainingPctText(pct: number): string {
+  return (Math.ceil(Math.round(Math.abs(pct) * 100) / 10) / 10).toFixed(1);
+}
+
 function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   if (!status) return undefined;
   const when = judgeWhen(status);
@@ -741,8 +746,8 @@ function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   }
   const buyPct = status.next_buy_drop_pct ?? null;
   const sellPct = status.next_sell_rise_pct ?? null;
-  const buyText = buyPct == null || status.next_round == null ? null : `${Math.abs(buyPct).toFixed(1)}% 내리면 ${status.next_round}호 매수`;
-  const sellText = sellPct == null || status.next_sell_round == null ? null : `${sellPct.toFixed(1)}% 오르면 ${status.next_sell_round}호 매도`;
+  const buyText = buyPct == null || status.next_round == null ? null : `${remainingPctText(buyPct)}% 내리면 ${status.next_round}호 매수`;
+  const sellText = sellPct == null || status.next_sell_round == null ? null : `${remainingPctText(sellPct)}% 오르면 ${status.next_sell_round}호 매도`;
   const both = [buyText, sellText].filter(Boolean).join(" / ");
   // 신호는 한 번에 하나라 매도가 닿아 있으면 매도가 먼저다.
   if (sellPct != null && sellPct <= 0 && status.next_sell_round != null) {
