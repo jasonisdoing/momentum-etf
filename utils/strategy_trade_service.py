@@ -29,6 +29,7 @@ from utils.strategy_trade_config import (
     round_amount_manwon,
     round_buy_quantity,
     trade_allowed_sides,
+    trade_limit_bucket,
     trade_mode_label,
     validate_strategy_trade_config,
 )
@@ -898,11 +899,14 @@ def _build_strategy_view(
     *,
     kind: ladder.InstrumentKind,
     country: ladder.Country,
+    short_buy_configured: bool,
 ) -> dict[str, Any]:
     """전략 하나의 운용 현황(회차 표·상태)을 회차 원장에서 만든다."""
     pool = str(strategy_settings["pool"])
     ticker = str(strategy_settings["ticker"])
-    name = trade_display_name(ticker, str(strategy_settings["name"]), country)
+    instrument_name = str(strategy_settings["name"])
+    name = trade_display_name(ticker, instrument_name, country)
+    limit_bucket = trade_limit_bucket(instrument_name)
     trigger_pct = float(strategy_settings["trigger_pct"])
     round_size = int(strategy_settings["round_size"])
     rate = krw_rate(country)
@@ -910,6 +914,7 @@ def _build_strategy_view(
     mode = str(strategy_settings["mode"])
     allowed_sides = trade_allowed_sides(mode)
     buy_allowed = "buy" in allowed_sides
+    buy_signal_allowed = buy_allowed and (limit_bucket == "long" or short_buy_configured)
     sell_allowed = "sell" in allowed_sides
     exchange = strategy_settings["exchange"]
     if country == "us" and not exchange:
@@ -925,7 +930,7 @@ def _build_strategy_view(
     last_fill = regular_lots[-1].price if regular_lots else None
     entry_allowed, first_entry_at = _first_entry_at(kind, country, now=datetime.now(KST))
     first_entry_time = f"{first_entry_at:%H:%M}"
-    close_entry = buy_allowed and held_rounds == 0 and entry_allowed
+    close_entry = buy_signal_allowed and held_rounds == 0 and entry_allowed
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
     # 그 매도가 닿아 있으면 매수는 매도가 체결될 때까지 미룬다.
@@ -958,7 +963,7 @@ def _build_strategy_view(
             # 이 회차를 팔면 다음 매수선은 앞 회차 체결가 −간격%다. 그게 매도가 이상이면 팔자마자 다시 사게 된다 —
             # 신호를 '매도 후 재매수' 한 짝으로 낸다. 단, 현재가가 이미 다음 매수선을 넘은 갭상승이면 일반 매도만 한다.
             rebuy_after_sell = bool(
-                buy_allowed
+                buy_signal_allowed
                 and sell_allowed
                 and round_no == held_rounds
                 and next_buy_after_sell is not None
@@ -1039,7 +1044,7 @@ def _build_strategy_view(
                 "sell_reached": False,
                 "rebuy_after_sell": False,
                 "buy_reached": bool(
-                    buy_allowed
+                    buy_signal_allowed
                     and is_next
                     and not sell_pending
                     and not cash_short
@@ -1088,6 +1093,7 @@ def _build_strategy_view(
     return {
         "strategy_id": strategy_id,
         "label": name,
+        "limit_bucket": limit_bucket,
         "pool": pool,
         "instrument_kind": kind,
         "country": country,
@@ -1252,10 +1258,10 @@ def _build_views(
         for account_id, account_ledgers in ledgers.items()
         if not isinstance(account_ledgers, str) and account_id in account_countries
     }
-    from utils.account_settings_store import load_account_docs
+    from utils.account_settings_store import ACCOUNT_ENV_MOCK, load_account_docs
     from utils.strategy_trade_orders import read_trade_history_orders
 
-    names = {doc["account_id"]: str(doc.get("name") or doc["account_id"]) for doc in load_account_docs()}
+    account_docs = {doc["account_id"]: doc for doc in load_account_docs()}
     active_pools = _eligible_pool_kinds(TRADE_COUNTRIES) if strategies else {}
     source_tickers = {
         pool: _pool_tickers(pool, active_pools[pool], pool_countries[pool])
@@ -1266,6 +1272,7 @@ def _build_views(
     history_orders_by_account: dict[tuple[str, date], list[dict[str, Any]]] = {}
     for sid, entry in strategies.items():
         account_id = entry["account_id"]
+        account = account_docs[account_id]
         account_ledgers = ledgers[account_id]
         country = pool_countries.get(entry["pool"])
         if entry["ticker"] not in source_tickers.get(entry["pool"], {}):
@@ -1287,6 +1294,8 @@ def _build_views(
                     state["cash"],
                     kind=active_pools[entry["pool"]],
                     country=pool_countries[entry["pool"]],
+                    short_buy_configured=account["env"] == ACCOUNT_ENV_MOCK
+                    or bool(account.get("api_order_max_short_amount")),
                 )
                 if include_trade_history:
                     cache_key = (account_id, ledger.as_of)
@@ -1308,7 +1317,7 @@ def _build_views(
             except (RuntimeError, ValueError) as error:
                 view = _failed_view(sid, entry, str(error), country)
         # 운용 계좌 — 화면 카드 머리·슬랙 문구·주문 계좌가 이것을 쓴다.
-        views.append({**view, "account_id": account_id, "account_name": names.get(account_id, account_id)})
+        views.append({**view, "account_id": account_id, "account_name": str(account.get("name") or account_id)})
     return views
 
 

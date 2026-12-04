@@ -255,8 +255,7 @@ type View = {
     used_count: number;
     total_count: number;
     max_total_count: number | null;
-    max_amount: number | null;
-    used_amount: number;
+    amounts: Record<"long" | "short", { max_amount: number | null; used_amount: number }>;
   } | null;
 };
 
@@ -318,7 +317,7 @@ function AccountStatusSummary({
     >
       <div
         style={cellStyle}
-        title="계좌 설정의 사고팔기 하루 API 주문 건수·금액 한도(합성 주문 제외) — 건수·금액 모두 오늘 순매수(매수 − 매도, 음수 가능)로 센다."
+        title="사고팔기 하루 한도입니다. 건수는 계좌 전체, 금액은 일반 종목(롱)과 인버스(숏)별로 순매수를 계산합니다."
       >
         <span style={labelStyle}>오늘 주문 한도</span>
         {limit ? (
@@ -327,10 +326,15 @@ function AccountStatusSummary({
             <span style={full(limit.used_count, limit.max_count)}>
               횟수 <b>{limit.used_count}</b> / {limit.max_count == null ? "미설정" : `${limit.max_count}건`}
             </span>
-            <span style={full(limit.used_amount, limit.max_amount)}>
-              금액 <b>{formatCurrencyPrice(limit.used_amount, "KRW")}</b> /{" "}
-              {limit.max_amount == null ? "미설정" : formatCurrencyPrice(limit.max_amount, "KRW")}
-            </span>
+            {(["long", "short"] as const).map((bucket) => {
+              const { used_amount, max_amount } = limit.amounts[bucket];
+              return (
+                <span key={bucket} style={full(used_amount, max_amount)}>
+                  {bucket === "short" ? "숏" : "롱"} <b>{formatCurrencyPrice(used_amount, "KRW")}</b> /{" "}
+                  {max_amount == null ? "미설정" : formatCurrencyPrice(max_amount, "KRW")}
+                </span>
+              );
+            })}
           </>
         ) : (
           <span>-</span>

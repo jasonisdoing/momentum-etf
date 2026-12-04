@@ -50,6 +50,7 @@ type AccountEntry = {
   api_order_enabled?: boolean;
   api_order_max_count?: number | null;
   api_order_max_amount?: number | null;
+  api_order_max_short_amount?: number | null;
   updated_at?: string | null;
   save_method?: string | null;
 };
@@ -129,6 +130,7 @@ type AccountDraft = {
   api_order_enabled: boolean;
   api_order_max_count: string;
   api_order_max_amount: string;
+  api_order_max_short_amount: string;
 };
 
 /** 그리드 행 — 편집 중인 초안 그대로에 표시용 필드를 얹는다. */
@@ -167,6 +169,7 @@ function toDraft(account: AccountEntry): AccountDraft {
     api_order_enabled: Boolean(account.api_order_enabled),
     api_order_max_count: account.api_order_max_count == null ? "" : String(account.api_order_max_count),
     api_order_max_amount: account.api_order_max_amount == null ? "" : String(account.api_order_max_amount),
+    api_order_max_short_amount: account.api_order_max_short_amount == null ? "" : String(account.api_order_max_short_amount),
   };
 }
 
@@ -203,6 +206,7 @@ function draftToValues(draft: AccountDraft, marketIndices: MarketIndexOption[]):
     api_order_enabled: draft.api_order_enabled,
     api_order_max_count: draft.api_order_max_count === "" ? null : Number(draft.api_order_max_count),
     api_order_max_amount: draft.api_order_max_amount === "" ? null : Number(draft.api_order_max_amount),
+    api_order_max_short_amount: draft.api_order_max_short_amount === "" ? null : Number(draft.api_order_max_short_amount),
   };
   // 벤치마크는 선택 — 둘 다 채워졌을 때만 저장(빈 값이면 백엔드 검증에 걸리므로 생략).
   if (draft.benchmarkTicker.trim() && draft.benchmarkName.trim()) {
@@ -911,7 +915,7 @@ export function AccountSettingsManager() {
    * 이 컬럼을 건너뛴다 — 저장은 valueSetter 가 이미 했다.)
    */
   const numberCol = (
-    field: "order" | "api_order_max_count" | "api_order_max_amount",
+    field: "order" | "api_order_max_count" | "api_order_max_amount" | "api_order_max_short_amount",
     headerName: string,
     width: number,
     liveOnly = false,
@@ -1003,6 +1007,27 @@ export function AccountSettingsManager() {
         return masked ? `${row.brokerProvider} · ${masked}` : row.brokerProvider;
       },
     },
+    numberCol(
+      "api_order_max_count",
+      "거래수 한도",
+      110,
+      true,
+      "사고팔기 계좌의 하루 순매수 건수 한도(매수 − 매도)입니다. 매수와 매도를 합친 총 주문 상한은 설정값의 4배입니다.",
+    ),
+    numberCol(
+      "api_order_max_amount",
+      "롱 한도(원)",
+      118,
+      true,
+      "일반 종목의 하루 순매수 금액 한도입니다. 미국 종목의 주문 금액은 원화로 환산합니다.",
+    ),
+    numberCol(
+      "api_order_max_short_amount",
+      "숏 한도(원)",
+      118,
+      true,
+      "인버스 종목의 하루 순매수 금액 한도입니다. 비우면 인버스 신규 매수가 막힙니다.",
+    ),
     {
       field: "env",
       headerName: "구분",
@@ -1070,21 +1095,7 @@ export function AccountSettingsManager() {
       "api_order_enabled",
       "주문허용",
       88,
-      "운영 계좌의 API 주문 스위치 — 꺼져 있으면 주문이 나가지 않습니다. 켜려면 아래 하루 한도를 먼저 입력하세요.",
-    ),
-    numberCol(
-      "api_order_max_count",
-      "일 건수",
-      78,
-      true,
-      "하루 API 주문 순매수 건수 한도(사고팔기 전용, 합성 주문 제외, 매수 − 매도) — 폭주 방지용 일일 총 주문 상한은 설정값의 4배(매수+매도)입니다. 비우면 주문이 막힙니다.",
-    ),
-    numberCol(
-      "api_order_max_amount",
-      "일매수한도(원)",
-      120,
-      true,
-      "하루 API 주문 순매수 금액 한도(사고팔기 전용, 합성 주문 제외, 매수 − 매도) — 모든 계좌 원화로 입력하며 미장은 환율로 환산해 비교합니다. 비우면 주문이 막힙니다.",
+      "운영 계좌의 API 주문 스위치 — 꺼져 있으면 주문이 나가지 않습니다. 켜려면 거래수 한도와 롱 한도를 먼저 입력하세요.",
     ),
     {
       headerName: "API 주문",
