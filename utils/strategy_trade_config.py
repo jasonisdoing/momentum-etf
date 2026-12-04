@@ -63,7 +63,7 @@ TRADE_MODES: tuple[str, ...] = (TRADE_MODE_MANUAL, TRADE_MODE_AUTO, TRADE_MODE_D
 TRADE_MODE_OPTIONS: tuple[dict[str, str], ...] = (
     {"value": TRADE_MODE_MANUAL, "label": "수동"},
     {"value": TRADE_MODE_AUTO, "label": "자동"},
-    {"value": TRADE_MODE_DISABLED, "label": "비활성화"},
+    {"value": TRADE_MODE_DISABLED, "label": "중단"},
 )
 EDITABLE_CONFIG_KEYS: tuple[str, ...] = ("trigger_pct", "round_size", "rounds", "mode")
 
@@ -105,12 +105,12 @@ def validate_strategy_trade_config(values: dict[str, Any]) -> dict[str, float | 
         raise ValueError(f"'회차 수' 는 {ROUNDS_MIN}~{ROUNDS_MAX} 사이여야 합니다.")
     cleaned["rounds"] = rounds
 
-    # 활성화 모드 — manual(수동) · auto(자동 주문) · disabled(비활성화). 구형 auto_order(bool)도 호환 변환한다.
+    # 활성화 모드 — manual(수동) · auto(자동 주문) · disabled(중단). 구형 auto_order(bool)도 호환 변환한다.
     raw_mode = values.get("mode")
     if raw_mode is None and isinstance(values.get("auto_order"), bool):
         raw_mode = TRADE_MODE_AUTO if values["auto_order"] else TRADE_MODE_MANUAL
     if raw_mode not in TRADE_MODES:
-        raise ValueError("'활성화' 는 수동·자동·비활성화 중 하나여야 합니다.")
+        raise ValueError("'활성화' 는 수동·자동·중단 중 하나여야 합니다.")
     cleaned["mode"] = str(raw_mode)
 
     return cleaned

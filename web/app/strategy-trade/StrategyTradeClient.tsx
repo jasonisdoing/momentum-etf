@@ -196,12 +196,6 @@ export type FailedStrategy = {
 
 type TradeMode = "manual" | "auto" | "disabled";
 
-const TRADE_MODE_OPTIONS: ReadonlyArray<{ value: TradeMode; label: string }> = [
-  { value: "manual", label: "수동" },
-  { value: "auto", label: "자동" },
-  { value: "disabled", label: "비활성화" },
-];
-
 /** 저장된 전략 설정 한 줄 — 편집 표의 행. */
 type StrategyConfigRow = {
   strategy_id: string;
@@ -210,7 +204,7 @@ type StrategyConfigRow = {
   trigger_pct: number;
   round_size: number;
   rounds: number;
-  /** 활성화 모드 — 수동(슬랙/웹 확인) · 자동(신호 즉시 주문) · 비활성화(제외). */
+  /** 활성화 모드 — 수동(슬랙/웹 확인) · 자동(신호 즉시 주문) · 중단(제외). */
   mode: TradeMode;
   /** 현재가·일간(%) — 공통 시세 경로 값. 못 받으면 null. */
   price: number | null;
@@ -240,7 +234,7 @@ type View = {
   groups: HoldingsGroup[];
   pool_options: PoolLabelSource[];
   default_round_size: number;
-  mode_options?: Array<{ value: TradeMode; label: string }>;
+  mode_options: Array<{ value: TradeMode; label: string }>;
   pct_min: number;
   pct_max: number;
   rounds_min: number;
@@ -1337,19 +1331,20 @@ function AccountSettingsCard({
       }),
       pinned: "left",
     },
-    // 활성화 — 수동·자동·비활성화 선택(비활성화 시 사고팔기 판정·알림·집계에서 제외).
+    // 활성화 — 수동·자동·중단 선택(중단 시 사고팔기 판정·알림·집계에서 제외).
     {
       colId: "mode",
       field: "mode",
       headerName: "활성화",
-      headerTooltip: "수동: 슬랙/웹 확인 주문 · 자동: 신호 시 즉시 주문 · 비활성화: 사고팔기 제외",
+      headerTooltip: "수동: 슬랙/웹 확인 주문 · 자동: 신호 시 즉시 주문 · 중단: 사고팔기 제외",
       width: 102,
       pinned: "left",
       sortable: false,
       editable: false,
       suppressNavigable: true,
       suppressKeyboardEvent: () => true,
-      cellStyle: { display: "flex", alignItems: "center", paddingLeft: 4, paddingRight: 4 },
+      cellClass: "strategyTradeModeCell",
+      cellStyle: { paddingInline: "4px" },
       cellRenderer: ({ data, node }: { data?: TradeListRow; node: { rowPinned?: unknown } }) =>
         !data || node.rowPinned || data.is_label || data.is_group ? null : (
           <select
@@ -1360,9 +1355,9 @@ function AccountSettingsCard({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             onChange={(event) => updateRow(data.key, { mode: event.target.value as TradeMode })}
-            style={{ width: "100%", paddingBlock: 2, paddingInlineEnd: 24 }}
+            style={{ width: "100%", paddingBlock: 2, paddingInlineEnd: 24, backgroundPosition: "right 6px center" }}
           >
-            {(view.mode_options ?? TRADE_MODE_OPTIONS).map((option) => (
+            {view.mode_options.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>

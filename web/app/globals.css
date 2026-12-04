@@ -5800,6 +5800,8 @@ a {
   font-weight: 700;
 }
 
+.strategyTradeModeCell .ag-cell-wrapper,
+.strategyTradeModeCell .ag-cell-value,
 .strategyTradeSessionTradesCell .ag-cell-wrapper,
 .strategyTradeSessionTradesCell .ag-cell-value {
   width: 100%;
