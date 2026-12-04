@@ -223,7 +223,7 @@ def _build_action_group_stage(
                 forecast_sell_tickers.add(row["ticker"])
 
     def describe(row: dict[str, Any], trade: int) -> str:
-        return action_summary(row, trade, currency=currency, krw_rate=krw_rate)
+        return _action_summary(row, trade, currency=currency, krw_rate=krw_rate)
 
     row_by_ticker = {row["ticker"]: row for row in holdings}
     items: list[dict[str, Any]] = []
@@ -382,8 +382,8 @@ def _build_action_group_stage(
     return groups
 
 
-def action_summary(row: dict[str, Any], trade: int, *, currency: str, krw_rate: float) -> str:
-    """같은 기준가로 이번 주문 금액과 주문 후 예상 평가액을 표시한다(합성·코어 사고팔기 오늘의 액션 공용)."""
+def _action_summary(row: dict[str, Any], trade: int, *, currency: str, krw_rate: float) -> str:
+    """같은 기준가로 이번 주문 금액과 주문 후 예상 평가액을 표시한다."""
     ticker = row["ticker"]
     name = row.get("name")
     label = f"{name}({ticker})" if name and name != ticker else ticker

@@ -15,8 +15,8 @@ import {
 } from "../components/account-selection";
 import { AppAgGrid } from "../components/AppAgGrid";
 import { AppModal } from "../components/AppModal";
-import { ActionGroupList, type ActionGroup, type ActionItem, type ActionSignals } from "../components/ActionGroupList";
-import { FormattedAlertMessage, SlackSignalActionModal, type SlackSignalActionTarget } from "../components/SlackSignalControls";
+import { StatusBadge } from "../components/StatusBadge";
+import { FormattedAlertMessage, SlackSignalActionModal, SlackSignalBadge, type SlackSignalActionTarget } from "../components/SlackSignalControls";
 import { SlackAlarmField } from "../components/SlackAlarmField";
 import { isTrendBroken, renderStockNameCell } from "@/lib/name-highlight";
 import { updateStockMemo } from "@/lib/stocks-store";
@@ -246,7 +246,7 @@ type Positions = {
     >;
   };
   holdings: Holding[];
-  order_signals: ActionSignals;
+  order_signals: Record<string, { state: "sent" | "sending" | "filled_pending_sync"; withdraw_key: string | null }>;
   can_order: boolean;
   /** 이 계좌에 등록된 사고팔기 종목 — 비어 있지 않으면 현금 몫 안의 사고팔기 칸을 보여준다(보유 유무와 무관). */
   trade_tickers: string[];
@@ -315,6 +315,95 @@ type PositionRow = Holding & {
   /** 그룹·합계 행의 전략수익률(몫 가중 평균) — 종목 행은 slots 에서 계산한다. */
   strategy_return_pct?: number | null;
 };
+
+/** 오늘의 액션 한 줄. 같은 체결 시점끼리 묶고 묶음 안에서는 보유 표와 같은 종목 순서다. */
+type ActionItem = {
+  key: string;
+  side: "sell" | "buy";
+  title: string;
+  text: string;
+  quantity: number;
+  /** 정렬용 — 표(티커 순)와 같은 기준으로 세운다. */
+  ticker: string;
+};
+type ActionGroup = {
+  key: string;
+  title: string;
+  items: ActionItem[];
+  funding_warning?: string;
+  // "today" = 실행일이 그 시장의 현지 오늘(오늘의 액션), "later" = 다음 거래일(내일의 액션).
+  section?: "today" | "later";
+};
+
+/** 액션 그룹 목록 — 오늘·내일 두 섹션이 같은 모양으로 그린다. */
+function ActionGroupList({ groups, signals, onSelect, onManageSignal }: {
+  groups: ActionGroup[];
+  signals?: Positions["order_signals"];
+  onSelect?: (item: ActionItem) => void;
+  onManageSignal?: (item: ActionItem, withdrawKey: string | null) => void;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {groups.map((group, groupIndex) => (
+        <div key={group.key}>
+          {group.funding_warning ? <div role="alert">{group.funding_warning}</div> : null}
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>
+            {groupIndex + 1}. {group.title}
+            <span style={{ ...hintStyle, marginLeft: 8, fontWeight: 500 }}>
+              매도 {group.items.filter((item) => item.side === "sell").length}건 · 매수{" "}
+              {group.items.filter((item) => item.side === "buy").length}건
+            </span>
+          </div>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+            {group.items.map((item) => {
+              const signal = signals?.[item.key];
+              const direction = item.side === "sell" ? "매도" : "매수";
+              const withdrawKey = signal?.withdraw_key ?? null;
+              return (
+                <li key={item.key}>
+                  <strong style={{
+                    color: item.side === "sell" ? "var(--down-color, #2f6fd0)" : "var(--up-color, #d64545)",
+                  }}>
+                    {item.title}
+                  </strong>{" "}
+                  — {item.text}
+                  {signal ? (
+                    <span style={{ marginInlineStart: 8 }}>
+                      {signal.state === "sent" ? (
+                        <SlackSignalBadge
+                          label="수동주문"
+                          compact
+                          title="눌러서 주문·정정·취소·회수"
+                          onClick={onManageSignal ? () => onManageSignal(item, withdrawKey) : undefined}
+                        />
+                      ) : signal.state === "filled_pending_sync" ? (
+                        <StatusBadge compact color="var(--tblr-azure, #4299e1)">체결 · 동기화 대기</StatusBadge>
+                      ) : (
+                        <StatusBadge compact color="var(--text-muted)">슬랙 발송 확인 필요</StatusBadge>
+                      )}
+                    </span>
+                  ) : onSelect ? (
+                    // 줄 높이를 늘리지 않게 발송됨 뱃지(StatusBadge compact)와 같은 크기로 그린다.
+                    <button type="button" className="btn btn-sm" style={{
+                      marginInlineStart: 8, padding: "0 4px", minHeight: 0, borderRadius: 3,
+                      fontSize: "var(--fs-sm)", lineHeight: 1.4, verticalAlign: "baseline",
+                      ...(item.side === "buy"
+                        ? { color: "var(--tblr-orange, #f76707)", borderColor: "var(--tblr-orange, #f76707)" }
+                        : null),
+                    }}
+                      aria-label={`${item.ticker} ${direction} 주문`} onClick={() => onSelect(item)}>
+                      {direction}
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** 합성 전략 — 계좌의 슬리브를 저장된 배분으로 함께 운용하는 화면.
  *  오늘 보유해야 할 종목과 현금 비중·오늘의 액션을 보여준다. 전략 설정은 각 전략 화면의 저장값을 쓰고,

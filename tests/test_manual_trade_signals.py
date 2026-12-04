@@ -2865,9 +2865,10 @@ class CoreTradePlanTest(TestCase):
     def _inputs(self, **overrides):
         values = {
             "cash": 1000.0,
+            "trade_held_cost": 2000.0,
             "trade_value": 2000.0,
-            "reserve_cash": 1000.0,
-            "blocked_buy_amount": 0.0,
+            "reserve": 500.0,
+            "principal": 3000.0,
             "floor_pct": 50.0,
             "core": (
                 core_trade.CoreHolding("AAA", 50.0, 70, 100.0),
@@ -2877,8 +2878,8 @@ class CoreTradePlanTest(TestCase):
         values.update(overrides)
         return core_trade.CoreTradeInputs(**values)
 
-    def test_accumulates_cash_above_reserve(self):
-        # 현금 2500 − 예비 현금 1000 → 1500 적립.
+    def test_accumulates_only_realized_excess_within_spare_cash(self):
+        # 실현 초과분 1500(현금 2500 + 원가 2000 − 원금 3000), 여유 현금 2000 → 1500 적립.
         plan = core_trade.plan_core_trade(self._inputs(cash=2500.0))
 
         self.assertEqual(plan.action, core_trade.ACTION_ACCUMULATE)
@@ -2886,17 +2887,16 @@ class CoreTradePlanTest(TestCase):
         self.assertEqual(sum(plan.quantities.values()) * 100.0, 1500.0)
         self.assertTrue(all(quantity > 0 for quantity in plan.quantities.values()))
 
-    def test_no_accumulation_until_reserve_is_refilled(self):
-        # 사고팔기 평가액이 올라도 현금이 예비 현금 이하이면 적립하지 않는다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=1000.0, trade_value=4000.0))
+    def test_unrealized_gain_is_not_accumulated(self):
+        # 평가액만 올랐고(원가는 그대로) 현금 + 원가 = 원금 → 적립 없음.
+        plan = core_trade.plan_core_trade(self._inputs(trade_value=4000.0))
 
         self.assertIsNone(plan.action)
         self.assertEqual(plan.quantities, {})
 
-    def test_replenishes_blocked_buy_from_most_overweight_core_first(self):
-        # 못 산 회차 500, 현금 200 → 부족분 300 만큼 비중이 큰 AAA 부터 판다.
+    def test_replenishes_shortfall_from_most_overweight_core_first(self):
         core = (core_trade.CoreHolding("AAA", 50.0, 80, 100.0), core_trade.CoreHolding("BBB", 50.0, 60, 100.0))
-        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, blocked_buy_amount=500.0, core=core))
+        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, reserve=500.0, core=core))
 
         self.assertEqual(plan.action, core_trade.ACTION_REPLENISH)
         self.assertEqual(plan.amount, 300.0)
@@ -2904,23 +2904,16 @@ class CoreTradePlanTest(TestCase):
 
     def test_replenish_stops_at_core_floor(self):
         # 합계 = 코어 14000 + 사고팔기 2000 + 현금 0 = 16000, 최소 85% = 13600 → 400 까지만 판다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=0.0, blocked_buy_amount=1000.0, floor_pct=85.0))
+        plan = core_trade.plan_core_trade(self._inputs(cash=0.0, reserve=1000.0, floor_pct=85.0))
 
         self.assertEqual(plan.sellable_core, 400.0)
         self.assertEqual(-sum(plan.quantities.values()) * 100.0, 400.0)
 
-    def test_no_replenish_before_buy_line_is_reached(self):
-        # 현금이 예비 현금보다 적어도 매수선에 닿기 전에는 코어를 미리 팔지 않는다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=200.0))
+    def test_no_accumulation_right_after_replenish(self):
+        # 보충으로 현금이 다음 회차 몫과 같아지면, 원금보다 많아도 바로 되사지 않는다.
+        plan = core_trade.plan_core_trade(self._inputs(cash=500.0, reserve=500.0, trade_held_cost=3000.0))
 
-        self.assertIsNone(plan.action)
-        self.assertEqual(plan.quantities, {})
-
-    def test_blocked_buy_suppresses_accumulation(self):
-        # 예비 현금을 넘는 현금이 있어도 못 산 회차가 있으면 적립하지 않고, 현금으로 충분하면 팔지도 않는다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=2500.0, blocked_buy_amount=600.0))
-
-        self.assertGreater(plan.spare_cash, 0)
+        self.assertGreater(plan.realized_excess, 0)
         self.assertIsNone(plan.action)
 
 

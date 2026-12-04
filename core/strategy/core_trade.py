@@ -3,10 +3,10 @@
 코어는 포트폴리오 전략 비중대로 계속 보유하고, 사고팔기는 계좌 현금으로 회차를 산다.
 금액은 모두 계좌 통화(종목 통화와 같다)다.
 
-- 보충: 판정 구간에 매수선에 닿았는데 현금만 모자라 못 산 사고팔기 회차가 있으면, 그 회차 금액 합 − 현금만큼
-  코어를 판다(코어 최소 비중 아래로는 팔지 않는다). 미리 팔아 두지 않는다 — 매수가 필요한 때만 판다.
-- 적립: 보충할 회차가 없을 때 현금이 예비 현금을 넘는 만큼 코어를 산다. 예비 현금이 바닥난 뒤 다시 찰 때까지
-  코어를 사지 않아 적립한 코어를 곧바로 다시 파는 일을 줄인다.
+- 적립: min(실현 기준 초과분, 여유 현금). 실현 기준 초과분 = 현금 + 사고팔기 보유 매입원가 − 사고팔기 원금,
+  여유 현금 = 현금 − 사고팔기 종목들의 다음 회차 금액 합(기준 현금).
+- 보충: 현금이 기준 현금보다 적으면 그 차액만큼, 코어 최소 비중 아래로는 팔지 않는다.
+보충 직후에는 현금이 기준 현금과 같아 여유가 0 이므로 바로 적립으로 되돌아가지 않는다.
 """
 
 from __future__ import annotations
@@ -30,12 +30,13 @@ class CoreHolding:
 @dataclass(frozen=True)
 class CoreTradeInputs:
     cash: float
+    #: 사고팔기 보유 회차의 매입원가 합.
+    trade_held_cost: float
     #: 사고팔기 보유 평가액 합.
     trade_value: float
-    #: 적립할 때 현금으로 남겨 두는 금액.
-    reserve_cash: float
-    #: 매수선에 닿았는데 현금이 모자라 못 산 회차 금액 합 — 보충 대상.
-    blocked_buy_amount: float
+    #: 사고팔기 종목들의 다음 회차 금액 합 — 이만큼은 현금으로 남겨 둔다.
+    reserve: float
+    principal: float
     floor_pct: float
     core: tuple[CoreHolding, ...]
 
@@ -44,7 +45,9 @@ class CoreTradeInputs:
 class CoreTradePlan:
     core_value: float
     total_value: float
-    #: 현금 − 예비 현금(적립 여유).
+    #: 실현 기준 초과분(음수면 원금 아래).
+    realized_excess: float
+    #: 현금 − 기준 현금(음수면 부족).
     spare_cash: float
     #: 코어 최소 비중까지 팔 수 있는 금액.
     sellable_core: float
@@ -57,15 +60,16 @@ class CoreTradePlan:
 def _validate(inputs: CoreTradeInputs) -> None:
     numbers = (
         inputs.cash,
+        inputs.trade_held_cost,
         inputs.trade_value,
-        inputs.reserve_cash,
-        inputs.blocked_buy_amount,
+        inputs.reserve,
+        inputs.principal,
         inputs.floor_pct,
     )
     if not all(math.isfinite(value) for value in numbers):
         raise ValueError("코어 사고팔기 입력은 유한한 숫자여야 합니다.")
-    if inputs.reserve_cash < 0:
-        raise ValueError("예비 현금은 0 이상이어야 합니다.")
+    if inputs.principal <= 0:
+        raise ValueError("사고팔기 원금은 0보다 커야 합니다.")
     if not 0 <= inputs.floor_pct <= 100:
         raise ValueError("코어 최소 비중은 0~100% 입니다.")
     if not inputs.core:
@@ -129,25 +133,26 @@ def plan_core_trade(inputs: CoreTradeInputs) -> CoreTradePlan:
     _validate(inputs)
     core_value = sum(holding.quantity * holding.price for holding in inputs.core)
     total_value = core_value + inputs.trade_value + inputs.cash
-    spare_cash = inputs.cash - inputs.reserve_cash
+    realized_excess = inputs.cash + inputs.trade_held_cost - inputs.principal
+    spare_cash = inputs.cash - inputs.reserve
     sellable_core = max(0.0, core_value - inputs.floor_pct / 100.0 * total_value)
 
     action: str | None = None
     amount = 0.0
     quantities: dict[str, int] = {}
-    if inputs.blocked_buy_amount > 0:
-        # 못 산 회차가 있는 동안은 적립하지 않는다 — 그 현금이 먼저다.
-        amount = min(max(0.0, inputs.blocked_buy_amount - inputs.cash), sellable_core)
+    if spare_cash < 0:
+        amount = min(-spare_cash, sellable_core)
         if amount > 0:
             quantities = _sell_quantities(inputs.core, core_value, amount, sellable_core)
-            action = ACTION_REPLENISH if quantities else None
-    elif spare_cash > 0:
-        amount = spare_cash
+    elif realized_excess > 0 and spare_cash > 0:
+        amount = min(realized_excess, spare_cash)
         quantities = _buy_quantities(inputs.core, core_value, amount)
-        action = ACTION_ACCUMULATE if quantities else None
+    if quantities:
+        action = ACTION_REPLENISH if spare_cash < 0 else ACTION_ACCUMULATE
     return CoreTradePlan(
         core_value=core_value,
         total_value=total_value,
+        realized_excess=realized_excess,
         spare_cash=spare_cash,
         sellable_core=sellable_core,
         action=action,

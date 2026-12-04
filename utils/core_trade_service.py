@@ -1,16 +1,16 @@
 """코어 사고팔기 화면 데이터 — 계좌의 코어(포트폴리오 전략) 보유와 사고팔기 현황으로 오늘의 코어 액션을 낸다.
 
 판정은 `core/strategy/core_trade.py` 가 단일 소스다. 사고팔기 종목·회차는 사고팔기 설정을 그대로 쓰고,
-코어 설정(종목풀·예비 현금·코어 최소 비중)은 계좌 설정에 저장한다.
+코어 설정(종목풀·사고팔기 원금·코어 최소 비중)은 계좌 설정에 저장한다.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from core.strategy.core_trade import ACTION_REPLENISH, CoreHolding, CoreTradeInputs, CoreTradePlan, plan_core_trade
+from core.strategy.core_trade import CoreHolding, CoreTradeInputs, plan_core_trade
 
-_SETTING_KEYS = ("core_trade_pool", "core_trade_reserve_cash", "core_trade_floor_pct")
+_SETTING_KEYS = ("core_trade_pool", "core_trade_principal", "core_trade_floor_pct")
 
 
 def _core_account_docs() -> list[dict[str, Any]]:
@@ -23,7 +23,7 @@ def _core_account_docs() -> list[dict[str, Any]]:
 def _settings(doc: dict[str, Any]) -> dict[str, Any]:
     return {
         "pool": doc.get("core_trade_pool"),
-        "reserve_cash": doc.get("core_trade_reserve_cash"),
+        "principal": doc.get("core_trade_principal"),
         "floor_pct": doc.get("core_trade_floor_pct"),
     }
 
@@ -61,8 +61,8 @@ def _held_quantities(account_id: str, tickers: list[str]) -> dict[str, int]:
     return quantities
 
 
-def _trade_totals(account_id: str) -> dict[str, Any]:
-    """계좌 사고팔기 전략 전부의 보유 평가액과 현금이 모자라 못 산 회차."""
+def _trade_totals(account_id: str) -> dict[str, float]:
+    """계좌 사고팔기 전략 전부의 보유 평가액·매입원가·다음 회차 금액 합."""
     from utils.strategy_trade_service import account_trade_views
 
     views = account_trade_views(account_id)
@@ -73,20 +73,8 @@ def _trade_totals(account_id: str) -> dict[str, Any]:
         )
     return {
         "value": sum(view["status"]["held_quantity"] * float(view["index"]["close"]) for view in views),
-        # 매수선에 닿았는데 현금이 모자라 못 산 회차 — 코어 매도와 짝으로 보여 준다.
-        "blocked_buys": [
-            {
-                "ticker": view["ticker"],
-                "name": view["label"],
-                "round": view["status"]["cash_blocked_buy"]["round"],
-                "quantity": view["status"]["cash_blocked_buy"]["quantity"],
-                "price": float(view["status"]["cash_blocked_buy"]["price"]),
-                "held_quantity": view["status"]["held_quantity"],
-                "amount": float(view["status"]["cash_blocked_buy"]["amount"]),
-            }
-            for view in views
-            if view["status"]["cash_blocked_buy"] is not None
-        ],
+        "held_cost": sum(float(view["status"]["held_cost"]) for view in views),
+        "reserve": sum(float(view["status"]["next_buy_amount"]) for view in views),
         "tickers": [view["ticker"] for view in views],
     }
 
@@ -115,14 +103,12 @@ def load_core_trade_view(account_id: str | None) -> dict[str, Any]:
         "settings": None,
         "summary": None,
         "core": [],
-        "action_groups": [],
     }
     if selected is None:
         return view
     doc = next(item for item in docs if item["account_id"] == selected)
     view["settings"] = _settings(doc)
-    if any(value is None for value in view["settings"].values()):
-        # 코어 설정 셋이 다 저장되기 전에는 계산하지 않는다 — 화면에서 빈 칸을 채워 저장한다.
+    if view["settings"]["pool"] is None:
         return view
     try:
         return {**view, **_core_plan(selected, doc, view["settings"])}
@@ -156,17 +142,15 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
     if missing:
         raise ValueError(f"코어 종목 현재가가 없습니다: {', '.join(missing)}")
 
-    # 예비 현금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
-    reserve_cash = float(settings["reserve_cash"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country)
     core = tuple(CoreHolding(ticker, weights[ticker], quantities[ticker], prices[ticker]) for ticker in tickers)
-    names = _core_names(settings["pool"])
-    changes = _daily_changes(country, tickers)
     plan = plan_core_trade(
         CoreTradeInputs(
             cash=float(state["cash"]),
+            trade_held_cost=trade["held_cost"],
             trade_value=trade["value"],
-            reserve_cash=reserve_cash,
-            blocked_buy_amount=sum(item["amount"] for item in trade["blocked_buys"]),
+            reserve=trade["reserve"],
+            # 원금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
+            principal=float(settings["principal"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country),
             floor_pct=float(settings["floor_pct"]),
             core=core,
         )
@@ -177,108 +161,25 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             "core_value": plan.core_value,
             "trade_value": trade["value"],
             "cash": float(state["cash"]),
-            "reserve_cash": reserve_cash,
+            "reserve": trade["reserve"],
+            "realized_excess": plan.realized_excess,
             "spare_cash": plan.spare_cash,
             "sellable_core": plan.sellable_core,
+            "action": plan.action,
+            "amount": plan.amount,
         },
-        "action_groups": _action_groups(plan, core, names, trade["blocked_buys"], country),
         "core": [
             {
                 "ticker": holding.ticker,
-                "name": names.get(holding.ticker),
-                "daily_change_pct": changes.get(holding.ticker),
                 "weight_pct": holding.weight_pct,
                 "price": holding.price,
                 "quantity": holding.quantity,
                 "value": holding.quantity * holding.price,
+                "trade_quantity": plan.quantities.get(holding.ticker, 0),
             }
             for holding in core
         ],
     }
-
-
-def _core_names(pool: str) -> dict[str, str]:
-    """코어 종목명 — 종목풀 명단의 이름(포트폴리오 전략 화면과 같은 소스)."""
-    from utils.portfolio_service import load_universe
-
-    return {str(row["ticker"]): str(row["name"]) for row in load_universe(pool) if row.get("name")}
-
-
-def _daily_changes(country: str, tickers: list[str]) -> dict[str, float | None]:
-    """코어 종목 일간 등락률 — 사고팔기 표와 같은 실시간 시세 소스. 못 받은 종목은 빈 값이다."""
-    from services.price_service import get_realtime_snapshot
-
-    snapshot = get_realtime_snapshot(country, tickers)
-    return {
-        ticker: (snapshot[ticker].get("changeRate") if isinstance(snapshot.get(ticker), dict) else None)
-        for ticker in tickers
-    }
-
-
-def _action_groups(
-    plan: CoreTradePlan,
-    core: tuple[CoreHolding, ...],
-    names: dict[str, str],
-    blocked_buys: list[dict[str, Any]],
-    country: str,
-) -> list[dict[str, Any]]:
-    """오늘의 액션 — 합성 화면과 같은 모양(그룹·줄)으로 조립한다. 보충이면 코어 매도 뒤에 못 산 회차 매수가 이어진다."""
-    from core.strategy.mix.actions import action_summary
-    from utils.formatters import format_price
-    from utils.strategy_trade_config import TRADE_CURRENCIES
-    from utils.strategy_trade_market import krw_rate
-
-    if plan.action is None:
-        return []
-    currency = TRADE_CURRENCIES[country]
-    rate = krw_rate(country)
-    items: list[dict[str, Any]] = []
-    for holding in core:
-        trade = plan.quantities.get(holding.ticker, 0)
-        if not trade:
-            continue
-        row = {
-            "ticker": holding.ticker,
-            "name": names.get(holding.ticker),
-            "price": holding.price,
-            "held_quantity": holding.quantity,
-        }
-        items.append(
-            {
-                "key": f"core-{holding.ticker}",
-                "ticker": holding.ticker,
-                "side": "buy" if trade > 0 else "sell",
-                "title": "코어 보충 매도" if trade < 0 else "코어 적립 매수",
-                "text": action_summary(row, trade, currency=currency, krw_rate=rate),
-                "quantity": abs(trade),
-            }
-        )
-    if plan.action == ACTION_REPLENISH:
-        for buy in blocked_buys:
-            row = {
-                "ticker": buy["ticker"],
-                "name": buy["name"],
-                "price": buy["price"],
-                "held_quantity": buy["held_quantity"],
-            }
-            items.append(
-                {
-                    "key": f"trade-{buy['ticker']}",
-                    "ticker": buy["ticker"],
-                    "side": "buy",
-                    "title": f"사고팔기 {buy['round']}호 매수",
-                    "text": action_summary(row, int(buy["quantity"]), currency=currency, krw_rate=rate),
-                    "quantity": int(buy["quantity"]),
-                }
-            )
-    # 묶음 제목에 액션 종류와 금액(적립 = 현금 − 예비 현금, 보충 = 못 산 회차 금액 − 현금, 최소 비중까지)을 단다.
-    amount = format_price(plan.amount, currency)
-    title = (
-        f"현금 보충 {amount} — 코어를 판 뒤 사고팔기 회차를 산다"
-        if plan.action == ACTION_REPLENISH
-        else f"코어 적립 {amount} — 예비 현금을 넘는 현금으로 코어를 산다"
-    )
-    return [{"key": "today", "title": title, "items": items, "section": "today"}]
 
 
 def save_core_trade_settings(account_id: str, values: dict[str, Any]) -> dict[str, Any]:

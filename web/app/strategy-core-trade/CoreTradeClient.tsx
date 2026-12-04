@@ -8,7 +8,6 @@ import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
 import { formatCurrencyPrice } from "@/lib/price-format";
 
 import { holdingMetricColumns } from "../assets/holding-metric-columns";
-import { ActionGroupList, type ActionGroup } from "../components/ActionGroupList";
 import AccountSelect, { type AccountOptionBase } from "../components/AccountSelect";
 import { readRememberedMomentumEtfAccountId, writeRememberedMomentumEtfAccountId } from "../components/account-selection";
 import { AppAgGrid } from "../components/AppAgGrid";
@@ -33,7 +32,7 @@ const gridTheme = createAppGridTheme();
 type PoolOption = PoolLabelSource & { country_code?: string | null };
 type UniverseRow = { ticker: string; name: string; daily_change_pct: number | null };
 
-type CoreSettings = { pool: string | null; reserve_cash: number | null; floor_pct: number | null };
+type CoreSettings = { pool: string | null; principal: number | null; floor_pct: number | null };
 type CoreView = {
   /** 계좌 설정에서 코어 사고팔기를 켠 계좌. */
   account_options: Array<AccountOptionBase & { country_code: string }>;
@@ -47,21 +46,14 @@ type CoreView = {
     core_value: number;
     trade_value: number;
     cash: number;
-    reserve_cash: number;
+    reserve: number;
+    realized_excess: number;
     spare_cash: number;
     sellable_core: number;
+    action: "accumulate" | "replenish" | null;
+    amount: number;
   } | null;
-  core: Array<{
-    ticker: string;
-    name: string | null;
-    daily_change_pct: number | null;
-    weight_pct: number;
-    price: number;
-    quantity: number;
-    value: number;
-  }>;
-  /** 오늘의 액션 — 서버가 합성 화면과 같은 모양으로 조립한다(보충이면 코어 매도 → 사고팔기 회차 매수). */
-  action_groups: ActionGroup[];
+  core: Array<{ ticker: string; weight_pct: number; price: number; quantity: number; value: number; trade_quantity: number }>;
 };
 
 type CoreRow = {
@@ -74,6 +66,7 @@ type CoreRow = {
   core_weight_pct: number | null;
   quantity?: number;
   value: number | null;
+  trade_quantity: number | null;
 };
 
 type TradeRow = {
@@ -109,6 +102,7 @@ function SummaryItem({ label, value, title }: { label: string; value: string; ti
   );
 }
 
+const ACTION_WORDS = { accumulate: "이익 적립", replenish: "현금 보충" } as const;
 
 export function CoreTradeClient() {
   const toast = useToast();
@@ -119,7 +113,7 @@ export function CoreTradeClient() {
   const [coreView, setCoreView] = useState<CoreView | null>(null);
   // 코어 설정 입력 — 저장 전까지 화면 안에서만 바뀐다.
   const [corePool, setCorePool] = useState("");
-  const [reserveCash, setReserveCash] = useState("");
+  const [principal, setPrincipal] = useState("");
   const [floorPct, setFloorPct] = useState("");
   const [saving, setSaving] = useState(false);
   const [universe, setUniverse] = useState<UniverseRow[]>([]);
@@ -129,7 +123,7 @@ export function CoreTradeClient() {
   const applyCoreView = useCallback((next: CoreView) => {
     setCoreView(next);
     setCorePool(next.settings?.pool ?? "");
-    setReserveCash(next.settings?.reserve_cash == null ? "" : String(next.settings.reserve_cash));
+    setPrincipal(next.settings?.principal == null ? "" : String(next.settings.principal));
     setFloorPct(next.settings?.floor_pct == null ? "" : String(next.settings.floor_pct));
   }, []);
 
@@ -187,11 +181,9 @@ export function CoreTradeClient() {
     };
   }, [toast]);
 
-  // 저장된 풀은 코어 API 가 행(종목명·일간 포함)을 내려 준다. 저장 전 다른 풀을 고른 중일 때만
-  // 그 풀의 포트폴리오 전략(종목·비중·종목명)을 따로 불러 미리 보여 준다 — 풀 전체 지표 계산이라 느리다.
-  const previewPool = corePool && !(coreView?.summary && coreView.settings?.pool === corePool) ? corePool : "";
+  // 고른 풀의 포트폴리오 전략 — 종목명·일간과, 저장 전 미리보기용 종목·비중. 편집은 포트폴리오 전략 화면에서 한다.
   useEffect(() => {
-    if (!previewPool) {
+    if (!corePool) {
       setUniverse([]);
       setPortfolioWeights([]);
       return;
@@ -199,7 +191,7 @@ export function CoreTradeClient() {
     let alive = true;
     void (async () => {
       try {
-        const resp = await fetch(`/api/strategy-portfolio?pool=${encodeURIComponent(previewPool)}`, { cache: "no-store" });
+        const resp = await fetch(`/api/strategy-portfolio?pool=${encodeURIComponent(corePool)}`, { cache: "no-store" });
         const payload = await resp.json();
         if (!resp.ok || payload.error) throw new Error(payload.error ?? "포트폴리오 전략을 불러오지 못했습니다.");
         if (!alive) return;
@@ -212,7 +204,7 @@ export function CoreTradeClient() {
     return () => {
       alive = false;
     };
-  }, [previewPool, toast]);
+  }, [corePool, toast]);
 
   const currency = view?.country_code ? CURRENCY_BY_COUNTRY[view.country_code] : undefined;
   const countryPools = useMemo(
@@ -222,7 +214,7 @@ export function CoreTradeClient() {
   const savedSettings = coreView?.settings;
   const dirty =
     corePool !== (savedSettings?.pool ?? "") ||
-    reserveCash !== (savedSettings?.reserve_cash == null ? "" : String(savedSettings.reserve_cash)) ||
+    principal !== (savedSettings?.principal == null ? "" : String(savedSettings.principal)) ||
     floorPct !== (savedSettings?.floor_pct == null ? "" : String(savedSettings.floor_pct));
 
   const save = async () => {
@@ -235,7 +227,7 @@ export function CoreTradeClient() {
         body: JSON.stringify({
           account_id: view.account_id,
           core_trade_pool: corePool,
-          core_trade_reserve_cash: reserveCash,
+          core_trade_principal: principal,
           core_trade_floor_pct: floorPct,
         }),
       });
@@ -259,14 +251,15 @@ export function CoreTradeClient() {
       const coreValue = computed.summary.core_value;
       return computed.core.map((row) => ({
         ticker: row.ticker,
-        name: row.name ?? "",
+        name: names.get(row.ticker)?.name ?? "",
         currency,
-        daily_change_pct: row.daily_change_pct ?? undefined,
+        daily_change_pct: names.get(row.ticker)?.daily_change_pct ?? undefined,
         current_price_num: row.price,
         weight_pct: row.weight_pct,
         core_weight_pct: coreValue > 0 ? (row.value / coreValue) * 100 : null,
         quantity: row.quantity,
         value: row.value,
+        trade_quantity: row.trade_quantity,
       }));
     }
     return portfolioWeights.map((row) => ({
@@ -277,6 +270,7 @@ export function CoreTradeClient() {
       weight_pct: row.weight_pct,
       core_weight_pct: null,
       value: null,
+      trade_quantity: null,
     }));
   }, [coreView, corePool, universe, portfolioWeights, currency]);
 
@@ -320,6 +314,21 @@ export function CoreTradeClient() {
       },
       { ...quantity, headerName: "보유수량", width: 88 },
       amountColumn<CoreRow>(),
+      {
+        colId: "trade_quantity", headerName: "오늘의 액션", headerTooltip: "매수 = 사고팔기 이익 적립, 매도 = 사고팔기 현금 보충",
+        width: 150, type: "rightAligned",
+        valueGetter: ({ data }) => data?.trade_quantity,
+        cellRenderer: ({ value }: { value?: number | null }) => {
+          if (value == null) return "-";
+          if (value === 0) return <span style={{ color: "var(--text-muted)" }}>-</span>;
+          const buy = value > 0;
+          return (
+            <span style={{ color: buy ? "var(--up-color, #d64545)" : "var(--down-color, #2f6fd0)", fontWeight: 700 }}>
+              {buy ? "매수" : "매도"} {Math.abs(value).toLocaleString("ko-KR")}주
+            </span>
+          );
+        },
+      },
     ],
     [],
   );
@@ -379,6 +388,7 @@ export function CoreTradeClient() {
   const money = (value: number | null | undefined) => (value == null ? "-" : formatCurrencyPrice(value, currency));
   const corePctText =
     summary && summary.total_value > 0 ? ` (${((summary.core_value / summary.total_value) * 100).toFixed(1)}%)` : "";
+  const actionText = summary?.action ? `${ACTION_WORDS[summary.action]} ${money(summary.amount)}` : "없음";
 
   return (
     <PageFrame title="코어 사고팔기" fullWidth>
@@ -412,14 +422,14 @@ export function CoreTradeClient() {
                       ))}
                     </select>
                   </label>
-                  <label className="appLabeledField" title="현금이 이 금액을 넘으면 넘는 만큼 코어를 산다 — 다시 찰 때까지 코어를 사지 않아 잦은 매매를 막는다.">
-                    <span className="appLabeledFieldLabel">예비 현금(만원)</span>
+                  <label className="appLabeledField" title="사고팔기에 쓰는 돈의 기준 — 현금 + 사고팔기 매입원가가 이 금액을 넘는 실현이익을 코어로 옮긴다.">
+                    <span className="appLabeledFieldLabel">사고팔기 원금(만원)</span>
                     <input
                       className="form-control form-control-sm"
                       type="number" min={0} step="any" style={{ width: "9rem" }}
-                      value={reserveCash}
+                      value={principal}
                       disabled={saving}
-                      onChange={(event) => setReserveCash(event.target.value)}
+                      onChange={(event) => setPrincipal(event.target.value)}
                     />
                   </label>
                   <label className="appLabeledField" title="사고팔기 현금을 보충할 때도 코어를 이 비중 아래로는 팔지 않는다.">
@@ -451,8 +461,10 @@ export function CoreTradeClient() {
                 <SummaryItem label="코어 평가액" value={`${money(summary?.core_value)}${corePctText}`} title="코어 종목 평가액과 합계 대비 비중" />
                 <SummaryItem label="사고팔기 평가액" value={money(summary?.trade_value)} title="계좌 사고팔기 종목의 보유 평가액" />
                 <SummaryItem label="현금" value={money(summary?.cash)} title="계좌 통화 예수금" />
-                <SummaryItem label="예비 현금" value={money(summary?.reserve_cash)} title="적립할 때 현금으로 남겨 두는 금액(계좌 통화)" />
+                <SummaryItem label="다음 회차 몫" value={money(summary?.reserve)} title="사고팔기 종목들의 다음 회차 매수 금액 합 — 이만큼은 현금으로 남겨 둔다" />
+                <SummaryItem label="실현 초과분" value={money(summary?.realized_excess)} title="현금 + 사고팔기 매입원가 − 사고팔기 원금" />
                 <SummaryItem label="보충 가능 코어" value={money(summary?.sellable_core)} title="코어 최소 비중까지 팔 수 있는 금액" />
+                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="이익 적립 = min(실현 초과분, 현금 − 다음 회차 몫), 현금 보충 = 다음 회차 몫 − 현금(최소 비중까지)" />
               </div>
             </div>
           </div>
@@ -461,21 +473,6 @@ export function CoreTradeClient() {
         <section className="appSection">
           <div className="card appCard">
             <div className="card-body appCardBodyTight">
-              {summary ? (
-                <div style={{ marginBottom: 12 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 6 }}>
-                    오늘의 액션
-                    <span style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)", marginLeft: 8, fontWeight: 500 }}>
-                      증권사 앱에서 직접 주문 — 보충이면 코어를 판 뒤 사고팔기 회차를 산다
-                    </span>
-                  </div>
-                  {coreView?.action_groups.length ? (
-                    <ActionGroupList groups={coreView.action_groups} />
-                  ) : (
-                    <div style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>오늘은 할 일이 없습니다.</div>
-                  )}
-                </div>
-              ) : null}
               <h2 style={{ fontSize: "var(--fs-lg)", fontWeight: 800, margin: "0 0 8px" }}>코어</h2>
               {corePool ? (
                 <AppAgGrid<CoreRow>
