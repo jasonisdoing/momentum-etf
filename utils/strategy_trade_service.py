@@ -416,7 +416,7 @@ def _withdraw_changed_signals(collection: Any, sent_log: dict[str, Any], notes: 
         collection.update_one({"_id": _SETTINGS_KEY}, {"$unset": unset})
 
 
-def load_trade_account_state(account_id: str, country: ladder.Country) -> dict[str, Any]:
+def _load_account_state(account_id: str, country: ladder.Country) -> dict[str, Any]:
     """계좌 보유 종목의 현재가와 현금 (전 전략 공용, 1회 조회).
 
     현재가는 ``load_real_holdings_table`` 이 실시간 시세로 채운 값이다. 수량·평균단가는 쓰지 않는다 —
@@ -447,7 +447,7 @@ def load_trade_account_state(account_id: str, country: ladder.Country) -> dict[s
     }
 
 
-def load_unheld_closes(tickers: list[str], pool: str, country: ladder.Country) -> dict[str, float]:
+def _load_unheld_closes(tickers: list[str], pool: str, country: ladder.Country) -> dict[str, float]:
     """미보유 종목의 현재가 — 실시간 시세 우선, 실패분은 가격 캐시 폴백.
 
     1호 진입 판정에는 아직 안 산 종목의 현재가가 필요하다(없으면 매수 신호가
@@ -952,7 +952,7 @@ def _build_strategy_view(
 
     quantity = ledger.quantity
     regular_lots = list(ledger.lots)
-    live_close = account_closes.get(ticker) or load_unheld_closes([ticker], pool, country).get(ticker)
+    live_close = account_closes.get(ticker) or _load_unheld_closes([ticker], pool, country).get(ticker)
     index_status = _load_ticker_status(pool, ticker, name, trigger_pct, live_close, kind=kind, country=country)
     close = float(index_status["close"])
     # 정정을 합친 원주문별 매수 로트가 한 회차다. 설정 회차 수를 넘긴 수동 체결도 모두 표시한다.
@@ -1062,8 +1062,6 @@ def _build_strategy_view(
                 "name": name,
                 "held": False,
                 "quantity": buy_quantity,
-                # 이 회차를 사는 데 드는 금액(종목 통화) — 현금 부족 판정과 같은 값.
-                "buy_amount": buy_quantity * buy_price,
                 "fill_price": None,
                 "bought_on": None,
                 "source": None,
@@ -1166,10 +1164,6 @@ def _build_strategy_view(
             **_realized_summary(ledger, market_date=session_trade_date(country, datetime.now(KST)).isoformat()),
             # 다음 회차를 살 현금이 없어 매수를 멈췄는지(한도 소진).
             "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
-            # 보유 회차의 매입원가 합(종목 통화) — 코어 사고팔기의 실현 기준 초과분 계산에 쓴다.
-            "held_cost": sum(lot.shares * lot.price for lot in regular_lots),
-            # 다음 회차 한 번을 사는 데 드는 금액(종목 통화) — 매수가 막혔거나 회차가 다 찼으면 0.
-            "next_buy_amount": (next_row["buy_amount"] if buy_allowed and next_row is not None else 0.0),
             "budget_short": bool(buy_allowed and next_row is not None and next_row["budget_short"]),
         },
         # 증권사에 걸린 우리 기록에 없는(수동) 미체결 주문 — 슬랙 주문을 막는 근거다.
@@ -1291,7 +1285,7 @@ def _build_views(
         if entry["pool"] in pool_countries
     }
     states = {
-        account_id: load_trade_account_state(account_id, account_countries[account_id])
+        account_id: _load_account_state(account_id, account_countries[account_id])
         for account_id, account_ledgers in ledgers.items()
         if not isinstance(account_ledgers, str) and account_id in account_countries
     }
@@ -1513,19 +1507,6 @@ def _view_krw_rate(country: str | None) -> float | None:
     except Exception:
         logger.warning("사고팔기 환율 조회 실패 — 회차수량을 표시하지 않습니다", exc_info=True)
         return None
-
-
-def account_trade_views(account_id: str) -> list[dict[str, Any]]:
-    """한 계좌의 사고팔기 전략 전부(꺼진 전략 포함)의 운용 현황 — 계좌 단위 현금 계산용.
-
-    꺼진 전략도 보유는 계좌에 남아 있으므로 뺀다면 사고팔기 몫이 줄어든다. 회차 원장을 못 만든 전략은
-    `error` 만 담긴 항목으로 온다 — 호출부가 계산을 멈출지 정한다.
-    """
-    return _build_views(
-        {sid: entry for sid, entry in load_settings()["strategies"].items() if entry["account_id"] == account_id},
-        fresh=False,
-        include_trade_history=False,
-    )
 
 
 def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:

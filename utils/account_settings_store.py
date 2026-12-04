@@ -63,11 +63,6 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "mix_harvest_pct",
     "mix_refill_pct",
     "mix_cash_pct",
-    # 코어 사고팔기 — 코어로 쓸 포트폴리오 전략의 종목풀, 사고팔기 원금(계좌 통화), 코어 최소 비중(%).
-    # 셋은 함께 저장하고, 합성과 한 계좌에서 같이 쓰지 않는다(둘 다 같은 계좌 현금으로 목표를 낸다).
-    "core_trade_pool",
-    "core_trade_principal",
-    "core_trade_floor_pct",
     "broker_api",
     "URL",
     # 보유종목 알림 — 계좌는 **On/Off 만** 갖는다.
@@ -514,15 +509,6 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
         elif key == "mix_cash_pct":
             # 합성에서 비워 두는 현금 몫(%). 슬리브 배분과의 합이 100 인지는 아래에서 본다.
             cleaned[key] = _validate_pct(account_id, key, raw)
-        elif key == "core_trade_pool":
-            # 빈 값은 코어 사고팔기를 끈다.
-            cleaned[key] = (
-                None if raw in (None, "") else _validate_mix_pool(account_id, "코어", raw, values, existing_doc)
-            )
-        elif key == "core_trade_principal":
-            cleaned[key] = _validate_core_principal(account_id, raw)
-        elif key == "core_trade_floor_pct":
-            cleaned[key] = None if raw in (None, "") else _validate_pct(account_id, "코어 최소 비중", raw)
         elif key == "broker_api":
             # 증권사 API 연동. 없음이면 null.
             if raw in (None, "", {}):
@@ -582,15 +568,9 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
                 f"{joined} + 현금 {cleaned['mix_cash_pct']}% = {round(total, 2)}%"
             )
 
-    core_keys = {"core_trade_pool", "core_trade_principal", "core_trade_floor_pct"}
-    if core_keys.intersection(cleaned) and not core_keys.issubset(cleaned):
-        raise AccountSettingsStoreError("코어 종목풀·사고팔기 원금·코어 최소 비중을 함께 저장하세요.")
-
     if existing_doc["env"] == ACCOUNT_ENV_MOCK:
         _validate_mock_limits(account_id, cleaned)
     merged = {**existing_doc, **cleaned}
-    if merged.get("core_trade_pool"):
-        _require_core_trade_ready(account_id, merged)
     if merged.get("api_order_enabled") and not (
         merged.get("api_order_max_count") and merged.get("api_order_max_amount")
     ):
@@ -602,35 +582,6 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
     if not cleaned:
         raise AccountSettingsStoreError("저장할 값이 없습니다.")
     return cleaned
-
-
-def _validate_core_principal(account_id: str, raw: Any) -> float | None:
-    """사고팔기 원금(계좌 통화) — 0보다 큰 숫자, 빈 값은 미설정."""
-    if raw in (None, ""):
-        return None
-    try:
-        amount = float(raw)
-    except (TypeError, ValueError) as exc:
-        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금은 숫자여야 합니다: {raw}") from exc
-    if isinstance(raw, bool) or not math.isfinite(amount) or amount <= 0:
-        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금은 0보다 커야 합니다: {raw}")
-    return amount
-
-
-def _require_core_trade_ready(account_id: str, merged: dict[str, Any]) -> None:
-    """코어 사고팔기는 사고팔기를 켠 계좌에서, 합성 없이, 원금·최소 비중을 갖춰야 한다."""
-    if merged.get("mix_enabled"):
-        raise AccountSettingsStoreError(
-            f"'{account_id}' 는 합성을 쓰는 계좌라 코어 사고팔기를 켤 수 없습니다 — 계좌 설정에서 합성을 끄세요."
-        )
-    if not merged.get("trade_enabled"):
-        raise AccountSettingsStoreError(
-            f"'{account_id}' 의 코어 사고팔기를 켜려면 계좌 설정에서 사고팔기를 먼저 켜세요."
-        )
-    if merged.get("core_trade_principal") is None or merged.get("core_trade_floor_pct") is None:
-        raise AccountSettingsStoreError(
-            f"'{account_id}' 의 코어 사고팔기는 사고팔기 원금과 코어 최소 비중이 필요합니다."
-        )
 
 
 def _require_trade_capable(account_id: str, merged: dict[str, Any]) -> None:

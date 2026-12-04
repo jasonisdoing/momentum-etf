@@ -15,7 +15,6 @@ from unittest.mock import Mock, patch
 import requests
 from pymongo.errors import DuplicateKeyError
 
-from core.strategy import core_trade
 from scripts import slack_mock_order_notify as order_job
 from services import meritz_api_service as meritz
 from services.broker_api_service import BrokerApiError, OrderUncertainError
@@ -2857,64 +2856,6 @@ class OrderNotificationIsolationTest(TestCase):
                 follow.assert_called_once_with({"a1"})
                 warning.assert_called_once_with({"a1"})
                 sync.assert_called_once_with({"a1"})
-
-
-class CoreTradePlanTest(TestCase):
-    """코어 사고팔기 — 적립·보충 금액과 수량은 그대로 주문으로 이어진다."""
-
-    def _inputs(self, **overrides):
-        values = {
-            "cash": 1000.0,
-            "trade_held_cost": 2000.0,
-            "trade_value": 2000.0,
-            "reserve": 500.0,
-            "principal": 3000.0,
-            "floor_pct": 50.0,
-            "core": (
-                core_trade.CoreHolding("AAA", 50.0, 70, 100.0),
-                core_trade.CoreHolding("BBB", 50.0, 70, 100.0),
-            ),
-        }
-        values.update(overrides)
-        return core_trade.CoreTradeInputs(**values)
-
-    def test_accumulates_only_realized_excess_within_spare_cash(self):
-        # 실현 초과분 1500(현금 2500 + 원가 2000 − 원금 3000), 여유 현금 2000 → 1500 적립.
-        plan = core_trade.plan_core_trade(self._inputs(cash=2500.0))
-
-        self.assertEqual(plan.action, core_trade.ACTION_ACCUMULATE)
-        self.assertEqual(plan.amount, 1500.0)
-        self.assertEqual(sum(plan.quantities.values()) * 100.0, 1500.0)
-        self.assertTrue(all(quantity > 0 for quantity in plan.quantities.values()))
-
-    def test_unrealized_gain_is_not_accumulated(self):
-        # 평가액만 올랐고(원가는 그대로) 현금 + 원가 = 원금 → 적립 없음.
-        plan = core_trade.plan_core_trade(self._inputs(trade_value=4000.0))
-
-        self.assertIsNone(plan.action)
-        self.assertEqual(plan.quantities, {})
-
-    def test_replenishes_shortfall_from_most_overweight_core_first(self):
-        core = (core_trade.CoreHolding("AAA", 50.0, 80, 100.0), core_trade.CoreHolding("BBB", 50.0, 60, 100.0))
-        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, reserve=500.0, core=core))
-
-        self.assertEqual(plan.action, core_trade.ACTION_REPLENISH)
-        self.assertEqual(plan.amount, 300.0)
-        self.assertEqual(plan.quantities, {"AAA": -3})
-
-    def test_replenish_stops_at_core_floor(self):
-        # 합계 = 코어 14000 + 사고팔기 2000 + 현금 0 = 16000, 최소 85% = 13600 → 400 까지만 판다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=0.0, reserve=1000.0, floor_pct=85.0))
-
-        self.assertEqual(plan.sellable_core, 400.0)
-        self.assertEqual(-sum(plan.quantities.values()) * 100.0, 400.0)
-
-    def test_no_accumulation_right_after_replenish(self):
-        # 보충으로 현금이 다음 회차 몫과 같아지면, 원금보다 많아도 바로 되사지 않는다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=500.0, reserve=500.0, trade_held_cost=3000.0))
-
-        self.assertGreater(plan.realized_excess, 0)
-        self.assertIsNone(plan.action)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,6 @@ python infra/server_scheduler.py   # 배치 스케줄러 (crontab 파싱 → APS
 | `/strategy-new-high` | 신고가 전략 선정·백테스트·튜닝 | `utils/new_high_service.py`, `new_high_backtest.py`, `new_high_tuning.py` |
 | `/strategy-mix` | 계좌 평가액 기준 합성 운용 — 회수·채우기(합성 백테스트 없음, 백테스트는 각 전략 화면에만 있다) | `utils/strategy_mix_service.py`(계좌·슬리브 설정), `utils/strategy_mix_positions.py`(목표·액션), `utils/mix_sleeve.py`(전략별 현재 상태 어댑터) |
 | `/strategy-trade` | 계좌별 분할 매매 전략(합성과 별도, 백테스트 없음). 설정은 `system_config.strategy_trade_settings`, 판단·가격·호가는 `core/strategy/trade/rules.py`와 `strategy_trade_market.py`가 단일 소스다. 회차는 증권사 체결을 재생한 원장(`strategy_trade_ledgers`)으로 정하며, 기준점(`strategy_trade_ledger_anchors`)·일별 체결(`strategy_trade_day_fills`)을 계좌별로 보관하고, 증권사 앱 주문을 처음 본 시각(`strategy_trade_order_seen`, 7일 TTL)을 판정 구간 사용 여부에 쓴다. 배치는 원장을 갱신하고 화면은 저장본을 읽으며 실제 주문 직전에는 다시 검증한다. 잔고와 원장이 맞지 않으면 오류로 막는다. 자동·수동 신호는 같은 Slack 주문·회수 경로를 사용하며, 화면 수동 주문은 `/internal/strategy-trade/manual-order`에서 확인한 뒤 공통 주문 경로로 바로 실행하며 Slack에 결과를 남긴다. | `utils/strategy_trade_service.py`, `strategy_trade_notify.py`, `strategy_trade_threads.py`, `strategy_trade_ledger.py`, `core/strategy/trade/` |
-| `/strategy-core-trade` | 코어 사고팔기 — 코어(포트폴리오 전략)와 계좌 사고팔기 종목을 한 계좌에서 운용하고 오늘의 코어 적립·보충 액션을 표시한다(주문 없음). 설정은 `account_settings`의 `core_trade_*`, 사고팔기 상세 모달·신호 셀은 `/strategy-trade` 화면 것을 공유한다. | `utils/core_trade_service.py`, `core/strategy/core_trade.py` |
 | `/leverage-settings` | 레버리지 이동평균 크로스 설정·튜닝 | `leverage/` |
 | `/account-settings` | 계좌 메타·증권사 연동·합성 슬리브·보유종목 알림. 운영 계좌 목록은 `load_live_account_docs`를 공유하며 숨김 계좌를 제외한다. 현금·보유·원금이 모두 0인 계좌만 숨길 수 있다. | `utils/account_settings_store.py`, `utils/holdings_alarm_service.py`, `services/broker_api_service.py` |
 | `/assets`, `/holdings*` | 자산·보유 | `utils/holdings_detail_service.py`, `portfolio_master` |
@@ -86,7 +85,7 @@ python infra/server_scheduler.py   # 배치 스케줄러 (crontab 파싱 → APS
 | --- | --- |
 | `fx_quote_cache` | `services/price_service.py`의 통화별 환율 공유 캐시. 서버·배치가 유효기간 내 Yahoo 조회 결과를 재사용 |
 | `pool_settings` | 종목풀 정의(국가·통화·벤치마크·풀 성격 stock/etf·보유 종목 수·이평 종류와 기간)와 모멘텀 설정(`MOMENTUM_START_DATE`·`ADR_FLOOR`·`ENTRY_VOL_MULT`·`INDUSTRY_CAP_PCT` — 상한은 개별주 풀만). 화면 `/pools-settings` |
-| `account_settings` | 계좌 정의(운영/모의 구분 `env` 포함)·합성 배분·코어 사고팔기 설정 |
+| `account_settings` | 계좌 정의(운영/모의 구분 `env` 포함)·합성 배분 |
 | `stock_meta` | 종목 관리 원본(버킷·종목명). 삭제는 즉시 하드 딜리트 |
 | `stock_cache_meta` | 저빈도 메타(`meta_cache`)·ETF 구성종목(`holdings_cache`). 구성종목 갱신은 저장된 계산 캐시를 제거하며, 상세·비교 화면은 `services/stock_cache_service.py`의 원본 식별값으로 메모리 캐시도 검증한다 |
 | `pool_strategy_backtest` | 종목풀별 저장된 전략 백테스트 결과. 풀 삭제 시 함께 제거 |
