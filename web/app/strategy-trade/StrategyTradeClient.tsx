@@ -9,6 +9,7 @@ import {
   gridSelectionColumn,
   highDrawdownColumn,
   mddColumn,
+  signColor,
   stockMemoColumn,
   stockNameColumn,
   stockRowClass,
@@ -63,10 +64,9 @@ type IndexStatus = {
 type Status = {
   held_count: number;
   waiting_first_entry: boolean;
-  // 보유 0 일 때 다음 1호 매수 시각(한국시간 "HH:MM")과 ISO 시각·구간 진입 여부.
-  first_entry_time: string;
-  first_entry_at?: string | null;
-  first_entry_open?: boolean;
+  // 다음 판정 시각(한국시간 "HH:MM", 구간 진행 중이면 그 구간)과 지금 신호를 낼 수 있는지.
+  judge_time: string;
+  judge_open: boolean;
   held_quantity: number;
   // 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률(%) — 보유가 없으면 null.
   average_price: number | null;
@@ -258,6 +258,8 @@ type View = {
     max_total_count: number | null;
     amounts: Record<"long" | "short", { max_amount: number | null; used_amount: number }>;
   } | null;
+  /** 계좌 국가의 판정 구간 — 다음(진행 중이면 지금) 구간 시작 시각(한국시간)과 구간 안인지. 계좌가 없으면 null. */
+  judge: { time: string; open: boolean } | null;
 };
 
 /** 접으면 핵심 지표를 한 줄에, 펼치면 계좌 지표 전체를 세로로 표시한다. */
@@ -454,11 +456,6 @@ function heldRoundAmounts(row: RoundRow): { cost: number | null; pnl: number | n
     cost: row.fill_price * row.quantity,
     pnl: row.close == null ? null : (row.close - row.fill_price) * row.quantity,
   };
-}
-
-function signColor(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value) || value === 0) return "inherit";
-  return value > 0 ? "var(--up-color, #d64545)" : "var(--down-color, #2f6fd0)";
 }
 
 const SIDE_WORDS = { buy: "매수", sell: "매도" } as const;
@@ -722,7 +719,7 @@ type TradeListRow = DraftRow & {
 } & Partial<HoldingsRow>;
 
 type TradeUntil =
-  | { kind: "entry"; open: boolean; entryAt: string; entryTime: string }
+  | { kind: "entry"; open: boolean }
   | {
       kind: "range";
       buyPct: number | null;
@@ -733,60 +730,10 @@ type TradeUntil =
       sortKey: number;
     };
 
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-function kstDateParts(ms: number): { dayKey: string; weekday: string; monthDay: string; hhmm: string } {
-  const d = new Date(ms + KST_OFFSET_MS);
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const min = String(d.getUTCMinutes()).padStart(2, "0");
-  return {
-    dayKey: `${yyyy}-${mm}-${dd}`,
-    weekday: WEEKDAY_NAMES[d.getUTCDay()],
-    monthDay: `${mm}/${dd}`,
-    hhmm: `${hh}:${min}`,
-  };
-}
-
-function formatFirstEntryUntil(
-  item: Extract<TradeUntil, { kind: "entry" }>,
-  nowMs: number,
-): { text: string; tooltip: string } {
-  const targetMs = Date.parse(item.entryAt);
-  if (item.open) {
-    return { text: "지금 1호 매수", tooltip: `지금 1호 매수 구간 (${item.entryTime})` };
-  }
-  if (!Number.isFinite(targetMs)) {
-    return { text: `${item.entryTime} 매수`, tooltip: `${item.entryTime} 1호 매수 예정` };
-  }
-  const target = kstDateParts(targetMs);
-  const today = kstDateParts(nowMs);
-  const tomorrow = kstDateParts(nowMs + 24 * 60 * 60 * 1000);
-  const tooltip = `${target.monthDay}(${target.weekday}) ${item.entryTime} 1호 매수 예정`;
-  if (target.dayKey === today.dayKey) {
-    const remainMin = Math.max(1, Math.ceil((targetMs - nowMs) / 60_000));
-    const h = Math.floor(remainMin / 60);
-    const m = remainMin % 60;
-    const text = h > 0 ? (m > 0 ? `${h}시간 ${m}분 후 매수` : `${h}시간 후 매수`) : `${m}분 후 매수`;
-    return { text, tooltip };
-  }
-  if (target.dayKey === tomorrow.dayKey) {
-    return { text: `내일 ${item.entryTime} 매수`, tooltip };
-  }
-  return { text: `${target.weekday} ${item.entryTime} 매수`, tooltip };
-}
-
 function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
   if (!status) return undefined;
-  if (status.waiting_first_entry && status.first_entry_at) {
-    return {
-      kind: "entry",
-      open: Boolean(status.first_entry_open),
-      entryAt: status.first_entry_at,
-      entryTime: status.first_entry_time,
-    };
+  if (status.waiting_first_entry) {
+    return { kind: "entry", open: status.judge_open };
   }
   const buyPct = status.next_buy_drop_pct ?? null;
   const sellPct = status.next_sell_rise_pct ?? null;
@@ -816,13 +763,13 @@ function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
   };
 }
 
-/** 보유 중에는 매수(좌)~매도(우) 구간 안 현재가 위치 게이지를, 미보유 시에는 1호 매수까지 남은 시간을 그린다. */
-function TradeUntilCell({ item, nowMs }: { item: TradeUntil | undefined; nowMs: number }) {
+/** 보유 중에는 매수(좌)~매도(우) 구간 안 현재가 위치 게이지를, 미보유 시에는 1호 매수 대기(판정 시각은 헤더)를 그린다. */
+function TradeUntilCell({ item }: { item: TradeUntil | undefined }) {
   if (!item) {
     return <div style={{ width: "100%", textAlign: "right", color: "var(--text-muted)" }}>-</div>;
   }
   if (item.kind === "entry") {
-    const { text } = formatFirstEntryUntil(item, nowMs);
+    const text = item.open ? "지금 1호 매수" : "1호 매수 대기";
     return (
       <div
         style={{
@@ -1109,11 +1056,6 @@ function AccountSettingsCard({
     days30Profit?: number;
   } | null>(null);
   const [memos, setMemos] = useState(view.memos);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
   // 두 그리드(계좌 행·사고팔기 행)를 서로 맞추는 참조 — `alignedGrids` 가 읽는다.
   const accountGridRef = useRef<{ api: GridApi<TradeListRow> | null }>({ api: null });
   const tradeGridRef = useRef<{ api: GridApi<TradeListRow> | null }>({ api: null });
@@ -1415,8 +1357,8 @@ function AccountSettingsCard({
           ? [
             {
               colId: "tradeUntil",
-              headerName: "거래까지",
-              headerTooltip: "보유 중이면 매수선(좌)~매도선(우) 사이 현재가 위치, 보유 0주이면 다음 1호 매수까지 남은 시간",
+              headerName: view.judge ? `거래까지 (${view.judge.open ? "판정 중" : `다음 판정 ${view.judge.time}`})` : "거래까지",
+              headerTooltip: "보유 중이면 매수선(좌)~매도선(우) 사이 현재가 위치, 보유 0주이면 1호 매수 대기. 신호는 아침·마감 전 판정 구간에서만 구간마다 한 번 낸다",
               width: 148,
               minWidth: 140,
               cellStyle: { display: "flex", alignItems: "center" },
@@ -1424,18 +1366,16 @@ function AccountSettingsCard({
                 const item = data?.tradeUntil;
                 if (!item) return null;
                 if (item.kind === "range") return item.sortKey;
-                if (item.open) return -1;
-                const ms = Date.parse(item.entryAt);
-                return Number.isFinite(ms) ? 10_000 + Math.max(0, (ms - nowMs) / 60_000) : 99_999;
+                return item.open ? -1 : 10_000;
               },
               tooltipValueGetter: ({ data }) => {
                 const item = data?.tradeUntil;
                 if (!item) return undefined;
-                return item.kind === "entry" ? formatFirstEntryUntil(item, nowMs).tooltip : item.tooltip;
+                return item.kind === "entry" ? "보유가 없어 다음 판정 구간에 현재가로 1호를 산다" : item.tooltip;
               },
               cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
                 if (!data || data.is_group || node?.rowPinned) return null;
-                return <TradeUntilCell item={data.tradeUntil} nowMs={nowMs} />;
+                return <TradeUntilCell item={data.tradeUntil} />;
               },
             } satisfies ColDef<TradeListRow>,
             sessionTradeColumn(view.market_date, currency),
@@ -1491,7 +1431,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, currency, nowMs]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, view.judge, currency]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",
@@ -2283,7 +2223,7 @@ function StrategySection({
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>{canSell ? "매수 정지" : "정지"}</span>
         ) : status.waiting_first_entry ? (
           <span style={{ fontWeight: 700 }}>
-            1호 진입 대기 — {status.first_entry_time} 매수 예정
+            1호 진입 대기 — {status.judge_time} 매수 예정
           </span>
         ) : status.next_round == null ? (
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>회차 소진 — 매도 대기</span>
@@ -2293,7 +2233,7 @@ function StrategySection({
         ) : status.cash_short ? (
           <span style={actionBadgeStyle("var(--text-muted)")}>⏸ {status.next_round}호 한도 소진 — 현금 부족</span>
         ) : nextRow?.close_entry ? (
-          <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.first_entry_time} 매수!</span>
+          <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.judge_time} 매수!</span>
         ) : null}
         <HistorySummary summary={view.history_summary} krwRate={krwRate} />
       </TradeMetricsLine>
@@ -2446,7 +2386,7 @@ function StrategySection({
                         <span style={{ color: BUY_BADGE_COLOR, fontWeight: 700 }}>
                           {row.buy_limit != null
                             ? `다음 매수 ${formatPrice(row.buy_limit, currency)}`
-                            : `${status.first_entry_time} 매수 예정`}
+                            : `${status.judge_time} 매수 예정`}
                           {row.cash_short ? (
                             <span style={{ marginLeft: 6, color: "var(--text-muted)", fontWeight: 400 }}>한도 소진</span>
                           ) : null}

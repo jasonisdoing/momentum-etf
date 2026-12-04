@@ -36,6 +36,10 @@ KST = ZoneInfo("Asia/Seoul")
 COLLECTION = "strategy_trade_day_fills"
 SNAPSHOT_COLLECTION = "strategy_trade_ledgers"
 ANCHOR_COLLECTION = "strategy_trade_ledger_anchors"
+#: 우리 기록에 없는(증권사 앱) 주문을 배치가 처음 본 시각 — 증권사 주문 목록에 주문 시각이 없어 대신 쓴다.
+SEEN_COLLECTION = "strategy_trade_order_seen"
+#: 처음 본 시각 보관 기간(초) — 판정은 그날 주문만 본다.
+_SEEN_RETENTION_SECONDS = 7 * 24 * 60 * 60
 #: 기준점이 없을 때 우선 조회하는 기간(달력일). 이전 보유 복구에는 저장된 체결 캐시만 쓴다.
 LOOKBACK_DAYS = 30
 #: 매도 체결에 실현손익(`Trade.realized`)을 기록하기 시작한 날(YYYY-MM-DD) — 이 날 이전 체결은 값이 없어 집계하지 않는다.
@@ -98,6 +102,9 @@ class Ledger:
     market_date: str
     #: 증권사 계좌의 평균단가(이동평균) — 회차별 체결가와 달리 보유 전체의 평균이라 화면이 참고로 나란히 보여 준다.
     average_price: float
+    #: 오늘(`market_date` 세션) 이 종목에 낸 주문의 시각(KST ISO, 증권사 앱 주문 포함·거부 제외) — 판정 구간을 이미
+    #: 썼는지 가린다(`strategy_trade_config.JUDGE_WINDOWS`).
+    order_times: tuple[str, ...]
 
     @property
     def as_of(self) -> date:
@@ -490,13 +497,20 @@ def compute_ledgers(
     체결 조회는 날짜당 한 번이라 종목 수와 무관하다. 체결 이력이 잔고와 맞지 않아 만들 수 없는 종목은 원장 대신
     `LedgerError` 를 값으로 돌려준다(다른 종목은 그대로 쓴다).
     """
-    from utils.strategy_trade_orders import order_sources
+    from utils.strategy_trade_orders import _fill_source, our_order_records
 
     country = account_country(account_id)
     today = session_trade_date(country, datetime.now(KST))
     balance, today_rows = _consistent_snapshot(account_id, today)
     current_day_rows = [row for row in today_rows if row["order_date"] == f"{today:%Y%m%d}"]
-    sources = order_sources(account_id, current_day_rows)
+    ours = our_order_records(account_id, current_day_rows)
+    sources = {key: _fill_source(record) for key, record in ours.items()}
+    order_times = _order_times(
+        account_id,
+        current_day_rows,
+        {key: record["created_at"] for key, record in ours.items()},
+        seen_at=computed_at,
+    )
     history = _History(account_id, today, _filled(current_day_rows), sources)
     manual = _manual_orders(today_rows, tickers, sources, account_id)
     anchors = {doc["ticker"]: doc for doc in _anchors().find({"account_id": account_id, "ticker": {"$in": tickers}})}
@@ -531,6 +545,7 @@ def compute_ledgers(
             country,
             today.isoformat(),
             average_price,
+            tuple(order_times.get(ticker, [])),
         )
         # 어제 마감 로트에 체결가를 모르는 기초분이 남아 있으면 기준점으로 쓰지 않는다(오늘 팔려 확정된 경우).
         anchor = None
@@ -538,6 +553,48 @@ def compute_ledgers(
             anchor = {"as_of": f"{today - timedelta(days=1):%Y-%m-%d}", "lots": [lot.__dict__ for lot in closing]}
         results[ticker] = (ledger, anchor)
     return results
+
+
+def _seen():
+    db = get_db_connection()
+    if db is None:
+        raise RuntimeError("MongoDB 연결에 실패했습니다.")
+    collection = db[SEEN_COLLECTION]
+    collection.create_index("seen_at", expireAfterSeconds=_SEEN_RETENTION_SECONDS)
+    return collection
+
+
+def _order_times(
+    account_id: str, rows: list[dict[str, Any]], placed: dict[tuple[str, str], str], *, seen_at: str
+) -> dict[str, list[str]]:
+    """종목별 오늘 주문의 시각(KST ISO) — 우리 주문은 기록한 시각, 증권사 앱 주문은 배치가 처음 본 시각이다.
+
+    거부된 주문은 거래가 아니라 뺀다. 처음 본 시각은 배치 주기(1분)만큼 늦을 수 있는데, 늦으면 마감 전 구간을
+    쓴 것으로 볼 뿐 신호가 늘지는 않는다.
+    """
+    orders = [row for row in rows if row["status"] != "rejected"]
+    external = {
+        f"{account_id}:{row['order_date']}:{row['order_no']}": row
+        for row in orders
+        if (row["order_date"], row["order_no"]) not in placed
+    }
+    seen_times: dict[str, str] = {}
+    if external:
+        collection = _seen()
+        stamp = datetime.fromisoformat(seen_at)
+        for key in external:
+            collection.update_one(
+                {"_id": key},
+                {"$setOnInsert": {"account_id": account_id, "first_seen_at": seen_at, "seen_at": stamp}},
+                upsert=True,
+            )
+        seen_times = {doc["_id"]: doc["first_seen_at"] for doc in collection.find({"_id": {"$in": list(external)}})}
+    times: dict[str, list[str]] = {}
+    for row in orders:
+        key = (row["order_date"], row["order_no"])
+        at = placed[key] if key in placed else seen_times[f"{account_id}:{row['order_date']}:{row['order_no']}"]
+        times.setdefault(row["ticker"], []).append(at)
+    return {ticker: sorted(values) for ticker, values in times.items()}
 
 
 def _anchors():
@@ -569,6 +626,7 @@ def _to_doc(account_id: str, ticker: str, ledger: Ledger | LedgerError) -> dict[
         "country": ledger.country,
         "market_date": ledger.market_date,
         "average_price": ledger.average_price,
+        "order_times": list(ledger.order_times),
     }
 
 
@@ -584,6 +642,7 @@ def _from_doc(doc: dict[str, Any]) -> Ledger | LedgerError:
         country=doc["country"],
         market_date=doc["market_date"],
         average_price=doc["average_price"],
+        order_times=tuple(doc["order_times"]),
     )
 
 
