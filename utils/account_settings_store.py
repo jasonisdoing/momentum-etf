@@ -49,6 +49,9 @@ EDITABLE_KEYS: tuple[str, ...] = (
     # 합성 전략 사용 여부 — 계좌 설정에서는 이 체크만 하고, 실제 조합(전략·종목풀·배분)은
     # `/strategy-mix` 화면에서 정한다. 조합과 배분은 함께 보며 맞추는 값이라 한 화면에 둔다.
     "mix_enabled",
+    # 코어 사고팔기 사용 여부 — 합성과 한 계좌에서 하나만 켠다(둘 다 같은 계좌 현금·종목으로 목표를 낸다).
+    # 사고팔기를 켠 계좌만 켤 수 있고, 코어 설정(아래 core_trade_*)은 `/strategy-core-trade` 에서 정한다.
+    "core_trade_enabled",
     # 전략 사고팔기 사용 여부 — 켠 계좌만 `/strategy-trade` 계좌 선택·알림·주문 대상이 된다.
     # 증권사 API 가 연동된 사고팔기 국가(`TRADE_COUNTRIES`) 계좌만 켤 수 있다.
     "trade_enabled",
@@ -63,8 +66,8 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "mix_harvest_pct",
     "mix_refill_pct",
     "mix_cash_pct",
-    # 코어 사고팔기 — 코어로 쓸 포트폴리오 전략의 종목풀, 사고팔기 원금(계좌 통화), 코어 최소 비중(%).
-    # 셋은 함께 저장하고, 합성과 한 계좌에서 같이 쓰지 않는다(둘 다 같은 계좌 현금으로 목표를 낸다).
+    # 코어 사고팔기 설정 — 코어로 쓸 포트폴리오 전략의 종목풀, 사고팔기 원금(만원 — 사고팔기 회차 금액과 같은 단위),
+    # 코어 최소 비중(%). 셋은 함께 저장하고, 코어 사고팔기를 끈 동안에도 남겨 둔다.
     "core_trade_pool",
     "core_trade_principal",
     "core_trade_floor_pct",
@@ -388,6 +391,7 @@ def _validate_broker_account_type(
 #: 모의 계좌에는 켤 수 없는 설정 — 합성·사고팔기·보유종목 알림은 운영 계좌 전용이다.
 _LIVE_ONLY_KEYS = (
     "mix_enabled",
+    "core_trade_enabled",
     "trade_enabled",
     "hidden",
     "mix_slack_enabled",
@@ -489,7 +493,7 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
         elif key == "mix_enabled":
             # 켜면 `/strategy-mix` 목록에 오른다. 조합이 아직 없으면 그 화면에서 고르게 한다.
             cleaned[key] = bool(raw)
-        elif key == "trade_enabled":
+        elif key in {"trade_enabled", "core_trade_enabled"}:
             cleaned[key] = bool(raw)
         elif key == "hidden":
             cleaned[key] = bool(raw)
@@ -515,14 +519,13 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
             # 합성에서 비워 두는 현금 몫(%). 슬리브 배분과의 합이 100 인지는 아래에서 본다.
             cleaned[key] = _validate_pct(account_id, key, raw)
         elif key == "core_trade_pool":
-            # 빈 값은 코어 사고팔기를 끈다.
-            cleaned[key] = (
-                None if raw in (None, "") else _validate_mix_pool(account_id, "코어", raw, values, existing_doc)
-            )
+            cleaned[key] = _validate_mix_pool(account_id, "코어", raw, values, existing_doc)
         elif key == "core_trade_principal":
             cleaned[key] = _validate_core_principal(account_id, raw)
         elif key == "core_trade_floor_pct":
-            cleaned[key] = None if raw in (None, "") else _validate_pct(account_id, "코어 최소 비중", raw)
+            if raw in (None, ""):
+                raise AccountSettingsStoreError(f"'{account_id}' 의 코어 최소 비중을 입력하세요.")
+            cleaned[key] = _validate_pct(account_id, "코어 최소 비중", raw)
         elif key == "broker_api":
             # 증권사 API 연동. 없음이면 null.
             if raw in (None, "", {}):
@@ -589,8 +592,10 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
     if existing_doc["env"] == ACCOUNT_ENV_MOCK:
         _validate_mock_limits(account_id, cleaned)
     merged = {**existing_doc, **cleaned}
-    if merged.get("core_trade_pool"):
+    if merged.get("core_trade_enabled"):
         _require_core_trade_ready(account_id, merged)
+    elif core_keys.intersection(cleaned):
+        raise AccountSettingsStoreError(f"'{account_id}' 는 코어 사고팔기를 켠 계좌가 아닙니다 — 계좌 설정에서 켜세요.")
     if merged.get("api_order_enabled") and not (
         merged.get("api_order_max_count") and merged.get("api_order_max_amount")
     ):
@@ -604,10 +609,10 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
     return cleaned
 
 
-def _validate_core_principal(account_id: str, raw: Any) -> float | None:
-    """사고팔기 원금(계좌 통화) — 0보다 큰 숫자, 빈 값은 미설정."""
+def _validate_core_principal(account_id: str, raw: Any) -> float:
+    """사고팔기 원금(만원) — 0보다 큰 숫자."""
     if raw in (None, ""):
-        return None
+        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금을 입력하세요.")
     try:
         amount = float(raw)
     except (TypeError, ValueError) as exc:
@@ -618,19 +623,13 @@ def _validate_core_principal(account_id: str, raw: Any) -> float | None:
 
 
 def _require_core_trade_ready(account_id: str, merged: dict[str, Any]) -> None:
-    """코어 사고팔기는 사고팔기를 켠 계좌에서, 합성 없이, 원금·최소 비중을 갖춰야 한다."""
+    """코어 사고팔기는 합성과 같이 켤 수 없고, 사고팔기를 켠 계좌에서만 켠다."""
     if merged.get("mix_enabled"):
         raise AccountSettingsStoreError(
-            f"'{account_id}' 는 합성을 쓰는 계좌라 코어 사고팔기를 켤 수 없습니다 — 계좌 설정에서 합성을 끄세요."
+            f"'{account_id}' 는 합성과 코어 사고팔기를 함께 켤 수 없습니다 — 하나만 켜세요."
         )
     if not merged.get("trade_enabled"):
-        raise AccountSettingsStoreError(
-            f"'{account_id}' 의 코어 사고팔기를 켜려면 계좌 설정에서 사고팔기를 먼저 켜세요."
-        )
-    if merged.get("core_trade_principal") is None or merged.get("core_trade_floor_pct") is None:
-        raise AccountSettingsStoreError(
-            f"'{account_id}' 의 코어 사고팔기는 사고팔기 원금과 코어 최소 비중이 필요합니다."
-        )
+        raise AccountSettingsStoreError(f"'{account_id}' 의 코어 사고팔기를 켜려면 사고팔기를 먼저 켜세요.")
 
 
 def _require_trade_capable(account_id: str, merged: dict[str, Any]) -> None:

@@ -13,13 +13,11 @@ from core.strategy.core_trade import CoreHolding, CoreTradeInputs, plan_core_tra
 _SETTING_KEYS = ("core_trade_pool", "core_trade_principal", "core_trade_floor_pct")
 
 
-def _account_doc(account_id: str) -> dict[str, Any]:
-    from utils.account_settings_store import load_account_docs
+def _core_account_docs() -> list[dict[str, Any]]:
+    """계좌 설정에서 코어 사고팔기를 켠 운영 계좌(순서대로)."""
+    from utils.account_settings_store import load_live_account_docs
 
-    doc = next((item for item in load_account_docs() if item["account_id"] == account_id), None)
-    if doc is None:
-        raise ValueError(f"알 수 없는 계좌입니다: {account_id}")
-    return doc
+    return [doc for doc in load_live_account_docs() if doc.get("core_trade_enabled")]
 
 
 def _settings(doc: dict[str, Any]) -> dict[str, Any]:
@@ -81,15 +79,50 @@ def _trade_totals(account_id: str) -> dict[str, float]:
     }
 
 
-def load_core_trade_view(account_id: str) -> dict[str, Any]:
-    """코어 설정과, 설정이 다 있으면 계좌 요약·코어 표·오늘의 코어 액션."""
-    from utils.strategy_trade_config import TRADE_COUNTRIES
+def load_core_trade_view(account_id: str | None) -> dict[str, Any]:
+    """코어 사고팔기 계좌 목록과, 고른 계좌(없으면 첫 계좌)의 코어 설정·요약·코어 표·오늘의 코어 액션.
+
+    코어 설정을 아직 저장하지 않은 계좌는 요약 없이 설정만 돌려준다. 켠 계좌가 없으면 ``account_id`` 는 None 이다.
+    """
+    docs = _core_account_docs()
+    if account_id is not None and account_id not in {doc["account_id"] for doc in docs}:
+        raise ValueError(f"'{account_id}' 는 코어 사고팔기를 켠 계좌가 아닙니다(계좌 설정에서 켜세요).")
+    selected = account_id if account_id is not None else (docs[0]["account_id"] if docs else None)
+    view: dict[str, Any] = {
+        "account_options": [
+            {
+                "account_id": doc["account_id"],
+                "name": doc.get("name"),
+                "icon": doc.get("icon"),
+                "order": doc.get("order"),
+                "country_code": str(doc["country_code"]).strip().lower(),
+            }
+            for doc in docs
+        ],
+        "account_id": selected,
+        "settings": None,
+        "summary": None,
+        "core": [],
+    }
+    if selected is None:
+        return view
+    doc = next(item for item in docs if item["account_id"] == selected)
+    view["settings"] = _settings(doc)
+    if view["settings"]["pool"] is None:
+        return view
+    try:
+        return {**view, **_core_plan(selected, doc, view["settings"])}
+    except ValueError as error:
+        # 계산을 못 한 이유는 화면에 그대로 보여 준다 — 계좌 목록·설정 입력은 계속 쓸 수 있어야 한다.
+        return {**view, "error": str(error)}
+
+
+def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
+    """저장된 코어 설정으로 계좌 요약·코어 표·오늘의 코어 액션을 계산한다."""
+    from utils.strategy_trade_config import ROUND_SIZE_UNIT_KRW, TRADE_COUNTRIES
+    from utils.strategy_trade_market import krw_rate
     from utils.strategy_trade_service import load_trade_account_state, load_unheld_closes
 
-    doc = _account_doc(account_id)
-    settings = _settings(doc)
-    if settings["pool"] is None:
-        return {"settings": settings, "summary": None, "core": []}
     country = str(doc["country_code"]).strip().lower()
     if country not in TRADE_COUNTRIES:
         raise ValueError(f"'{account_id}' 는 사고팔기 국가 계좌가 아닙니다: {country}")
@@ -116,13 +149,13 @@ def load_core_trade_view(account_id: str) -> dict[str, Any]:
             trade_held_cost=trade["held_cost"],
             trade_value=trade["value"],
             reserve=trade["reserve"],
-            principal=float(settings["principal"]),
+            # 원금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
+            principal=float(settings["principal"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country),
             floor_pct=float(settings["floor_pct"]),
             core=core,
         )
     )
     return {
-        "settings": settings,
         "summary": {
             "total_value": plan.total_value,
             "core_value": plan.core_value,
@@ -150,7 +183,7 @@ def load_core_trade_view(account_id: str) -> dict[str, Any]:
 
 
 def save_core_trade_settings(account_id: str, values: dict[str, Any]) -> dict[str, Any]:
-    """코어 설정 셋을 함께 저장하고 갱신된 화면 데이터를 돌려준다(빈 종목풀은 코어 사고팔기를 끈다)."""
+    """코어 설정 셋을 함께 저장하고 갱신된 화면 데이터를 돌려준다(켜고 끄기는 계좌 설정에서 한다)."""
     from utils.account_settings_store import save_account_settings
 
     missing = [key for key in _SETTING_KEYS if key not in values]
