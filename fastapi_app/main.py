@@ -33,6 +33,7 @@ from .routes.rank import router as rank_router
 from .routes.slack_interactions import router as slack_interactions_router
 from .routes.snapshots import router as snapshots_router
 from .routes.stocks import router as stocks_router
+from .routes.strategy_core_trade import router as strategy_core_trade_router
 from .routes.strategy_mix import router as strategy_mix_router
 from .routes.strategy_momentum import router as strategy_momentum_router
 from .routes.strategy_new_high import router as strategy_new_high_router
@@ -111,6 +112,7 @@ app.include_router(strategy_new_high_router)
 app.include_router(strategy_portfolio_router)
 app.include_router(strategy_momentum_router)
 app.include_router(strategy_trade_router)
+app.include_router(strategy_core_trade_router)
 from fastapi import Request
 from pymongo.errors import ConnectionFailure, NetworkTimeout, PyMongoError, ServerSelectionTimeoutError
 from starlette.responses import JSONResponse
