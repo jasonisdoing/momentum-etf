@@ -264,6 +264,50 @@ class ManualOrdersTest(TestCase):
         self.assertTrue(self.manual()["duplicate"])
         self.assertEqual(self.sender.call_count, 1)
 
+    def test_us_signal_waits_through_aftermarket_order_gap(self):
+        from utils.market_session import is_instrument_trading_time
+
+        def trading_days(start, end, country):
+            return [datetime.fromisoformat(start)]
+
+        with patch("utils.trading_calendar.get_trading_days", side_effect=trading_days):
+            for month, day, hour in ((12, 4, 9), (7, 10, 8)):
+                for delta, allowed in ((0, True), (1, False), (4, False), (10, False), (11, True)):
+                    now = datetime(2026, month, day, hour, 49, tzinfo=notify.KST) + timedelta(minutes=delta)
+                    with self.subTest(now=now):
+                        self.assertEqual(is_instrument_trading_time("us", "etf", now=now), allowed)
+
+    def test_order_message_failure_withdraws_root_and_releases_signal(self):
+        with (
+            patch.object(slack, "send_signal_order_messages", side_effect=ValueError("호가 오류")),
+            patch.object(threads, "update_slack_message") as update,
+            patch.object(threads, "_delete_replies"),
+            patch.object(threads, "_forget_replies"),
+        ):
+            result = notify.notify_strategy_trade()
+
+        self.assertIn("주문 메시지 실패 1건", result["reason"])
+        self.assertEqual(result["triggers"], [])
+        self.assertEqual(self.sent, {})
+        self.assertTrue(self.messages.find_one({"thread_ts": "1"})["withdrawal_done"])
+        self.assertIn("회수", update.call_args.args[0])
+
+    def test_partial_order_message_failure_preserves_reply_and_signal(self):
+        def send_then_fail(*args):
+            self.messages.insert_one({"thread_ts": "1", "ts": "2", "channel": "test"})
+            raise ValueError("다음 주문 메시지 실패")
+
+        with (
+            patch.object(slack, "send_signal_order_messages", side_effect=send_then_fail),
+            patch.object(threads, "update_slack_message") as update,
+        ):
+            result = notify.notify_strategy_trade()
+
+        self.assertIn("주문 메시지 실패 1건", result["reason"])
+        self.assertIn("s1:1-buy", self.sent)
+        self.assertIsNotNone(self.messages.find_one({"thread_ts": "1", "ts": "2"}))
+        update.assert_not_called()
+
     def test_simultaneous_manual_auto_only_one_send(self):
         entered, release = Event(), Event()
         failures = []

@@ -578,18 +578,25 @@ def send_test(account_id: str) -> dict[str, Any]:
     }
 
 
-def _send_order_messages(strategy_view: dict[str, Any], triggers: list[dict[str, Any]], signal_ts: str) -> int:
-    """신호 메시지(signal_ts)에 실린 신호의 회차별 주문 메시지를 그 스레드로 보낸다(주문이 이미 있는 회차는 제외) — 신호 메시지는 이미 나갔으므로 실패해도 신호는 유지하고 실패 건수를 돌려준다."""
+def _send_order_messages(
+    strategy_view: dict[str, Any], triggers: list[dict[str, Any]], signal_ts: str
+) -> tuple[bool, bool]:
+    """회차별 주문 메시지를 발송하고 (실패, 신호 회수) 여부를 돌려준다."""
     from utils.slack_mock_orders import send_signal_order_messages
+    from utils.strategy_trade_threads import withdraw_signal
 
-    if not triggers:
-        return 0
     try:
-        send_signal_order_messages(strategy_view, triggers, signal_ts)
+        if send_signal_order_messages(strategy_view, triggers, signal_ts):
+            return False, False
+        detail = "주문 메시지를 만들 수 있는 회차가 없습니다."
     except Exception:
         logger.exception("사고팔기 주문 메시지 발송 실패: %s", strategy_view["strategy_id"])
-        return 1
-    return 0
+        detail = "주문 메시지 발송 실패"
+    try:
+        return True, withdraw_signal(signal_ts, "order_failed", detail, only_without_replies=True)
+    except (RuntimeError, ValueError):
+        logger.exception("사고팔기 주문 메시지 실패 후 신호 회수 실패: %s", signal_ts)
+        return True, False
 
 
 def _log_entry(trigger: dict[str, Any], held_counts: dict[str, int], stamp: str, signal_ts: str) -> dict[str, Any]:
@@ -870,7 +877,7 @@ def _notify_prepared_view(
 ) -> dict[str, Any]:
     """예약한 계좌·종목의 최신 기록만 읽어 회수·체결 확인·발송을 처리한다."""
     from utils.strategy_trade_orders import active_order_keys, finished_since_keys
-    from utils.strategy_trade_threads import mark_signal_thread_used, record_signal_thread
+    from utils.strategy_trade_threads import record_signal_thread
 
     now = datetime.now(KST)
     sent_log = _SentLog(
@@ -975,33 +982,36 @@ def _notify_prepared_view(
         sent, failed = _send_confirms(strategy_view, threaded, sent_log)
         sent_count += sent
         failed_count += failed
-        lines = [_confirm_line(pending, strategy_view["index"], strategy_view["country"]) for pending in own_confirmed]
+        if own_confirmed:
+            text = "\n".join(
+                _confirm_line(pending, strategy_view["index"], strategy_view["country"]) for pending in own_confirmed
+            )
+            if _send_live_message(strategy_view, text):
+                sent_count += 1
+            else:
+                failed_count += 1
+                sent_log.update({_trigger_key(pending): pending for pending in own_confirmed})
         if fresh:
-            lines.append(build_message(strategy_view, fresh))
-        if lines:
             for trigger in fresh:
                 sent_log[_trigger_key(trigger)] = _log_entry(trigger, held_counts, stamp, "")
-            if fresh:
-                _save_sent_log(sent_log)
-            signal_ts = _send_live_message(strategy_view, "\n".join(lines))
+            _save_sent_log(sent_log)
+            signal_ts = _send_live_message(strategy_view, build_message(strategy_view, fresh))
             if not signal_ts:
                 failed_count += 1
-                # 못 보낸 확인은 기록에 되돌려 다음 배치에서 다시 보낸다.
-                sent_log.update({_trigger_key(pending): pending for pending in own_confirmed})
                 continue
             sent_count += 1
             entries = [_log_entry(trigger, held_counts, stamp, signal_ts) for trigger in fresh]
-            if entries:
-                record_signal_thread(signal_ts, entries)
-                if own_confirmed:
-                    mark_signal_thread_used(signal_ts)
+            record_signal_thread(signal_ts, entries)
             for entry in entries:
                 sent_log[_trigger_key(entry)] = entry
             _save_sent_log(sent_log)
-            order_failed += _send_order_messages(strategy_view, fresh, signal_ts)
-            fresh_all.extend(fresh)
-            for entry in entries:
-                sent_log[_trigger_key(entry)] = entry
+            failed_orders, withdrawn = _send_order_messages(strategy_view, fresh, signal_ts)
+            order_failed += failed_orders
+            if withdrawn:
+                for entry in entries:
+                    del sent_log[_trigger_key(entry)]
+            else:
+                fresh_all.extend(fresh)
         _keep_latest_buy(sent_log, sid)
 
     if not sent_count and not failed_count:
@@ -1022,7 +1032,7 @@ def _notify_prepared_view(
         parts.append(f"슬랙 전송 실패 {failed_count}건")
     if order_failed:
         parts.append(f"주문 메시지 실패 {order_failed}건")
-    return {"sent": sent_count > 0, "reason": " · ".join(parts), "triggers": fresh_all or triggers}
+    return {"sent": sent_count > 0, "reason": " · ".join(parts), "triggers": fresh_all}
 
 
 def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:

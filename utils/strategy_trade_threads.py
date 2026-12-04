@@ -234,7 +234,14 @@ def withdrawal_line(entries: list[dict[str, Any]], reason: str, detail: str | No
     return " · ".join([*parts, f"{now.astimezone(KST):%m-%d %H:%M}"])
 
 
-def withdraw_signal(signal_ts: str, reason: str, detail: str | None, *, entry: dict[str, Any] | None = None) -> bool:
+def withdraw_signal(
+    signal_ts: str,
+    reason: str,
+    detail: str | None,
+    *,
+    entry: dict[str, Any] | None = None,
+    only_without_replies: bool = False,
+) -> bool:
     """신호를 회수한다 — 사고팔기 슬랙 회수는 모두 이 함수 하나를 거친다.
 
     본문을 표준 한 줄(`withdrawal_line`)로 바꿔 회수 기록을 남기고 앱이 단 답글은 지운다. 이 신호 스레드로 낸 주문이
@@ -249,6 +256,8 @@ def withdraw_signal(signal_ts: str, reason: str, detail: str | None, *, entry: d
     entries = record.get("signal_entries") if record else None
     if record is None or not (entries or entry):
         raise ValueError("회수할 슬랙 신호 기록을 찾을 수 없습니다.")
+    if only_without_replies and collection.find_one({"thread_ts": signal_ts, "ts": {"$ne": signal_ts}}, {"_id": 1}):
+        return False
     if _signal_thread_has_orders(signal_ts):
         mark_signal_thread_used(signal_ts)
         return False

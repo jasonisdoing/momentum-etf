@@ -420,10 +420,11 @@ MARKET_SCHEDULES = {
 _KOR_REGULAR_ORDER_WINDOW = (MARKET_SCHEDULES["kor"]["open"], time(15, 20))
 _KOR_REGULAR_WINDOW = (MARKET_SCHEDULES["kor"]["open"], MARKET_SCHEDULES["kor"]["close"])
 _KOR_KRX_AFTER_WINDOW = (time(16, 0), MARKET_SCHEDULES["kor"]["aftermarket_close"])
+# 미장 새 주문은 애프터마켓 종료 10분 전부터 데이장 개장까지 받지 않는다(미국 동부시간).
 _US_EQUITY_WINDOWS = (
     (MARKET_SCHEDULES["us"]["premarket_open"], MARKET_SCHEDULES["us"]["open"]),
     (MARKET_SCHEDULES["us"]["open"], MARKET_SCHEDULES["us"]["close"]),
-    (MARKET_SCHEDULES["us"]["close"], MARKET_SCHEDULES["us"]["aftermarket_close"]),
+    (MARKET_SCHEDULES["us"]["close"], time(19, 50)),
 )
 _AU_EQUITY_WINDOWS = ((MARKET_SCHEDULES["au"]["open"], MARKET_SCHEDULES["au"]["close"]),)
 INSTRUMENT_TRADING_WINDOWS = {
