@@ -1041,7 +1041,7 @@ function tradeListLabel(key: string, name: string): TradeListRow {
 }
 
 const tradeSettingColumns = [
-  { field: "pct", headerName: "간격(%)", headerTooltip: "매매 간격 (%)", width: 78 },
+  { field: "pct", headerName: "간격(%)", headerTooltip: "매매 간격 (%)", width: 74 },
   { field: "rounds", headerName: "회차 수", width: 76 },
   { field: "amount", headerName: "회차금액(만원)", width: 120 },
 ] as const;
@@ -1343,7 +1343,7 @@ function AccountSettingsCard({
       field: "mode",
       headerName: "활성화",
       headerTooltip: "수동: 슬랙/웹 확인 주문 · 자동: 신호 시 즉시 주문 · 비활성화: 사고팔기 제외",
-      width: 118,
+      width: 102,
       pinned: "left",
       sortable: false,
       editable: false,
@@ -1360,7 +1360,7 @@ function AccountSettingsCard({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             onChange={(event) => updateRow(data.key, { mode: event.target.value as TradeMode })}
-            style={{ width: "100%", paddingTop: 2, paddingBottom: 2 }}
+            style={{ width: "100%", paddingBlock: 2, paddingInlineEnd: 24 }}
           >
             {(view.mode_options ?? TRADE_MODE_OPTIONS).map((option) => (
               <option key={option.value} value={option.value}>
@@ -1425,7 +1425,7 @@ function AccountSettingsCard({
             sessionTradeColumn(view.market_date, currency),
             tradeCountColumn("recentTradeCount", "거래(30일)", "최근 30일(달력) 매수 / 매도 체결 횟수"),
             {
-              field: "heldRounds", headerName: "보유", headerTooltip: "보유 회차 / 저장된 전체 회차", width: 64, type: "rightAligned",
+              field: "heldRounds", headerName: "보유", headerTooltip: "보유 회차 / 저장된 전체 회차", width: 58, type: "rightAligned",
               cellStyle: ({ data }) => ({
                 fontWeight: 700,
                 color: data?.heldFull ? "var(--tblr-red, #d63939)" : "inherit",
@@ -1449,7 +1449,7 @@ function AccountSettingsCard({
                 </span>
               ),
             } satisfies ColDef<TradeListRow>,
-            averageDailyMoveColumn<TradeListRow>(),
+            { ...averageDailyMoveColumn<TradeListRow>(), width: 94 },
           ]
           : []),
         // 회차금액 옆 읽기 전용 — 지금 현재가로 그 금액이 몇 주인지.
