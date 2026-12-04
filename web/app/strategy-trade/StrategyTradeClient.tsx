@@ -263,7 +263,7 @@ type View = {
   } | null;
 };
 
-/** 오늘 API 주문 한도 · 실현손익/합계손익(오늘·30일) · 잔액/사고팔기/기타종목 · 남은 현금 — 3×3 고정 폭 요약. */
+/** 주문 한도·손익과 계좌 금액을 두 줄로 보여 준다. */
 function AccountStatusSummary({
   limit,
   realizedTodayKrw,
@@ -271,7 +271,6 @@ function AccountStatusSummary({
   realizedRecentKrw,
   totalRecentKrw,
   tradeValuationKrw,
-  otherValuationKrw,
   summary,
 }: {
   limit: View["order_limit"];
@@ -280,7 +279,6 @@ function AccountStatusSummary({
   realizedRecentKrw: number | undefined;
   totalRecentKrw: number | undefined;
   tradeValuationKrw: number | undefined;
-  otherValuationKrw: number | undefined;
   summary: AccountSummary | null;
 }) {
   const full = (used: number, max: number | null) => (max != null && used >= max ? { color: "var(--up-color, #d64545)" } : {});
@@ -314,14 +312,13 @@ function AccountStatusSummary({
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: "minmax(340px, max-content) minmax(240px, max-content) minmax(240px, max-content)",
-        rowGap: 4,
+        gridTemplateColumns: "repeat(4, max-content)",
         columnGap: 24,
+        rowGap: 4,
         padding: "2px 4px 6px",
         overflowX: "auto",
       }}
     >
-      {/* 1행: 오늘 주문 한도 / 오늘 실현손익 / 오늘 합계 손익 */}
       <div
         style={cellStyle}
         title="계좌 설정의 사고팔기 하루 API 주문 건수·금액 한도(합성 주문 제외) — 건수·금액 모두 오늘 순매수(매수 − 매도, 음수 가능)로 센다."
@@ -343,11 +340,17 @@ function AccountStatusSummary({
         )}
       </div>
       {signedCell("오늘 실현손익", realizedTodayKrw, "오늘 매도 체결된 사고팔기 전략의 원화 기준 실현손익 합계")}
+      {signedCell("오늘 합계손익", totalTodayKrw, "전일 자산 스냅샷 대비 오늘 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)")}
       {signedCell("최근 30일 실현손익", realizedRecentKrw, "최근 30일 안에서 사고판 사고팔기 전략의 원화 기준 실현손익 합계")}
-
-      {/* 2행: 오늘 합계 손익 / 최근 30일 합계손익 / 남은 현금 */}
-      {signedCell("오늘 합계 손익", totalTodayKrw, "전일 자산 스냅샷 대비 오늘 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)")}
       {signedCell("최근 30일 합계손익", totalRecentKrw, "30일 전 자산 스냅샷 대비 최근 30일 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)")}
+      <div style={cellStyle} title="사고팔기 전략에 등록된 보유 종목의 원화 기준 평가금액 합계">
+        <span style={labelStyle}>사고팔기 금액</span>
+        <b>{tradeValuationKrw != null ? formatCurrencyPrice(tradeValuationKrw, "KRW") : "-"}</b>
+      </div>
+      <div style={cellStyle} title="계좌 총자산 (남은 현금 + 보유 주식 평가금액)">
+        <span style={labelStyle}>계좌 잔액</span>
+        <b>{totalKrw != null ? formatCurrencyPrice(totalKrw, "KRW") : "-"}</b>
+      </div>
       <div style={cellStyle} title="계좌 총자산 대비 원화 기준 남은 현금 금액과 비율">
         <span style={labelStyle}>남은 현금</span>
         {cashKrw == null ? (
@@ -357,20 +360,6 @@ function AccountStatusSummary({
             <b>{formatCurrencyPrice(cashKrw, "KRW")}</b> ({ratioPct != null ? `${ratioPct.toFixed(2)}%` : "-"})
           </span>
         )}
-      </div>
-
-      {/* 3행: 잔액 / 사고팔기 금액 / 기타 종목 금액 */}
-      <div style={cellStyle} title="계좌 총자산 (남은 현금 + 보유 주식 평가금액)">
-        <span style={labelStyle}>잔액</span>
-        <b>{totalKrw != null ? formatCurrencyPrice(totalKrw, "KRW") : "-"}</b>
-      </div>
-      <div style={cellStyle} title="사고팔기 전략에 등록된 보유 종목의 원화 기준 평가금액 합계">
-        <span style={labelStyle}>사고팔기 금액</span>
-        <b>{tradeValuationKrw != null ? formatCurrencyPrice(tradeValuationKrw, "KRW") : "-"}</b>
-      </div>
-      <div style={cellStyle} title="사고팔기 전략에 속하지 않은 기타 보유 종목의 원화 기준 평가금액 합계">
-        <span style={labelStyle}>기타 종목 금액</span>
-        <b>{otherValuationKrw != null ? formatCurrencyPrice(otherValuationKrw, "KRW") : "-"}</b>
       </div>
       <div style={{ gridColumn: "1 / -1", color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
         1호 매수는 회차 금액의 2배를 사용합니다.{" "}
@@ -1166,7 +1155,7 @@ function AccountSettingsCard({
   // 모달 제목의 간격%는 편집 중인 값이 아니라 저장된 설정을 보여 준다.
   const selectedConfig = view.configs.find((config) => config.strategy_id === selectedRow?.strategy_id);
   const quotesByTicker = useMemo(() => new Map(view.configs.map((config) => [config.ticker, config])), [view.configs]);
-  const { gridRows, pinnedRows, tradeValuationKrw, otherValuationKrw, realizedTodayKrw, realizedRecentKrw } = useMemo(() => {
+  const { gridRows, pinnedRows, tradeValuationKrw, realizedTodayKrw, realizedRecentKrw } = useMemo(() => {
     const stockRows = drafts.map((row): TradeListRow => {
       const strategy = row.strategy_id ? strategiesById.get(row.strategy_id) : undefined;
       const quote = quotesByTicker.get(row.ticker);
@@ -1265,7 +1254,6 @@ function AccountSettingsCard({
         gridRows: weightedRows,
         pinnedRows,
         tradeValuationKrw: tradeHoldings?.valuation_krw,
-        otherValuationKrw: otherValue,
         realizedTodayKrw: tradeRealizedToday,
         realizedRecentKrw: tradeRealized,
       };
@@ -1283,7 +1271,6 @@ function AccountSettingsCard({
       gridRows: [...weightedRows.flatMap((row) => [...(byAnchor.get(row.ticker) ?? []), row]), ...(byAnchor.get(null) ?? [])],
       pinnedRows,
       tradeValuationKrw: tradeHoldings?.valuation_krw,
-      otherValuationKrw: otherValue,
       realizedTodayKrw: tradeRealizedToday,
       realizedRecentKrw: tradeRealized,
     };
@@ -1662,7 +1649,6 @@ function AccountSettingsCard({
               realizedRecentKrw={realizedRecentKrw}
               totalRecentKrw={accountAssets?.days30Profit}
               tradeValuationKrw={tradeValuationKrw}
-              otherValuationKrw={otherValuationKrw}
               summary={accountAssets?.summary ?? null}
             />
             {/* 계좌 행(합계·현금·기타 종목)과 사고팔기 행을 헤더가 따로 보이는 두 그리드로 나눈다.
