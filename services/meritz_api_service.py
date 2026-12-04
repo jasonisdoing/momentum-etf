@@ -1079,6 +1079,9 @@ def _us_today_order_row(row: dict[str, Any]) -> dict[str, Any]:
         or filled + remaining + canceled > quantity
     ):
         raise BrokerApiError(f"{ticker} 주문 {order_no}의 상태 확인이 필요합니다: 증권사 잔량이 일치하지 않습니다.")
+    # 수량은 주 단위 정수다 — 기간 조회(`us_day_order_rows`)·저장 원장과 같은 정수로 넘긴다.
+    if any(not value.is_integer() for value in values):
+        raise BrokerApiError(f"{ticker} 주문 {order_no}의 수량이 정수가 아닙니다: {values}")
     if state in _OVERSEAS_REJECTED_STATES:
         status = "rejected"
     elif filled == quantity and quantity > 0:
@@ -1098,11 +1101,11 @@ def _us_today_order_row(row: dict[str, Any]) -> dict[str, Any]:
         "ticker": ticker,
         "name": str(row["iscd_name"]),
         "side_label": _SIDE_LABELS[side],
-        "quantity": quantity,
+        "quantity": int(quantity),
         "price": float(row["ovrs_stck_oder_prc"]),
-        "filled_quantity": filled,
-        "unfilled_quantity": remaining,
-        "canceled_quantity": canceled,
+        "filled_quantity": int(filled),
+        "unfilled_quantity": int(remaining),
+        "canceled_quantity": int(canceled),
         "average_fill_price": float(row["cntg_crnc_prc"]),
         "status": status,
     }
