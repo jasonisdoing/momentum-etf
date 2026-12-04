@@ -1717,6 +1717,27 @@ class ManualOrdersTest(TestCase):
         self.assertEqual(auto_first["quantity"], 200)
         self.assertEqual(second["quantity"], 100)
 
+    def test_stopped_strategy_hides_buy_and_sell_failure_badges(self):
+        self._record_failure("s1", 1, "buy", "매수 실패")
+        self._record_failure("s1", 2, "sell", "매도 실패")
+        self.strategy["rounds"].append({**self.strategy["rounds"][0], "round": 2, "held": True})
+
+        active = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})["strategies"][0]
+        self.assertEqual([row["order_failures"][0]["side"] for row in active["rounds"]], ["buy", "sell"])
+
+        self.strategy["config"]["mode"] = "disabled"
+        stopped = notify.mark_sent_rounds({"strategies": [deepcopy(self.strategy)]})["strategies"][0]
+        self.assertEqual([row["order_failures"] for row in stopped["rounds"]], [[], []])
+
+    def test_clearing_stopped_failures_keeps_other_strategies(self):
+        self._record_failure("s1", 1, "buy", "매수 실패")
+        self._record_failure("s1", 2, "sell", "매도 실패")
+        self._record_failure("s2", 1, "buy", "다른 전략 매수 실패")
+        self.config.insert_one({"_id": notify._ORDER_FAILURES_KEY, "failures": self.failures})
+        with patch("utils.db_manager.get_db_connection", return_value={"system_config": self.config}):
+            notify.clear_strategy_order_failures({"s1"})
+        self.assertEqual(set(self.config.find_one({"_id": notify._ORDER_FAILURES_KEY})["failures"]), {"s2:1-buy"})
+
     def test_screen_hides_amount_limit_failure_when_current_headroom_covers_order(self):
         from fastapi_app.routes import strategy_trade
 
@@ -2031,6 +2052,16 @@ class TradeLedgerRecoveryTest(TestCase):
     def save(self, changes):
         row = {**self.current["s1"], "strategy_id": "s1", **changes}
         trade_service._save_account_trade("a1", True, [row], [])
+
+    def test_stopping_and_reenabling_both_clear_old_failure_badges(self):
+        with patch.object(notify, "clear_strategy_order_failures") as clear:
+            self.save({"mode": "disabled"})
+            clear.assert_called_once_with({"s1"})
+            clear.reset_mock()
+
+            self.current["s1"]["mode"] = "disabled"
+            self.save({"mode": "manual"})
+            clear.assert_called_once_with({"s1"})
 
     def test_amount_and_nonreducing_settings_save_without_unblocking_orders(self):
         for changes in ({"round_size": 50}, {"trigger_pct": 8}, {"auto_order": True}, {"rounds": 12}, {}):

@@ -18,6 +18,7 @@ from config import INSTRUMENT_TRADING_WINDOWS
 from utils.logger import get_app_logger
 from utils.market_session import is_instrument_trading_time
 from utils.order_confirm import build_confirm_line, pop_filled
+from utils.strategy_trade_config import TRADE_MODE_DISABLED
 from utils.strategy_trade_market import format_level, format_money
 from utils.strategy_trade_service import load_settings, load_views_where, refresh_all_ledgers, withdrawal_level
 from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock, signal_lock
@@ -130,6 +131,23 @@ def clear_order_failure(strategy_id: str, round_no: int, side: str) -> None:
         return
     key = _failure_key(strategy_id, round_no, side)
     db[_CONFIG_COLLECTION].update_one({"_id": _ORDER_FAILURES_KEY}, {"$unset": {f"failures.{key}": ""}})
+
+
+def clear_strategy_order_failures(strategy_ids: set[str]) -> None:
+    """중단 전략에서 실패 배지에만 쓰이는 기록을 정리한다."""
+    from utils.db_manager import get_db_connection
+
+    unset = {
+        f"failures.{key}": ""
+        for key, entry in _load_order_failures().items()
+        if entry.get("strategy_id") in strategy_ids
+    }
+    if not unset:
+        return
+    db = get_db_connection()
+    if db is None:
+        raise RuntimeError("DB 연결에 실패해 사고팔기 실패 표시를 정리할 수 없습니다.")
+    db[_CONFIG_COLLECTION].update_one({"_id": _ORDER_FAILURES_KEY}, {"$unset": unset})
 
 
 def _trigger_key(trigger: dict[str, Any]) -> str:
@@ -400,6 +418,7 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     for strategy_view in view["strategies"]:
         if "error" in strategy_view:
             continue
+        stopped = strategy_view["config"].get("mode") == TRADE_MODE_DISABLED
         for row in strategy_view["rounds"]:
             key = (strategy_view["strategy_id"], row["round"])
             row["slack_signals"] = [
@@ -416,7 +435,8 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
             row["order_failures"] = [
                 {"side": side, "reason": failure["reason"], "at": failure["at"]}
                 for side in ("buy", "sell")
-                if side not in row["order_sides"]
+                if not stopped
+                and side not in row["order_sides"]
                 and side not in row["pending_sync_sides"]
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
                 and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))

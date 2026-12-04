@@ -359,6 +359,16 @@ def _save_account_trade(account_id: str, slack_enabled: Any, strategies: Any, gr
     }
     if unset:
         update["$unset"] = unset
+    stopped_ids = {
+        sid
+        for strategies_by_id in (current, planned)
+        for sid, entry in strategies_by_id.items()
+        if entry.get("mode") == TRADE_MODE_DISABLED
+    }
+    if stopped_ids:
+        from utils.strategy_trade_notify import clear_strategy_order_failures
+
+        clear_strategy_order_failures(stopped_ids)
     collection.update_one({"_id": _SETTINGS_KEY}, update, upsert=True)
     notes = {
         sid: note for sid, entry in current.items() if sid in planned and (note := _change_note(entry, planned[sid]))
