@@ -44,6 +44,7 @@ type StrategyConfig = {
   round_size: number;
   rounds: number;
   index_name: string;
+  allowed_sides: TradeSide[];
 };
 
 type IndexStatus = {
@@ -194,7 +195,7 @@ export type FailedStrategy = {
   error: string;
 };
 
-type TradeMode = "manual" | "auto" | "disabled";
+type TradeMode = "auto" | "buy_auto" | "sell_auto" | "manual" | "buy_manual" | "sell_manual" | "disabled";
 
 /** 저장된 전략 설정 한 줄 — 편집 표의 행. */
 type StrategyConfigRow = {
@@ -204,7 +205,7 @@ type StrategyConfigRow = {
   trigger_pct: number;
   round_size: number;
   rounds: number;
-  /** 활성화 모드 — 수동(슬랙/웹 확인) · 자동(신호 즉시 주문) · 중단(제외). */
+  /** 활성화 모드 — 선택한 방향만 자동 주문하거나 사용자 확인을 받는다. */
   mode: TradeMode;
   /** 현재가·일간(%) — 공통 시세 경로 값. 못 받으면 null. */
   price: number | null;
@@ -1331,13 +1332,13 @@ function AccountSettingsCard({
       }),
       pinned: "left",
     },
-    // 활성화 — 수동·자동·중단 선택(중단 시 사고팔기 판정·알림·집계에서 제외).
+    // 활성화 — 매수·매도 방향과 자동·수동을 함께 고른다.
     {
       colId: "mode",
       field: "mode",
       headerName: "활성화",
-      headerTooltip: "수동: 슬랙/웹 확인 주문 · 자동: 신호 시 즉시 주문 · 중단: 사고팔기 제외",
-      width: 88,
+      headerTooltip: "자동은 즉시 주문, 수동은 확인 후 주문합니다. 선택하지 않은 방향은 정지합니다.",
+      width: 116,
       pinned: "left",
       sortable: false,
       editable: false,
@@ -1884,7 +1885,7 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
   const [preview, setPreview] = useState<ManualOrderPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const side = row.held && row.round === view.status.held_count ? "sell" : row.is_next ? "buy" : null;
-  if (side === null) return null;
+  if (side === null || !view.config.allowed_sides.includes(side)) return null;
   const active = row.slack_signals.some((signal) => signal.side === side);
   const ordered = row.order_sides.includes(side) || row.manual_orders.some((order) => order.side === side);
   const pendingSync = (row.pending_sync_sides ?? []).includes(side);
@@ -2241,7 +2242,9 @@ function StrategySection({
     : null;
   // 저점이 회차 범위 아래에 있으면 마지막 회차에서 저점까지의 하락률을 표시한다.
   const lastLeveledRound = [...view.rounds].reverse().find((row) => row.buy_index != null) ?? null;
-  const nextRow = view.rounds.find((row) => row.is_next) ?? null;
+  const canBuy = view.config.allowed_sides.includes("buy");
+  const canSell = view.config.allowed_sides.includes("sell");
+  const nextRow = canBuy ? view.rounds.find((row) => row.is_next) ?? null : null;
   const belowLastRound =
     lastLeveledRound?.buy_index != null && lastLeveledRound.buy_index > 0
       ? {
@@ -2256,7 +2259,9 @@ function StrategySection({
         <span style={{ color: "var(--text-muted)" }}>
           체결 이력 {view.ledger_at.slice(5, 16).replace("T", " ")} 기준
         </span>
-        {status.waiting_first_entry ? (
+        {!canBuy ? (
+          <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>{canSell ? "매수 정지" : "정지"}</span>
+        ) : status.waiting_first_entry ? (
           <span style={{ fontWeight: 700 }}>
             1호 진입 대기 — {status.first_entry_time} 매수 예정
           </span>
@@ -2381,7 +2386,7 @@ function StrategySection({
                     <td style={{ ...tdStyle, textAlign: "left", color: "var(--text-muted)", ...stickyCell(0) }}>{position}</td>
                     <td style={{ ...tdStyle, textAlign: "left", fontWeight: 700, ...stickyCell(1) }}>
                       {row.round}호
-                      {row.is_next ? (
+                      {canBuy && row.is_next ? (
                         <span style={{ marginLeft: 5, color: "var(--text-muted)", fontSize: "var(--fs-sm)", fontWeight: 400 }}>
                           다음
                         </span>
@@ -2408,14 +2413,14 @@ function StrategySection({
                             ) : null}
                           </span>
                           {/* 팔 수 있는 회차(가장 깊은 보유)만 실제 매도 지정가 — 체결가 +간격%. */}
-                          {row.round === status.held_count && row.sell_limit != null ? (
+                          {canSell && row.round === status.held_count && row.sell_limit != null ? (
                             <div style={{ color: SELL_BADGE_COLOR, fontSize: "var(--fs-sm)", fontWeight: 700 }}>
                               매도 {formatPrice(row.sell_limit, currency)}
                               {row.rebuy_after_sell ? " 후 재매수" : ""}
                             </div>
                           ) : null}
                         </>
-                      ) : row.is_next ? (
+                      ) : canBuy && row.is_next ? (
                         // 다음 회차의 실제 매수 지정가 — 마지막 체결가 −간격%(위치 가격과 조금 다를 수 있다).
                         // 보유가 없으면 가격이 없고 다음 1호 매수 시각(한국시간)을 적는다.
                         <span style={{ color: BUY_BADGE_COLOR, fontWeight: 700 }}>

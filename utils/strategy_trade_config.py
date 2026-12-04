@@ -59,12 +59,31 @@ FIRST_ENTRY_WINDOWS: dict[str, tuple[tuple[time, time], ...]] = {
 TRADE_MODE_MANUAL = "manual"
 TRADE_MODE_AUTO = "auto"
 TRADE_MODE_DISABLED = "disabled"
-TRADE_MODES: tuple[str, ...] = (TRADE_MODE_MANUAL, TRADE_MODE_AUTO, TRADE_MODE_DISABLED)
-TRADE_MODE_OPTIONS: tuple[dict[str, str], ...] = (
-    {"value": TRADE_MODE_MANUAL, "label": "수동"},
-    {"value": TRADE_MODE_AUTO, "label": "자동"},
-    {"value": TRADE_MODE_DISABLED, "label": "중단"},
-)
+_TRADE_MODE_RULES = {
+    TRADE_MODE_AUTO: {"label": "자동", "buy": TRADE_MODE_AUTO, "sell": TRADE_MODE_AUTO},
+    "buy_auto": {"label": "매수만 자동", "buy": TRADE_MODE_AUTO, "sell": TRADE_MODE_DISABLED},
+    "sell_auto": {"label": "매도만 자동", "buy": TRADE_MODE_DISABLED, "sell": TRADE_MODE_AUTO},
+    TRADE_MODE_MANUAL: {"label": "수동", "buy": TRADE_MODE_MANUAL, "sell": TRADE_MODE_MANUAL},
+    "buy_manual": {"label": "매수만 수동", "buy": TRADE_MODE_MANUAL, "sell": TRADE_MODE_DISABLED},
+    "sell_manual": {"label": "매도만 수동", "buy": TRADE_MODE_DISABLED, "sell": TRADE_MODE_MANUAL},
+    TRADE_MODE_DISABLED: {"label": "정지", "buy": TRADE_MODE_DISABLED, "sell": TRADE_MODE_DISABLED},
+}
+TRADE_MODE_OPTIONS = tuple({"value": mode, "label": rule["label"]} for mode, rule in _TRADE_MODE_RULES.items())
+
+
+def trade_mode_label(mode: str) -> str:
+    return _TRADE_MODE_RULES[mode]["label"]
+
+
+def trade_side_mode(mode: str, side: str) -> str:
+    """선택한 활성화 모드에서 이 방향의 주문·신호에 적용하는 모드."""
+    return _TRADE_MODE_RULES[mode][side]
+
+
+def trade_allowed_sides(mode: str) -> list[str]:
+    return [side for side in ("buy", "sell") if trade_side_mode(mode, side) != TRADE_MODE_DISABLED]
+
+
 EDITABLE_CONFIG_KEYS: tuple[str, ...] = ("trigger_pct", "round_size", "rounds", "mode")
 
 # 편집 가능 범위 — 화면 입력과 API 가 같은 한계를 쓴다.
@@ -105,12 +124,13 @@ def validate_strategy_trade_config(values: dict[str, Any]) -> dict[str, float | 
         raise ValueError(f"'회차 수' 는 {ROUNDS_MIN}~{ROUNDS_MAX} 사이여야 합니다.")
     cleaned["rounds"] = rounds
 
-    # 활성화 모드 — manual(수동) · auto(자동 주문) · disabled(중단). 구형 auto_order(bool)도 호환 변환한다.
+    # 저장된 구형 auto_order(bool)도 호환 변환한다.
     raw_mode = values.get("mode")
     if raw_mode is None and isinstance(values.get("auto_order"), bool):
         raw_mode = TRADE_MODE_AUTO if values["auto_order"] else TRADE_MODE_MANUAL
-    if raw_mode not in TRADE_MODES:
-        raise ValueError("'활성화' 는 수동·자동·중단 중 하나여야 합니다.")
+    if not isinstance(raw_mode, str) or raw_mode not in _TRADE_MODE_RULES:
+        labels = "·".join(trade_mode_label(mode) for mode in _TRADE_MODE_RULES)
+        raise ValueError(f"'활성화'는 {labels} 중 하나여야 합니다.")
     cleaned["mode"] = str(raw_mode)
 
     return cleaned

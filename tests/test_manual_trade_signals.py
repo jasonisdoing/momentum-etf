@@ -140,7 +140,7 @@ class ManualOrdersTest(TestCase):
             "label": "종목",
             "country": "kor",
             "instrument_kind": "etf",
-            "config": {"trigger_pct": 8},
+            "config": {"trigger_pct": 8, "mode": "manual"},
             "index": {"close": 100, "prev_close": 110, "name": "지수"},
             "status": {"held_count": 0, "last_buy_price": None, "first_entry_time": "09:20"},
             "manual_orders": [],
@@ -253,6 +253,90 @@ class ManualOrdersTest(TestCase):
     def manual(self):
         preview = notify.preview_manual_order(self.payload)
         return notify.submit_manual_order(preview)
+
+    def test_trade_modes_gate_each_signal_direction_and_automatic_submission(self):
+        from utils.strategy_trade_config import TRADE_MODE_OPTIONS, validate_strategy_trade_config
+
+        cases = [
+            ("auto", "자동", [("buy", True), ("sell", True)]),
+            ("buy_auto", "매수만 자동", [("buy", True)]),
+            ("sell_auto", "매도만 자동", [("sell", True)]),
+            ("manual", "수동", [("buy", False), ("sell", False)]),
+            ("buy_manual", "매수만 수동", [("buy", False)]),
+            ("sell_manual", "매도만 수동", [("sell", False)]),
+            ("disabled", "정지", []),
+        ]
+        self.assertEqual(list(TRADE_MODE_OPTIONS), [{"value": mode, "label": label} for mode, label, _ in cases])
+        self.strategy["rounds"].append(
+            {
+                **self.strategy["rounds"][0],
+                "round": 2,
+                "held": True,
+                "is_next": False,
+                "sell_reached": True,
+                "sell_index": 100,
+                "rebuy_after_sell": True,
+                "profit_pct": None,
+            }
+        )
+        for mode, _, expected in cases:
+            with self.subTest(mode=mode):
+                values = {"trigger_pct": 5, "round_size": 100, "rounds": 10, "mode": mode}
+                self.assertEqual(validate_strategy_trade_config(values)["mode"], mode)
+                self.strategy["config"]["mode"] = mode
+                triggers = notify.collect_triggers(self.strategy)
+                self.assertEqual([(t["action"], slack.is_auto_trigger(self.strategy, t)) for t in triggers], expected)
+                for trigger in triggers:
+                    self.assertEqual(trigger["rebuy"], trigger["action"] == "sell" and mode in ("auto", "manual"))
+
+    def test_current_mode_rejects_blocked_web_and_existing_slack_orders(self):
+        self.strategy["config"]["mode"] = "sell_auto"
+        with (
+            patch.object(orders, "account_env", return_value="live"),
+            patch.object(orders, "fetch_best_quote") as quote,
+            patch.object(orders, "submit_order_record") as submit,
+        ):
+            with self.assertRaisesRegex(orders.RoundNotOrderableError, "매수가 정지"):
+                notify.preview_manual_order(self.payload)
+            with self.assertRaisesRegex(orders.RoundNotOrderableError, "매수가 정지"):
+                orders.place_order("a1", "test", "s1", "buy", 1, {"thread_ts": "old"})
+            with self.assertRaisesRegex(orders.RoundNotOrderableError, "매수가 정지"):
+                orders.place_swap("a1", "test", "s1", 1, {"thread_ts": "old-combo"})
+            self.strategy["config"]["mode"] = "buy_manual"
+            with self.assertRaisesRegex(orders.RoundNotOrderableError, "매도가 정지"):
+                orders.place_order("a1", "test", "s1", "sell", 1, {"thread_ts": "old-sell"})
+            quote.assert_not_called()
+            submit.assert_not_called()
+
+    def test_sell_only_view_turns_rebuy_setup_into_single_sell(self):
+        now = datetime(2026, 11, 30, 9, 25, tzinfo=trade_service.KST)
+        lots = (
+            ledger.Lot(1, 10_000, "2026-11-27", ledger.SOURCE_HTS),
+            ledger.Lot(1, 5_000, "2026-11-27", ledger.SOURCE_HTS),
+        )
+        state = ledger.Ledger(2, lots, (), (), now.isoformat(), "kor", "2026-11-30", 7_500)
+        setting = {
+            "pool": "test",
+            "ticker": "ETF",
+            "name": "종목",
+            "trigger_pct": 5,
+            "round_size": 100,
+            "rounds": 3,
+            "exchange": None,
+        }
+        with (
+            patch.object(trade_service, "krw_rate", return_value=1),
+            patch.object(trade_service, "_load_ticker_status", return_value={"close": 5_500, "name": "종목"}),
+            patch.object(trade_service, "_first_entry_at", return_value=(True, now)),
+        ):
+            for mode in ("auto", "sell_auto", "sell_manual"):
+                with self.subTest(mode=mode):
+                    view = trade_service._build_strategy_view(
+                        "s1", {**setting, "mode": mode}, {"ETF": 5_500}, state, 10_000_000, kind="etf", country="kor"
+                    )
+                    triggers = notify.collect_triggers({**view, "account_id": "a1"})
+                    self.assertEqual([(t["action"], t["rebuy"]) for t in triggers], [("sell", mode == "auto")])
+                    self.assertEqual(view["status"]["next_round"], 3 if mode == "auto" else None)
 
     def test_manual_then_auto_and_repeated_manual(self):
         self.assertTrue(self.manual()["sent"])
@@ -2022,7 +2106,7 @@ class TradeLedgerRecoveryTest(TestCase):
                 "trigger_pct": 5,
                 "round_size": 10,
                 "rounds": 10,
-                "auto_order": False,
+                "mode": "manual",
             }
         }
         patches = [

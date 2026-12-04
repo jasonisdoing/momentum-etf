@@ -41,7 +41,7 @@ from utils.db_manager import get_db_connection
 from utils.logger import get_app_logger
 from utils.market_session import is_instrument_trading_time, trading_time_closed_message
 from utils.portfolio_io import return_pct_from_avg_price
-from utils.strategy_trade_config import round_amount_manwon, round_buy_quantity
+from utils.strategy_trade_config import TRADE_MODE_DISABLED, round_amount_manwon, round_buy_quantity, trade_side_mode
 from utils.strategy_trade_ledger import (
     SOURCE_API,
     SOURCE_AUTO,
@@ -434,6 +434,7 @@ def resolve_order(
     if side not in ("buy", "sell"):
         raise BrokerApiError(f"알 수 없는 주문 구분입니다: {side}")
     strategy = _order_strategy(account_id, pool, strategy_id, fresh=fresh)
+    require_trade_side(strategy, side)
     require_order_session(strategy, now=_now())
     _require_no_manual_order(strategy, side)
     signal_price = None
@@ -499,6 +500,13 @@ def _buy_quantity(strategy: dict[str, Any], price: int, account_id: str, rate: f
     return quantity
 
 
+def require_trade_side(strategy: dict[str, Any], side: str) -> None:
+    """이전 슬랙 버튼도 현재 활성화 설정에서 막힌 방향이면 접수하지 않는다."""
+    if trade_side_mode(strategy["config"]["mode"], side) == TRADE_MODE_DISABLED:
+        word = "매수" if side == "buy" else "매도"
+        raise RoundNotOrderableError(f"{strategy['label']} 전략은 {word}가 정지 상태입니다.", done=False)
+
+
 def require_order_session(instrument: dict[str, Any], *, now: datetime) -> None:
     """수동 주문 확인과 실행은 종목별 공통 거래 시간을 따른다."""
     if not is_instrument_trading_time(instrument["country"], instrument["instrument_kind"], now=now):
@@ -541,6 +549,8 @@ def resolve_swap(account_id: str, pool: str, strategy_id: str, round_no: int, *,
     (`rebuy_after_sell`). 매도는 회차의 남은 수량, 재매수는 회차 금액과 매수 1호가로 계산한다.
     """
     strategy = _order_strategy(account_id, pool, strategy_id, fresh=fresh)
+    require_trade_side(strategy, "sell")
+    require_trade_side(strategy, "buy")
     require_order_session(strategy, now=_now())
     _require_no_manual_order(strategy, "sell")
     _require_no_manual_order(strategy, "buy")

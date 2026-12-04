@@ -18,7 +18,7 @@ from config import INSTRUMENT_TRADING_WINDOWS
 from utils.logger import get_app_logger
 from utils.market_session import is_instrument_trading_time
 from utils.order_confirm import build_confirm_line, pop_filled
-from utils.strategy_trade_config import TRADE_MODE_DISABLED
+from utils.strategy_trade_config import TRADE_MODE_DISABLED, trade_allowed_sides
 from utils.strategy_trade_market import format_level, format_money
 from utils.strategy_trade_service import load_settings, load_views_where, refresh_all_ledgers, withdrawal_level
 from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock, signal_lock
@@ -300,9 +300,10 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
     label = strategy_view["label"]
     country = strategy_view["country"]
     index = strategy_view["index"]
+    sides = trade_allowed_sides(strategy_view["config"]["mode"])
     triggers: list[dict[str, Any]] = []
     for row in strategy_view["rounds"]:
-        if row["held"] and row["sell_reached"]:
+        if "sell" in sides and row["held"] and row["sell_reached"]:
             triggers.append(
                 {
                     "strategy_id": sid,
@@ -321,12 +322,12 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
                     "index": index,
                     "profit_pct": row["profit_pct"],
                     # 팔면 바로 다시 사게 되는 회차 — 매도 후 재매수 한 짝으로 낸다.
-                    "rebuy": row["rebuy_after_sell"],
+                    "rebuy": "buy" in sides and row["rebuy_after_sell"],
                     "fill_price": row["fill_price"],
                 }
             )
         # 매수는 '다음 진입 대상' 회차만 의미가 있다(회차는 순차 진행).
-        elif row["is_next"] and row["buy_reached"]:
+        elif "buy" in sides and row["is_next"] and row["buy_reached"]:
             triggers.append(
                 {
                     "strategy_id": sid,
@@ -380,6 +381,11 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     from utils.strategy_trade_orders import active_order_keys, filled_since_keys
     from utils.strategy_trade_threads import can_withdraw_signal
 
+    allowed_sides = {
+        strategy["strategy_id"]: trade_allowed_sides(strategy["config"]["mode"])
+        for strategy in view["strategies"]
+        if "error" not in strategy
+    }
     held_counts = _held_counts(view)
     held_fills = _held_fills(view)
     events = {s["strategy_id"]: s["fill_events"] for s in view["strategies"] if "error" not in s}
@@ -391,6 +397,9 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     for key, entry in sent_log.items():
         sid = entry.get("strategy_id")
         if sid not in held_counts or entry.get("session_closed"):
+            continue
+        sides = allowed_sides[sid]
+        if entry["action"] not in sides or (entry.get("rebuy") and "buy" not in sides):
             continue
         if _entry_expired(entry) or _entry_filled(entry, held_counts[sid], held_fills[sid], events[sid]):
             continue
@@ -418,7 +427,7 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     for strategy_view in view["strategies"]:
         if "error" in strategy_view:
             continue
-        stopped = strategy_view["config"].get("mode") == TRADE_MODE_DISABLED
+        sides = allowed_sides[strategy_view["strategy_id"]]
         for row in strategy_view["rounds"]:
             key = (strategy_view["strategy_id"], row["round"])
             row["slack_signals"] = [
@@ -434,9 +443,8 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
             ]
             row["order_failures"] = [
                 {"side": side, "reason": failure["reason"], "at": failure["at"]}
-                for side in ("buy", "sell")
-                if not stopped
-                and side not in row["order_sides"]
+                for side in sides
+                if side not in row["order_sides"]
                 and side not in row["pending_sync_sides"]
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
                 and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))
@@ -499,6 +507,7 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
     index = strategy_view["index"]
     status = strategy_view["status"]
     rounds_total = strategy_view["config"]["rounds"]
+    sides = trade_allowed_sides(strategy_view["config"]["mode"])
 
     triggered = {(t["round"], t["action"]) for t in triggers}
     buy_count = sum(1 for t in triggers if t["action"] == "buy")
@@ -510,7 +519,9 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
     parts = []
     drop = status.get("next_buy_drop_pct")
     next_row = next((row for row in strategy_view["rounds"] if row["is_next"]), None)
-    if status["next_round"] is None:
+    if "buy" not in sides:
+        parts.append("매수 정지")
+    elif status["next_round"] is None:
         parts.append("매수 없음(회차 소진)")
     elif status["budget_short"]:
         parts.append(f"⏸ {status['next_round']}호 회차 금액으로 1주 매수 불가")
@@ -564,9 +575,10 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
                     f"{buy_text} ({profit_text}){_already_sent_note(row['round'], 'sell', triggered)}"
                 )
             else:
-                lines.append(
-                    f"🟢 {row['round']}호 {quantity} 보유 중{buy_text} ({profit_text}) · 매도 목표 {_level(row['sell_index'], country)}"
-                )
+                sell_text = f" · 매도 목표 {_level(row['sell_index'], country)}" if "sell" in sides else ""
+                lines.append(f"🟢 {row['round']}호 {quantity} 보유 중{buy_text} ({profit_text}){sell_text}")
+        elif "buy" not in sides:
+            lines.append(f"⚪ {row['round']}호 매수 정지")
         elif row["budget_short"]:
             lines.append(f"⏸ {row['round']}호 회차 금액으로 1주 매수 불가 · {plan_text(row)}")
         elif row["is_next"] and row["cash_short"]:
@@ -1084,6 +1096,7 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
         filled_since_keys,
         find_duplicate_order,
         require_order_session,
+        require_trade_side,
     )
 
     account_id, sid = payload.get("account_id"), payload.get("strategy_id")
@@ -1098,9 +1111,10 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
     setting = load_settings()["strategies"].get(sid)
     if setting is None or setting["account_id"] != account_id:
         raise ValueError("계좌의 전략을 찾을 수 없습니다.")
-    if setting.get("mode") == "disabled":
-        raise ValueError("비활성화된 전략에서는 슬랙 신호를 보낼 수 없습니다.")
+    if setting.get("mode") == TRADE_MODE_DISABLED:
+        raise ValueError("정지 상태인 전략에서는 주문할 수 없습니다.")
     strategy = _order_strategy(account_id, setting["pool"], sid, fresh=fresh)
+    require_trade_side(strategy, side)
     require_order_session(strategy, now=datetime.now(KST))
     row = _require_round_state(strategy, side, round_no)
     _require_no_manual_order(strategy, side)

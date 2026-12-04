@@ -24,11 +24,12 @@ from utils.strategy_trade_config import (
     ROUNDS_MIN,
     TRADE_COUNTRIES,
     TRADE_CURRENCIES,
-    TRADE_MODE_AUTO,
     TRADE_MODE_DISABLED,
     TRADE_MODE_OPTIONS,
     round_amount_manwon,
     round_buy_quantity,
+    trade_allowed_sides,
+    trade_mode_label,
     validate_strategy_trade_config,
 )
 from utils.strategy_trade_ledger import (
@@ -383,10 +384,8 @@ def _change_note(previous: dict[str, Any], target: dict[str, Any]) -> str | None
         parts.append(f"간격 {previous['trigger_pct']:g}% → {target['trigger_pct']:g}%")
     if previous["round_size"] != target["round_size"]:
         parts.append(f"회차 금액 {previous['round_size']:,}만원 → {target['round_size']:,}만원")
-    if previous.get("mode") != TRADE_MODE_DISABLED and target.get("mode") == TRADE_MODE_DISABLED:
-        parts.append("비활성화")
-    elif previous.get("mode") != TRADE_MODE_AUTO and target.get("mode") == TRADE_MODE_AUTO:
-        parts.append("자동 주문 켜짐")
+    if previous["mode"] != target["mode"]:
+        parts.append(f"활성화 {trade_mode_label(previous['mode'])} → {trade_mode_label(target['mode'])}")
     return " · ".join(parts) or None
 
 
@@ -909,6 +908,9 @@ def _build_strategy_view(
     rate = krw_rate(country)
     max_rounds = int(strategy_settings["rounds"])
     mode = str(strategy_settings["mode"])
+    allowed_sides = trade_allowed_sides(mode)
+    buy_allowed = "buy" in allowed_sides
+    sell_allowed = "sell" in allowed_sides
     exchange = strategy_settings["exchange"]
     if country == "us" and not exchange:
         raise ValueError("이 종목의 거래소가 저장돼 있지 않습니다 — 전략을 다시 저장하세요.")
@@ -923,12 +925,13 @@ def _build_strategy_view(
     last_fill = regular_lots[-1].price if regular_lots else None
     entry_allowed, first_entry_at = _first_entry_at(kind, country, now=datetime.now(KST))
     first_entry_time = f"{first_entry_at:%H:%M}"
-    close_entry = held_rounds == 0 and entry_allowed
+    close_entry = buy_allowed and held_rounds == 0 and entry_allowed
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
     # 그 매도가 닿아 있으면 매수는 매도가 체결될 때까지 미룬다.
     sell_pending = bool(
-        held_rounds
+        sell_allowed
+        and held_rounds
         and close > 0
         and close >= ladder.sell_limit(regular_lots[-1].price, trigger_pct, kind=kind, country=country)
     )
@@ -955,7 +958,9 @@ def _build_strategy_view(
             # 이 회차를 팔면 다음 매수선은 앞 회차 체결가 −간격%다. 그게 매도가 이상이면 팔자마자 다시 사게 된다 —
             # 신호를 '매도 후 재매수' 한 짝으로 낸다. 단, 현재가가 이미 다음 매수선을 넘은 갭상승이면 일반 매도만 한다.
             rebuy_after_sell = bool(
-                round_no == held_rounds
+                buy_allowed
+                and sell_allowed
+                and round_no == held_rounds
                 and next_buy_after_sell is not None
                 and next_buy_after_sell >= sell_limit
                 and (close <= 0 or close <= next_buy_after_sell)
@@ -1011,8 +1016,8 @@ def _build_strategy_view(
         else:
             buy_price = min(close, buy_limit) if is_next and 0 < close <= buy_limit else buy_limit
         buy_quantity = round_buy_quantity(round_amount_manwon(round_size, round_no), buy_price, rate)
-        budget_short = is_next and buy_quantity == 0
-        cash_short = is_next and buy_quantity * buy_price > cash
+        budget_short = buy_allowed and is_next and buy_quantity == 0
+        cash_short = buy_allowed and is_next and buy_quantity * buy_price > cash
         rows.append(
             {
                 "round": round_no,
@@ -1034,7 +1039,8 @@ def _build_strategy_view(
                 "sell_reached": False,
                 "rebuy_after_sell": False,
                 "buy_reached": bool(
-                    is_next
+                    buy_allowed
+                    and is_next
                     and not sell_pending
                     and not cash_short
                     and not budget_short
@@ -1061,14 +1067,20 @@ def _build_strategy_view(
     # 산다)면 None.
     next_buy_drop_pct = None
     next_row = next((r for r in rows if r["is_next"]), None)
-    if next_row is not None and last_fill is not None and next_row["buy_limit"] is not None and close > 0:
+    if (
+        buy_allowed
+        and next_row is not None
+        and last_fill is not None
+        and next_row["buy_limit"] is not None
+        and close > 0
+    ):
         next_buy_drop_pct = round((next_row["buy_limit"] / close - 1.0) * 100.0, 2)
 
     # 가장 가까운 매도 = 마지막(가장 싼) 회차 — 체결가가 가장 낮아 목표도 가장 먼저 닿는다.
     next_sell_round = None
     next_sell_rise_pct = None
     held_rows = [r for r in rows if r["held"] and r["sell_limit"] is not None and close > 0]
-    if held_rows:
+    if sell_allowed and held_rows:
         deepest = held_rows[-1]
         next_sell_round = deepest["round"]
         next_sell_rise_pct = round((deepest["sell_limit"] / close - 1.0) * 100.0, 2)
@@ -1087,20 +1099,21 @@ def _build_strategy_view(
             "rounds": max_rounds,
             "index_name": name,
             "mode": mode,
+            "allowed_sides": allowed_sides,
         },
         "index": index_status,
         "cash": cash,
         "status": {
             "held_count": held_rounds,
             # 회차 수 0(대기) 전략은 1호도 사지 않는다.
-            "waiting_first_entry": held_rounds == 0 and max_rounds > 0,
+            "waiting_first_entry": buy_allowed and held_rounds == 0 and max_rounds > 0,
             # 보유가 없을 때 다음 1호 매수 시각(한국시간).
             "first_entry_time": first_entry_time,
             "first_entry_at": first_entry_at.isoformat(),
-            "first_entry_open": entry_allowed,
-            "next_round": (held_rounds + 1) if held_rounds < max_rounds else None,
-            "next_ticker": ticker if held_rounds < max_rounds else None,
-            "next_name": name if held_rounds < max_rounds else None,
+            "first_entry_open": buy_allowed and entry_allowed,
+            "next_round": (held_rounds + 1) if buy_allowed and held_rounds < max_rounds else None,
+            "next_ticker": ticker if buy_allowed and held_rounds < max_rounds else None,
+            "next_name": name if buy_allowed and held_rounds < max_rounds else None,
             "last_buy_price": ladder.round_price(last_fill, country) if last_fill is not None else None,
             "next_buy_drop_pct": next_buy_drop_pct,
             "next_sell_round": next_sell_round,
@@ -1113,8 +1126,8 @@ def _build_strategy_view(
             "average_profit_pct": return_pct_from_avg_price(close, ledger.average_price) if quantity > 0 else None,
             **_realized_summary(ledger, market_date=session_trade_date(country, datetime.now(KST)).isoformat()),
             # 다음 회차를 살 현금이 없어 매수를 멈췄는지(한도 소진).
-            "cash_short": bool(next_row is not None and next_row["cash_short"]),
-            "budget_short": bool(next_row is not None and next_row["budget_short"]),
+            "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
+            "budget_short": bool(buy_allowed and next_row is not None and next_row["budget_short"]),
         },
         # 증권사에 걸린 우리 기록에 없는(수동) 미체결 주문 — 슬랙 주문을 막는 근거다.
         "manual_orders": list(ledger.manual_orders),
@@ -1185,6 +1198,7 @@ def _failed_view(
             "rounds": entry["rounds"],
             "index_name": label,
             "mode": entry["mode"],
+            "allowed_sides": trade_allowed_sides(entry["mode"]),
         },
         "error": str(error),
         "rounds": [],
@@ -1337,7 +1351,7 @@ def load_strategy_view(strategy_id: str, *, fresh: bool) -> dict[str, Any] | Non
     if entry is None:
         return None
     if entry["mode"] == TRADE_MODE_DISABLED:
-        return {"error": f"{entry['name']}({entry['ticker']}) 전략이 비활성화 상태입니다."}
+        return {"error": f"{entry['name']}({entry['ticker']}) 전략이 정지 상태입니다."}
     view = _build_views({strategy_id: entry}, fresh=fresh, include_trade_history=False)[0]
     if "error" in view:
         return {"error": view["error"]}

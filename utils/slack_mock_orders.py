@@ -32,6 +32,7 @@ from services.broker_trade_service import account_env
 from utils.account_settings_store import ACCOUNT_ENV_MOCK
 from utils.notification import get_slack_client
 from utils.settings_loader import get_slack_channel
+from utils.strategy_trade_config import TRADE_MODE_AUTO, trade_side_mode
 from utils.strategy_trade_ledger import refresh_ledgers
 from utils.strategy_trade_market import format_money
 from utils.strategy_trade_orders import (
@@ -122,7 +123,10 @@ AUTO_ORDER_TAG = "🤖[자동]"
 
 def is_auto_trigger(strategy_view: dict[str, Any], trigger: dict[str, Any]) -> bool:
     """자동 주문 대상 신호인지 — 「자동」을 켠 전략의 자동 신호만. 화면 수동 주문은 별도 분기에서 바로 실행한다."""
-    return strategy_view["config"].get("mode") == "auto" and trigger.get("origin") != "manual"
+    return (
+        trigger.get("origin") != "manual"
+        and trade_side_mode(strategy_view["config"]["mode"], trigger["action"]) == TRADE_MODE_AUTO
+    )
 
 
 def is_manual_amount_limit_buy(request: dict[str, Any]) -> bool:
