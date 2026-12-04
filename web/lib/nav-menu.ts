@@ -109,7 +109,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/strategy-new-high", label: "신고가 전략", icon: IconTrendingUp },
       { href: "/strategy-portfolio", label: "포트폴리오 전략", icon: IconChartPie },
       { href: "/strategy-trade", label: "사고팔기", icon: IconChartLine },
-      { href: "/strategy-core-trade", label: "코어 사고팔기", icon: IconChartLine },
     ],
   },
   {
