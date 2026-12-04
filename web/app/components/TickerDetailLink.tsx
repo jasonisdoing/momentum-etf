@@ -46,6 +46,25 @@ export function stripAsxPrefix(ticker: string | null | undefined): string {
   return text.startsWith("ASX:") ? text.slice(4) : text;
 }
 
+/** 상세 열기 원형 버튼 — 티커 컬럼과 같은 모양. 그리드 행 클릭·선택으로 번지지 않게 막는다. */
+export function DetailOpenButton({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="tickerDetailLinkButton"
+      aria-label={label}
+      title="상세 보기"
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+    >
+      <IconMaximize size={12} stroke={2.2} />
+    </button>
+  );
+}
+
 export function TickerDetailLink({ ticker, displayTicker, displayContent, className }: TickerDetailLinkProps) {
   const openTicker = useTickerDetailModal();
   const routeTicker = normalizeTickerForDetailRoute(ticker);
@@ -71,19 +90,7 @@ export function TickerDetailLink({ ticker, displayTicker, displayContent, classN
   return (
     <span className={className ? `tickerDetailLink ${className}` : "tickerDetailLink"}>
       <span className="appCodeText tickerDetailLinkText">{displayContent ?? text}</span>
-      <button
-        type="button"
-        className="tickerDetailLinkButton"
-        aria-label={`${text} 상세 보기`}
-        title="상세 보기"
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          openTicker(routeTicker);
-        }}
-      >
-        <IconMaximize size={12} stroke={2.2} />
-      </button>
+      <DetailOpenButton label={`${text} 상세 보기`} onOpen={() => openTicker(routeTicker)} />
     </span>
   );
 }

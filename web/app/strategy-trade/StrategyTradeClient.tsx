@@ -28,6 +28,7 @@ import AccountSelect, { type AccountOptionBase } from "../components/AccountSele
 import { SlackAlarmField } from "../components/SlackAlarmField";
 import { readRememberedTradeAccountId, writeRememberedTradeAccountId } from "../components/account-selection";
 import { AppAgGrid } from "../components/AppAgGrid";
+import { DetailOpenButton } from "../components/TickerDetailLink";
 import { createAppGridTheme } from "../components/app-grid-theme";
 import { GridToolbarButton } from "../components/GridToolbarButton";
 import { HoldingsGroupButton, HoldingsGroupDialog, HoldingsGroupName, type HoldingsGroupDraft } from "../components/HoldingsGroupControls";
@@ -769,21 +770,24 @@ function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   return { text: (sell ? sellText : buyText)!, side: sell ? "sell" : "buy", reached: false, tooltip: both, sortKey: Math.min(buyDist, sellDist) };
 }
 
-function TradeSignalCell({ item }: { item: TradeSignal | undefined }) {
-  if (!item) {
-    return <div style={{ width: "100%", textAlign: "right", color: "var(--text-muted)" }}>-</div>;
-  }
+// 상세 모달은 문구 끝 버튼으로만 연다 — 행의 다른 셀 클릭으로는 열지 않는다.
+function TradeSignalCell({ item, ticker, onOpen }: { item: TradeSignal | undefined; ticker: string; onOpen: () => void }) {
   return (
-    <div
-      style={{
-        width: "100%",
-        textAlign: "right",
-        color: item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR,
-        fontWeight: item.reached ? 700 : 500,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {item.text}
+    <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "0.25rem" }}>
+      {item ? (
+        <span
+          style={{
+            color: item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR,
+            fontWeight: item.reached ? 700 : 500,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {item.text}
+        </span>
+      ) : (
+        <span style={{ color: "var(--text-muted)" }}>-</span>
+      )}
+      <DetailOpenButton label={`${ticker} 회차 상세 보기`} onOpen={onOpen} />
     </div>
   );
 }
@@ -978,11 +982,11 @@ function AccountSettingsCard({
   const [selection, setSelection] = useState<{ accountId: string; ticker: string } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailMode, setDetailMode] = useState<"summary" | "detail">("summary");
-  const openDetails = (ticker: string) => {
+  const openDetails = useCallback((ticker: string) => {
     setSelection({ accountId, ticker });
     setDetailMode("summary");
     setDetailOpen(true);
-  };
+  }, [accountId]);
   const [slack, setSlack] = useState(view.slack_enabled);
   const [slackTesting, setSlackTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1303,7 +1307,7 @@ function AccountSettingsCard({
               tooltipValueGetter: ({ data }) => data?.tradeSignal?.tooltip,
               cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
                 if (!data || data.is_group || node?.rowPinned) return null;
-                return <TradeSignalCell item={data.tradeSignal} />;
+                return <TradeSignalCell item={data.tradeSignal} ticker={data.ticker} onOpen={() => openDetails(data.ticker)} />;
               },
             } satisfies ColDef<TradeListRow>,
             sessionTradeColumn(view.market_date, currency),
@@ -1359,7 +1363,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, currency]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, openDetails, view.market_date, currency]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",
@@ -1629,19 +1633,6 @@ function AccountSettingsCard({
                   if (field === "memo" && !data.is_label) {
                     const memo = String(newValue ?? "").trim();
                     if (memo !== (data.memo ?? "")) void saveMemo(data.ticker, memo);
-                  }
-                },
-                onCellClicked: ({ data, node, event, column }) => {
-                  if (column.isCellEditable(node)) return;
-                  const target = event?.target;
-                  if (target instanceof Element && target.closest("button, a, input, select, textarea, [role='button'], .ag-row-drag")) return;
-                  if (data && !node.rowPinned && !data.is_group) openDetails(data.ticker);
-                },
-                onCellKeyDown: (cellEvent) => {
-                  const { data, event, node } = cellEvent;
-                  if (!("column" in cellEvent) || cellEvent.column.isCellEditable(node)) return;
-                  if (data && !node.rowPinned && !data.is_group && event instanceof KeyboardEvent && event.key === "Enter") {
-                    openDetails(data.ticker);
                   }
                 },
               }}
