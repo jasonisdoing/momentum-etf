@@ -61,7 +61,7 @@ def _held_quantities(account_id: str, tickers: list[str]) -> dict[str, int]:
     return quantities
 
 
-def _trade_totals(account_id: str) -> dict[str, float]:
+def _trade_totals(account_id: str) -> dict[str, Any]:
     """계좌 사고팔기 전략 전부의 보유 평가액·매입원가·다음 회차 금액 합."""
     from utils.strategy_trade_service import account_trade_views
 
@@ -75,6 +75,18 @@ def _trade_totals(account_id: str) -> dict[str, float]:
         "value": sum(view["status"]["held_quantity"] * float(view["index"]["close"]) for view in views),
         "held_cost": sum(float(view["status"]["held_cost"]) for view in views),
         "reserve": sum(float(view["status"]["next_buy_amount"]) for view in views),
+        # 매수선에 닿았는데 현금이 모자라 못 산 회차 — 코어 매도와 짝으로 보여 준다.
+        "blocked_buys": [
+            {
+                "ticker": view["ticker"],
+                "name": view["label"],
+                "round": view["status"]["cash_blocked_buy"]["round"],
+                "quantity": view["status"]["cash_blocked_buy"]["quantity"],
+                "amount": float(view["status"]["cash_blocked_buy"]["amount"]),
+            }
+            for view in views
+            if view["status"]["cash_blocked_buy"] is not None
+        ],
         "tickers": [view["ticker"] for view in views],
     }
 
@@ -149,6 +161,7 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             trade_held_cost=trade["held_cost"],
             trade_value=trade["value"],
             reserve=trade["reserve"],
+            blocked_buy_amount=sum(item["amount"] for item in trade["blocked_buys"]),
             # 원금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
             principal=float(settings["principal"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country),
             floor_pct=float(settings["floor_pct"]),
@@ -167,6 +180,8 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             "sellable_core": plan.sellable_core,
             "action": plan.action,
             "amount": plan.amount,
+            # 보충 매도와 짝인 사고팔기 매수 — 코어를 판 뒤 증권사 앱에서 산다.
+            "blocked_buys": trade["blocked_buys"],
         },
         "core": [
             {

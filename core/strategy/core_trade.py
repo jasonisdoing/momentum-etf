@@ -3,10 +3,11 @@
 코어는 포트폴리오 전략 비중대로 계속 보유하고, 사고팔기는 계좌 현금으로 회차를 산다.
 금액은 모두 계좌 통화(종목 통화와 같다)다.
 
-- 적립: min(실현 기준 초과분, 여유 현금). 실현 기준 초과분 = 현금 + 사고팔기 보유 매입원가 − 사고팔기 원금,
-  여유 현금 = 현금 − 사고팔기 종목들의 다음 회차 금액 합(기준 현금).
-- 보충: 현금이 기준 현금보다 적으면 그 차액만큼, 코어 최소 비중 아래로는 팔지 않는다.
-보충 직후에는 현금이 기준 현금과 같아 여유가 0 이므로 바로 적립으로 되돌아가지 않는다.
+- 보충: 판정 구간에 매수선에 닿았는데 현금만 모자라 못 산 사고팔기 회차가 있으면, 그 회차 금액 합 − 현금만큼
+  코어를 판다(코어 최소 비중 아래로는 팔지 않는다). 미리 팔아 두지 않는다 — 매수가 필요한 때만 판다.
+- 적립: 보충할 회차가 없을 때 min(실현 기준 초과분, 여유 현금). 실현 기준 초과분 = 현금 + 사고팔기 보유
+  매입원가 − 사고팔기 원금, 여유 현금 = 현금 − 사고팔기 종목들의 다음 회차 금액 합. 다음 회차 몫을 현금으로
+  남겨 둬 적립한 코어를 곧바로 다시 파는 일을 줄인다.
 """
 
 from __future__ import annotations
@@ -34,8 +35,10 @@ class CoreTradeInputs:
     trade_held_cost: float
     #: 사고팔기 보유 평가액 합.
     trade_value: float
-    #: 사고팔기 종목들의 다음 회차 금액 합 — 이만큼은 현금으로 남겨 둔다.
+    #: 사고팔기 종목들의 다음 회차 금액 합 — 적립할 때 이만큼은 현금으로 남겨 둔다.
     reserve: float
+    #: 매수선에 닿았는데 현금이 모자라 못 산 회차 금액 합 — 보충 대상.
+    blocked_buy_amount: float
     principal: float
     floor_pct: float
     core: tuple[CoreHolding, ...]
@@ -47,7 +50,7 @@ class CoreTradePlan:
     total_value: float
     #: 실현 기준 초과분(음수면 원금 아래).
     realized_excess: float
-    #: 현금 − 기준 현금(음수면 부족).
+    #: 현금 − 다음 회차 몫(적립 여유).
     spare_cash: float
     #: 코어 최소 비중까지 팔 수 있는 금액.
     sellable_core: float
@@ -63,6 +66,7 @@ def _validate(inputs: CoreTradeInputs) -> None:
         inputs.trade_held_cost,
         inputs.trade_value,
         inputs.reserve,
+        inputs.blocked_buy_amount,
         inputs.principal,
         inputs.floor_pct,
     )
@@ -140,15 +144,16 @@ def plan_core_trade(inputs: CoreTradeInputs) -> CoreTradePlan:
     action: str | None = None
     amount = 0.0
     quantities: dict[str, int] = {}
-    if spare_cash < 0:
-        amount = min(-spare_cash, sellable_core)
+    if inputs.blocked_buy_amount > 0:
+        # 못 산 회차가 있는 동안은 적립하지 않는다 — 그 현금이 먼저다.
+        amount = min(max(0.0, inputs.blocked_buy_amount - inputs.cash), sellable_core)
         if amount > 0:
             quantities = _sell_quantities(inputs.core, core_value, amount, sellable_core)
+            action = ACTION_REPLENISH if quantities else None
     elif realized_excess > 0 and spare_cash > 0:
         amount = min(realized_excess, spare_cash)
         quantities = _buy_quantities(inputs.core, core_value, amount)
-    if quantities:
-        action = ACTION_REPLENISH if spare_cash < 0 else ACTION_ACCUMULATE
+        action = ACTION_ACCUMULATE if quantities else None
     return CoreTradePlan(
         core_value=core_value,
         total_value=total_value,

@@ -2868,6 +2868,7 @@ class CoreTradePlanTest(TestCase):
             "trade_held_cost": 2000.0,
             "trade_value": 2000.0,
             "reserve": 500.0,
+            "blocked_buy_amount": 0.0,
             "principal": 3000.0,
             "floor_pct": 50.0,
             "core": (
@@ -2894,9 +2895,10 @@ class CoreTradePlanTest(TestCase):
         self.assertIsNone(plan.action)
         self.assertEqual(plan.quantities, {})
 
-    def test_replenishes_shortfall_from_most_overweight_core_first(self):
+    def test_replenishes_blocked_buy_from_most_overweight_core_first(self):
+        # 못 산 회차 500, 현금 200 → 부족분 300 만큼 비중이 큰 AAA 부터 판다.
         core = (core_trade.CoreHolding("AAA", 50.0, 80, 100.0), core_trade.CoreHolding("BBB", 50.0, 60, 100.0))
-        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, reserve=500.0, core=core))
+        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, blocked_buy_amount=500.0, core=core))
 
         self.assertEqual(plan.action, core_trade.ACTION_REPLENISH)
         self.assertEqual(plan.amount, 300.0)
@@ -2904,14 +2906,23 @@ class CoreTradePlanTest(TestCase):
 
     def test_replenish_stops_at_core_floor(self):
         # 합계 = 코어 14000 + 사고팔기 2000 + 현금 0 = 16000, 최소 85% = 13600 → 400 까지만 판다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=0.0, reserve=1000.0, floor_pct=85.0))
+        plan = core_trade.plan_core_trade(self._inputs(cash=0.0, blocked_buy_amount=1000.0, floor_pct=85.0))
 
         self.assertEqual(plan.sellable_core, 400.0)
         self.assertEqual(-sum(plan.quantities.values()) * 100.0, 400.0)
 
-    def test_no_accumulation_right_after_replenish(self):
-        # 보충으로 현금이 다음 회차 몫과 같아지면, 원금보다 많아도 바로 되사지 않는다.
-        plan = core_trade.plan_core_trade(self._inputs(cash=500.0, reserve=500.0, trade_held_cost=3000.0))
+    def test_no_replenish_before_buy_line_is_reached(self):
+        # 현금이 다음 회차 몫보다 적어도 매수선에 닿기 전에는 코어를 미리 팔지 않는다.
+        plan = core_trade.plan_core_trade(self._inputs(cash=200.0, reserve=500.0))
+
+        self.assertIsNone(plan.action)
+        self.assertEqual(plan.quantities, {})
+
+    def test_blocked_buy_suppresses_accumulation(self):
+        # 실현 초과분이 있어도 못 산 회차가 있으면 적립하지 않고, 현금으로 충분하면 팔지도 않는다.
+        plan = core_trade.plan_core_trade(
+            self._inputs(cash=2500.0, reserve=0.0, blocked_buy_amount=600.0, trade_held_cost=3000.0)
+        )
 
         self.assertGreater(plan.realized_excess, 0)
         self.assertIsNone(plan.action)

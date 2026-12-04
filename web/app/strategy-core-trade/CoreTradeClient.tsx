@@ -52,6 +52,8 @@ type CoreView = {
     sellable_core: number;
     action: "accumulate" | "replenish" | null;
     amount: number;
+    /** 매수선에 닿았는데 현금이 모자라 못 산 사고팔기 회차 — 보충 매도와 짝. */
+    blocked_buys: Array<{ ticker: string; name: string; round: number; quantity: number; amount: number }>;
   } | null;
   core: Array<{ ticker: string; weight_pct: number; price: number; quantity: number; value: number; trade_quantity: number }>;
 };
@@ -464,7 +466,14 @@ export function CoreTradeClient() {
                 <SummaryItem label="다음 회차 몫" value={money(summary?.reserve)} title="사고팔기 종목들의 다음 회차 매수 금액 합 — 이만큼은 현금으로 남겨 둔다" />
                 <SummaryItem label="실현 초과분" value={money(summary?.realized_excess)} title="현금 + 사고팔기 매입원가 − 사고팔기 원금" />
                 <SummaryItem label="보충 가능 코어" value={money(summary?.sellable_core)} title="코어 최소 비중까지 팔 수 있는 금액" />
-                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="이익 적립 = min(실현 초과분, 현금 − 다음 회차 몫), 현금 보충 = 다음 회차 몫 − 현금(최소 비중까지)" />
+                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="이익 적립 = min(실현 초과분, 현금 − 다음 회차 몫), 현금 보충 = 못 산 회차 금액 − 현금(최소 비중까지)" />
+                {summary && summary.blocked_buys.length > 0 ? (
+                  <SummaryItem
+                    label="보충 뒤 매수"
+                    value={summary.blocked_buys.map((buy) => `${buy.name} ${buy.round}호 ${buy.quantity}주`).join(", ")}
+                    title="매수선에 닿았는데 현금이 모자라 못 산 사고팔기 회차 — 코어를 판 뒤 산다"
+                  />
+                ) : null}
               </div>
             </div>
           </div>

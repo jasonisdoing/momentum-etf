@@ -1028,6 +1028,7 @@ def _build_strategy_view(
                     "sell_reached": bool(round_no == held_rounds and sell_pending and signal_open),
                     "rebuy_after_sell": rebuy_after_sell,
                     "buy_reached": False,
+                    "buy_cash_blocked": False,
                     "close_entry": False,
                     "cash_short": False,
                     "budget_short": False,
@@ -1053,6 +1054,16 @@ def _build_strategy_view(
         buy_quantity = round_buy_quantity(round_amount_manwon(round_size, round_no), buy_price, rate)
         budget_short = buy_allowed and is_next and buy_quantity == 0
         cash_short = buy_allowed and is_next and buy_quantity * buy_price > cash
+        # 매수 신호 조건(현금 제외) — 현금만 모자라 신호가 막힌 회차를 코어 사고팔기가 보충 대상으로 본다.
+        buy_line_reached = bool(
+            buy_allowed
+            and signal_open
+            and is_next
+            and not sell_pending
+            and not budget_short
+            and close > 0
+            and (close_entry if last_fill is None else close <= buy_limit)
+        )
         rows.append(
             {
                 "round": round_no,
@@ -1075,16 +1086,8 @@ def _build_strategy_view(
                 "sell_index": None,
                 "sell_reached": False,
                 "rebuy_after_sell": False,
-                "buy_reached": bool(
-                    buy_allowed
-                    and signal_open
-                    and is_next
-                    and not sell_pending
-                    and not cash_short
-                    and not budget_short
-                    and close > 0
-                    and (close_entry if last_fill is None else close <= buy_limit)
-                ),
+                "buy_reached": buy_line_reached and not cash_short,
+                "buy_cash_blocked": buy_line_reached and cash_short,
                 # 정해진 구간에 사는 1호 — 지정가 대신 현재가로 산다.
                 "close_entry": bool(market_entry and not cash_short and not budget_short),
                 # 다음 회차를 살 현금이 없다 — 한도 소진, 이 회차는 사지 않는다.
@@ -1168,6 +1171,12 @@ def _build_strategy_view(
             "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
             # 보유 회차의 매입원가 합(종목 통화) — 코어 사고팔기의 실현 기준 초과분 계산에 쓴다.
             "held_cost": sum(lot.shares * lot.price for lot in regular_lots),
+            # 판정 구간에 매수선에 닿았는데 현금만 모자라 신호를 못 낸 회차 — 코어 사고팔기 현금 보충 대상.
+            "cash_blocked_buy": (
+                {"round": next_row["round"], "quantity": next_row["quantity"], "amount": next_row["buy_amount"]}
+                if next_row is not None and next_row["buy_cash_blocked"]
+                else None
+            ),
             # 다음 회차 한 번을 사는 데 드는 금액(종목 통화) — 매수가 막혔거나 회차가 다 찼으면 0.
             "next_buy_amount": (next_row["buy_amount"] if buy_allowed and next_row is not None else 0.0),
             "budget_short": bool(buy_allowed and next_row is not None and next_row["budget_short"]),
