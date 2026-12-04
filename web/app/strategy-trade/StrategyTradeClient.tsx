@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ColDef, GridApi, GridOptions, RowClassParams, RowDragEndEvent } from "ag-grid-community";
 
 import {
@@ -37,6 +37,7 @@ import { PageFrame } from "../components/PageFrame";
 import { useToast } from "../components/ToastProvider";
 import { useStockMemoSave } from "../components/useStockMemoSave";
 import { UnsavedChangesBadge } from "../components/UnsavedChangesBadge";
+import summaryStyles from "./account-status-summary.module.css";
 
 type StrategyConfig = {
   // 매매 간격(%) 하나로 진입·추가·매도를 모두 관리한다.
@@ -259,7 +260,7 @@ type View = {
   } | null;
 };
 
-/** 주문 한도·손익과 계좌 금액을 두 줄로 보여 준다. */
+/** 접으면 핵심 지표를 한 줄에, 펼치면 계좌 지표 전체를 세로로 표시한다. */
 function AccountStatusSummary({
   limit,
   realizedTodayKrw,
@@ -277,97 +278,112 @@ function AccountStatusSummary({
   tradeValuationKrw: number | undefined;
   summary: AccountSummary | null;
 }) {
-  const full = (used: number, max: number | null) => (max != null && used >= max ? { color: "var(--up-color, #d64545)" } : {});
+  const [expanded, setExpanded] = useState(false);
+  const metricsId = useId();
   const cashKrw = summary?.cash_balance_krw;
   const totalKrw = summary?.total_assets_krw;
   const ratioPct = cashKrw != null && totalKrw != null && totalKrw > 0 ? (cashKrw / totalKrw) * 100 : null;
-  const cellStyle: React.CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    flexWrap: "nowrap",
-    fontSize: "var(--fs-sm)",
-    lineHeight: 1.4,
-    whiteSpace: "nowrap",
+  const full = (used: number, max: number | null) => (max != null && used >= max ? summaryStyles.limitReached : undefined);
+  const won = (value: number | null | undefined) => (value == null ? "-" : formatCurrencyPrice(value, "KRW"));
+  const signed = (value: number | undefined) =>
+    value == null ? "-" : <span style={{ color: signColor(value) }}>{formatSignedAmount(value, "KRW")}</span>;
+  const moneyLimit = (bucket: "long" | "short") => {
+    if (!limit) return "-";
+    const { used_amount, max_amount } = limit.amounts[bucket];
+    return (
+      <span className={full(used_amount, max_amount)}>
+        <b>{won(used_amount)}</b> / {max_amount == null ? "미설정" : won(max_amount)}
+      </span>
+    );
   };
-  const labelStyle: React.CSSProperties = {
-    color: "var(--text-muted)",
-    fontWeight: 600,
-    width: 120,
-    flexShrink: 0,
-  };
-  const signedCell = (label: string, value: number | undefined, title: string) => (
-    <div style={cellStyle} title={title}>
-      <span style={labelStyle}>{label}</span>
-      <b style={{ color: value != null ? signColor(value) : "inherit" }}>
-        {value != null ? formatSignedAmount(value, "KRW") : "-"}
-      </b>
-    </div>
-  );
-  return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(4, max-content)",
-        columnGap: 24,
-        rowGap: 4,
-        padding: "2px 4px 6px",
-        overflowX: "auto",
-      }}
-    >
-      <div
-        style={cellStyle}
-        title="사고팔기 하루 한도입니다. 건수는 계좌 전체, 금액은 일반 종목(롱)과 인버스(숏)별로 순매수를 계산합니다."
-      >
-        <span style={labelStyle}>오늘 주문 한도</span>
-        {limit ? (
-          <>
-            {!limit.enabled ? <span style={{ color: "var(--up-color, #d64545)", fontWeight: 700 }}>API 주문 꺼짐</span> : null}
-            <span style={full(limit.used_count, limit.max_count)}>
-              횟수 <b>{limit.used_count}</b> / {limit.max_count == null ? "미설정" : `${limit.max_count}건`}
-            </span>
-            {(["long", "short"] as const).map((bucket) => {
-              const { used_amount, max_amount } = limit.amounts[bucket];
-              return (
-                <span key={bucket} style={full(used_amount, max_amount)}>
-                  {bucket === "short" ? "숏" : "롱"} <b>{formatCurrencyPrice(used_amount, "KRW")}</b> /{" "}
-                  {max_amount == null ? "미설정" : formatCurrencyPrice(max_amount, "KRW")}
-                </span>
-              );
-            })}
-          </>
-        ) : (
-          <span>-</span>
-        )}
-      </div>
-      {signedCell("오늘 실현손익", realizedTodayKrw, "오늘 매도 체결된 사고팔기 전략의 원화 기준 실현손익 합계")}
-      {signedCell("오늘 합계손익", totalTodayKrw, "전일 자산 스냅샷 대비 오늘 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)")}
-      {signedCell("최근 30일 실현손익", realizedRecentKrw, "최근 30일 안에서 사고판 사고팔기 전략의 원화 기준 실현손익 합계")}
-      {signedCell("최근 30일 합계손익", totalRecentKrw, "30일 전 자산 스냅샷 대비 최근 30일 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)")}
-      <div style={cellStyle} title="사고팔기 전략에 등록된 보유 종목의 원화 기준 평가금액 합계">
-        <span style={labelStyle}>사고팔기 금액</span>
-        <b>{tradeValuationKrw != null ? formatCurrencyPrice(tradeValuationKrw, "KRW") : "-"}</b>
-      </div>
-      <div style={cellStyle} title="계좌 총자산 (남은 현금 + 보유 주식 평가금액)">
-        <span style={labelStyle}>계좌 잔액</span>
-        <b>{totalKrw != null ? formatCurrencyPrice(totalKrw, "KRW") : "-"}</b>
-      </div>
-      <div style={cellStyle} title="계좌 총자산 대비 원화 기준 남은 현금 금액과 비율">
-        <span style={labelStyle}>남은 현금</span>
-        {cashKrw == null ? (
-          <span>-</span>
-        ) : (
-          <span>
-            <b>{formatCurrencyPrice(cashKrw, "KRW")}</b> ({ratioPct != null ? `${ratioPct.toFixed(2)}%` : "-"})
+  const primaryMetrics = [
+    {
+      label: "오늘 주문 한도",
+      title: "계좌의 하루 순매수 건수 한도(매수 − 매도)",
+      value: limit ? (
+        <>
+          <span className={full(limit.used_count, limit.max_count)}>
+            <b>{limit.used_count}</b> / {limit.max_count == null ? "미설정" : `${limit.max_count}건`}
           </span>
-        )}
+          {!limit.enabled ? <b className={summaryStyles.limitReached}> · API 주문 꺼짐</b> : null}
+        </>
+      ) : "-",
+    },
+    { label: "롱 한도 금액", title: "일반 종목의 하루 순매수 금액(사용액 / 한도)", value: moneyLimit("long") },
+    { label: "숏 한도 금액", title: "인버스 종목의 하루 순매수 금액(사용액 / 한도)", value: moneyLimit("short") },
+    {
+      label: "오늘 실현손익",
+      title: "오늘 매도 체결된 사고팔기 전략의 원화 기준 실현손익 합계",
+      value: <b>{signed(realizedTodayKrw)}</b>,
+    },
+    {
+      label: "오늘 합계손익",
+      title: "전일 자산 스냅샷 대비 오늘 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)",
+      value: <b>{signed(totalTodayKrw)}</b>,
+    },
+    {
+      label: "최근 30일 실현손익",
+      title: "최근 30일 안에서 사고판 사고팔기 전략의 원화 기준 실현손익 합계",
+      value: <b>{signed(realizedRecentKrw)}</b>,
+    },
+  ];
+  const detailMetrics = [
+    {
+      label: "최근 30일 합계손익",
+      title: "30일 전 자산 스냅샷 대비 최근 30일 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)",
+      value: <b>{signed(totalRecentKrw)}</b>,
+    },
+    {
+      label: "사고팔기 금액",
+      title: "사고팔기 전략에 등록된 보유 종목의 원화 기준 평가금액 합계",
+      value: <b>{won(tradeValuationKrw)}</b>,
+    },
+    {
+      label: "계좌 잔액",
+      title: "계좌 총자산 (남은 현금 + 보유 주식 평가금액)",
+      value: <b>{won(totalKrw)}</b>,
+    },
+    {
+      label: "남은 현금",
+      title: "계좌 총자산 대비 원화 기준 남은 현금 금액과 비율",
+      value: cashKrw == null ? "-" : (
+        <span>
+          <b>{won(cashKrw)}</b> {ratioPct == null ? "(-)" : `(${ratioPct.toFixed(2)}%)`}
+        </span>
+      ),
+    },
+  ];
+  return (
+    <div className={summaryStyles.summary}>
+      <div id={metricsId} className={summaryStyles.metrics}>
+        <dl className={expanded ? summaryStyles.expanded : summaryStyles.collapsed}>
+          {(expanded ? [...primaryMetrics, ...detailMetrics] : primaryMetrics).map(({ label, title, value }) => (
+            <div className={summaryStyles.metric} key={label}>
+              <dt title={title}>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {expanded ? (
+          <div className={summaryStyles.note}>
+            1호 매수는 회차 금액의 2배를 사용합니다.{" "}
+            {limit?.max_total_count != null
+              ? `· 폭주 방지용 일일 총 주문 상한은 ${limit.max_total_count}건(매수+매도, 현재 ${limit.total_count}건)입니다.`
+              : "· 폭주 방지용 일일 총 주문 상한(건수 한도의 4배, 매수+매도)이 별도로 적용됩니다."}
+          </div>
+        ) : null}
       </div>
-      <div style={{ gridColumn: "1 / -1", color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>
-        1호 매수는 회차 금액의 2배를 사용합니다.{" "}
-        {limit?.max_total_count != null
-          ? `· 폭주 방지용 일일 총 주문 상한은 ${limit.max_total_count}건(매수+매도, 현재 ${limit.total_count}건)입니다.`
-          : "· 폭주 방지용 일일 총 주문 상한(건수 한도의 4배, 매수+매도)이 별도로 적용됩니다."}
-      </div>
+      <button
+        type="button"
+        className="btn btn-sm btn-ghost-secondary"
+        aria-label={expanded ? "계좌 요약 접기" : "계좌 요약 펼치기"}
+        aria-controls={metricsId}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+        {expanded ? "접기" : "펼치기"}
+      </button>
     </div>
   );
 }

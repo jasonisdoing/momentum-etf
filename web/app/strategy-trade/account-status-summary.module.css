@@ -1,0 +1,82 @@
+.summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 4px 6px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.summary > button {
+  flex: none;
+}
+
+.metrics {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.collapsed,
+.expanded {
+  display: grid;
+  width: max-content;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.collapsed {
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  column-gap: 18px;
+}
+
+.collapsed .metric {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-block: 4px;
+}
+
+.expanded {
+  width: fit-content;
+  grid-template-columns: max-content minmax(0, max-content);
+  white-space: normal;
+}
+
+.expanded .metric {
+  display: contents;
+}
+
+.expanded .metric > * {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--tblr-border-color);
+}
+
+.expanded .metric > :first-child {
+  padding-inline-start: 0;
+}
+
+.expanded .metric > :last-child {
+  padding-inline-end: 0;
+}
+
+.metric dt,
+.note {
+  color: var(--text-muted);
+}
+
+.metric dt {
+  font-weight: 600;
+}
+
+.metric dd {
+  margin: 0;
+}
+
+.limitReached {
+  color: var(--up-color, #d64545);
+}
+
+.note {
+  margin-top: 6px;
+}
