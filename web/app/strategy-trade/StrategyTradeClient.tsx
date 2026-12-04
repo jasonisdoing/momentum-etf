@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ColDef, GridApi, GridOptions, RowClassParams, RowDragEndEvent } from "ag-grid-community";
 
 import {
@@ -281,8 +281,6 @@ function AccountStatusSummary({
   tradeValuationKrw: number | undefined;
   summary: AccountSummary | null;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const metricsId = useId();
   const cashKrw = summary?.cash_balance_krw;
   const totalKrw = summary?.total_assets_krw;
   const ratioPct = cashKrw != null && totalKrw != null && totalKrw > 0 ? (cashKrw / totalKrw) * 100 : null;
@@ -290,10 +288,13 @@ function AccountStatusSummary({
   const won = (value: number | null | undefined) => (value == null ? "-" : formatCurrencyPrice(value, "KRW"));
   const signed = (value: number | undefined) =>
     value == null ? "-" : <span style={{ color: signColor(value) }}>{formatSignedAmount(value, "KRW")}</span>;
-  const primaryMetrics = [
+  const totalCountNote = limit?.max_total_count != null
+    ? `폭주 방지용 일일 총 주문 상한은 ${limit.max_total_count}건(매수+매도, 현재 ${limit.total_count}건)입니다.`
+    : "폭주 방지용 일일 총 주문 상한(건수 한도의 4배, 매수+매도)이 별도로 적용됩니다.";
+  const metrics = [
     {
       label: "오늘 주문 한도",
-      title: "계좌의 하루 순매수 건수 한도(매수 − 매도)",
+      title: `계좌의 하루 순매수 건수 한도(매수 − 매도). 1호 매수는 회차 금액의 2배를 사용합니다. ${totalCountNote}`,
       value: limit ? (
         <>
           <span className={full(limit.used_count, limit.max_count)}>
@@ -327,8 +328,6 @@ function AccountStatusSummary({
       title: "최근 30일 안에서 사고판 사고팔기 전략의 원화 기준 실현손익 합계",
       value: <b>{signed(realizedRecentKrw)}</b>,
     },
-  ];
-  const detailMetrics = [
     {
       label: "최근 30일 합계손익",
       title: "30일 전 자산 스냅샷 대비 최근 30일 계좌 전체 순손익 (실현 + 평가변동 + 입출금 보정)",
@@ -354,38 +353,16 @@ function AccountStatusSummary({
       ),
     },
   ];
+  // 9개 항목을 접지 않고 2줄(위 5개·아래 4개)로 열을 맞춰 모두 보여 준다.
   return (
-    <div className={summaryStyles.summary}>
-      <div id={metricsId} className={summaryStyles.metrics}>
-        <dl className={expanded ? summaryStyles.expanded : summaryStyles.collapsed}>
-          {(expanded ? [...primaryMetrics, ...detailMetrics] : primaryMetrics).map(({ label, title, value }) => (
-            <div className={summaryStyles.metric} key={label}>
-              <dt title={title}>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        {expanded ? (
-          <div className={summaryStyles.note}>
-            1호 매수는 회차 금액의 2배를 사용합니다.{" "}
-            {limit?.max_total_count != null
-              ? `· 폭주 방지용 일일 총 주문 상한은 ${limit.max_total_count}건(매수+매도, 현재 ${limit.total_count}건)입니다.`
-              : "· 폭주 방지용 일일 총 주문 상한(건수 한도의 4배, 매수+매도)이 별도로 적용됩니다."}
-          </div>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        className="btn btn-sm btn-ghost-secondary"
-        aria-label={expanded ? "계좌 요약 접기" : "계좌 요약 펼치기"}
-        aria-controls={metricsId}
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-        {expanded ? "접기" : "펼치기"}
-      </button>
-    </div>
+    <dl className={summaryStyles.summary}>
+      {metrics.map(({ label, title, value }) => (
+        <div className={summaryStyles.metric} key={label}>
+          <dt title={title}>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
