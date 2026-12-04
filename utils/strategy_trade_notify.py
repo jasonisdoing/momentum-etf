@@ -357,21 +357,17 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
     return triggers
 
 
-def _amount_limit_failure_resolved(reason: str, limit: dict[str, Any] | None, bucket: str) -> bool:
+def _amount_limit_failure_resolved(reason: str, limit: dict[str, Any] | None) -> bool:
     """저장된 주문 금액이 현재 남은 순매수 한도에 들어오는지 확인한다."""
-    if not limit or not limit["enabled"]:
-        return False
-    amount_limit = limit["amounts"][bucket]
-    if amount_limit["max_amount"] is None:
+    if not limit or not limit["enabled"] or limit["max_amount"] is None:
         return False
     match = re.fullmatch(
-        r"오늘 (?:롱 |숏 )?주문 금액 한도\([\d,]+원\)를 넘습니다 — 순매수 이미 -?[\d,]+원, 이번 ([\d,]+)원입니다\.",
-        reason,
+        r"오늘 주문 금액 한도\([\d,]+원\)를 넘습니다 — 순매수 이미 -?[\d,]+원, 이번 ([\d,]+)원입니다\.", reason
     )
     if not match:
         return False
     amount = int(match[1].replace(",", ""))
-    return amount_limit["used_amount"] + amount <= amount_limit["max_amount"]
+    return limit["used_amount"] + amount <= limit["max_amount"]
 
 
 def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
@@ -452,7 +448,7 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
                 and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))
                 is not None
-                and not _amount_limit_failure_resolved(failure["reason"], limit, strategy_view["limit_bucket"])
+                and not _amount_limit_failure_resolved(failure["reason"], limit)
             ]
     return view
 
@@ -1179,7 +1175,7 @@ def amount_limit_confirmation(reference: str, terms: dict[str, Any]) -> dict[str
     if not secret:
         raise RuntimeError("FASTAPI_INTERNAL_TOKEN 환경변수가 필요합니다.")
     day = datetime.now(KST).date().isoformat()
-    fields = ("bucket", *AMOUNT_CONFIRMATION_NUMBERS)
+    fields = AMOUNT_CONFIRMATION_NUMBERS
     values = {key: terms[key] for key in fields}
     payload = json.dumps([reference, day, values], sort_keys=True).encode()
     return {**values, "day": day, "signature": hmac.digest(secret.encode(), payload, "sha256").hex()}
@@ -1190,16 +1186,14 @@ def _manual_amount_limit_preview(strategy: dict[str, Any], preview: dict[str, An
 
     if preview["side"] != "buy":
         return None
-    terms = buy_amount_limit_preview(
-        preview["account_id"], preview["price"] * preview["quantity"], strategy["country"], strategy["limit_bucket"]
-    )
+    terms = buy_amount_limit_preview(preview["account_id"], preview["price"] * preview["quantity"], strategy["country"])
     return amount_limit_confirmation(preview["token"], terms) if terms else None
 
 
 def confirmed_amount_limit(reference: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     from hmac import compare_digest
 
-    from utils.strategy_trade_orders import AMOUNT_CONFIRMATION_NUMBERS, AMOUNT_LIMIT_LABELS
+    from utils.strategy_trade_orders import AMOUNT_CONFIRMATION_NUMBERS
 
     if payload.get("confirm_amount_override") is not True:
         return None
@@ -1207,8 +1201,6 @@ def confirmed_amount_limit(reference: str, payload: dict[str, Any]) -> dict[str,
     error = "주문 한도 초과 확인이 만료되었거나 변경됐습니다. 다시 확인하세요."
     if (
         not isinstance(approval, dict)
-        or not isinstance(approval.get("bucket"), str)
-        or approval["bucket"] not in AMOUNT_LIMIT_LABELS
         or any(type(approval.get(key)) is not int for key in AMOUNT_CONFIRMATION_NUMBERS)
         or not isinstance(approval.get("signature"), str)
         or not approval["signature"].isascii()

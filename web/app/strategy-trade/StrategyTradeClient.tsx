@@ -256,7 +256,8 @@ type View = {
     used_count: number;
     total_count: number;
     max_total_count: number | null;
-    amounts: Record<"long" | "short", { max_amount: number | null; used_amount: number }>;
+    max_amount: number | null;
+    used_amount: number;
   } | null;
   /** 계좌 국가의 판정 구간 — 다음(진행 중이면 지금) 구간 시작 시각(한국시간)과 구간 안인지. 계좌가 없으면 null. */
   judge: { time: string; open: boolean } | null;
@@ -289,15 +290,6 @@ function AccountStatusSummary({
   const won = (value: number | null | undefined) => (value == null ? "-" : formatCurrencyPrice(value, "KRW"));
   const signed = (value: number | undefined) =>
     value == null ? "-" : <span style={{ color: signColor(value) }}>{formatSignedAmount(value, "KRW")}</span>;
-  const moneyLimit = (bucket: "long" | "short") => {
-    if (!limit) return "-";
-    const { used_amount, max_amount } = limit.amounts[bucket];
-    return (
-      <span className={full(used_amount, max_amount)}>
-        <b>{won(used_amount)}</b> / {max_amount == null ? "미설정" : won(max_amount)}
-      </span>
-    );
-  };
   const primaryMetrics = [
     {
       label: "오늘 주문 한도",
@@ -311,8 +303,15 @@ function AccountStatusSummary({
         </>
       ) : "-",
     },
-    { label: "롱 한도 금액", title: "일반 종목의 하루 순매수 금액(사용액 / 한도)", value: moneyLimit("long") },
-    { label: "숏 한도 금액", title: "인버스 종목의 하루 순매수 금액(사용액 / 한도)", value: moneyLimit("short") },
+    {
+      label: "한도 금액",
+      title: "계좌의 하루 순매수 금액(사용액 / 한도) — 일반·인버스 종목 합산",
+      value: limit ? (
+        <span className={full(limit.used_amount, limit.max_amount)}>
+          <b>{won(limit.used_amount)}</b> / {limit.max_amount == null ? "미설정" : won(limit.max_amount)}
+        </span>
+      ) : "-",
+    },
     {
       label: "오늘 실현손익",
       title: "오늘 매도 체결된 사고팔기 전략의 원화 기준 실현손익 합계",

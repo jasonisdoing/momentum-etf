@@ -6,8 +6,6 @@ from datetime import datetime, time, timedelta
 from math import isfinite
 from typing import Any
 
-from config import INVERSE_NAME_RE
-
 # 전략 정의(풀·종목·계좌·파라미터)는 DB(`system_config.strategy_trade_settings.strategies`)가 단일 소스다 —
 # 전략의 종목풀은 가격 출처이며, 대상은 계좌 국가(`TRADE_COUNTRIES`)의 개별주·ETF다.
 
@@ -17,11 +15,6 @@ TRADE_COUNTRIES: tuple[str, ...] = ("kor", "us")
 
 #: 국가별 거래 통화 — 매수에 쓰는 예수금의 통화다.
 TRADE_CURRENCIES = {"kor": "KRW", "us": "USD"}
-
-
-def trade_limit_bucket(name: str) -> str:
-    """종목 원본 이름의 인버스 표기와 화면의 레버리지 분류 규칙을 공유한다."""
-    return "short" if INVERSE_NAME_RE.search(name) else "long"
 
 
 def is_eligible_pool(pool_config: dict[str, Any], countries: tuple[str, ...]) -> bool:

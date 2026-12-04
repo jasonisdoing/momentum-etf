@@ -138,7 +138,6 @@ class ManualOrdersTest(TestCase):
             "pool": "test",
             "ticker": "ETF",
             "label": "종목",
-            "limit_bucket": "long",
             "country": "kor",
             "instrument_kind": "etf",
             "config": {"trigger_pct": 8, "mode": "manual"},
@@ -330,14 +329,13 @@ class ManualOrdersTest(TestCase):
             patch.object(trade_service, "_load_ticker_status", return_value={"close": 5_500, "name": "종목"}),
             patch.object(trade_service, "_judge_open", return_value=(True, now)),
         ):
-            for mode, name, short_buy_configured, rebuy in (
-                ("auto", "종목", False, True),
-                ("sell_auto", "종목", False, False),
-                ("sell_manual", "종목", False, False),
-                ("auto", "KODEX 인버스", False, False),
-                ("auto", "KODEX 인버스", True, True),
+            for mode, name, rebuy in (
+                ("auto", "종목", True),
+                ("sell_auto", "종목", False),
+                ("sell_manual", "종목", False),
+                ("auto", "KODEX 인버스", True),
             ):
-                with self.subTest(mode=mode, name=name, short_buy_configured=short_buy_configured):
+                with self.subTest(mode=mode, name=name):
                     view = trade_service._build_strategy_view(
                         "s1",
                         {**setting, "mode": mode, "name": name},
@@ -346,7 +344,6 @@ class ManualOrdersTest(TestCase):
                         10_000_000,
                         kind="etf",
                         country="kor",
-                        short_buy_configured=short_buy_configured,
                     )
                     triggers = notify.collect_triggers({**view, "account_id": "a1"})
                     self.assertEqual([(t["action"], t["rebuy"]) for t in triggers], [("sell", rebuy)])
@@ -628,7 +625,6 @@ class ManualOrdersTest(TestCase):
             "ticker": "ETF",
             "quantity": 1,
             "strategy_label": "종목",
-            "limit_bucket": "long",
             "venue": "KRX",
         }
 
@@ -685,7 +681,6 @@ class ManualOrdersTest(TestCase):
                     "account_id": "a1",
                     "strategy_id": "s1",
                     "side": "sell",
-                    "limit_bucket": "long",
                     "price": 300,
                     "quantity": 1,
                     "status": "filled",
@@ -721,13 +716,13 @@ class ManualOrdersTest(TestCase):
             patch.object(orders, "krw_rate", return_value=1),
         ):
             usage = orders.order_limit_usage("a1")
-            self.assertEqual(usage["amounts"]["long"]["used_amount"], -300)
+            self.assertEqual(usage["used_amount"], -300)
             self.assertEqual(usage["used_count"], -1)
             self.assertEqual(usage["total_count"], 1)
             self.assertEqual(usage["max_total_count"], 20)
-            orders._require_order_allowed("a1", "live", 1300, 1, 1, bucket="long")
+            orders._require_order_allowed("a1", "live", 1300, 1, 1)
             with self.assertRaisesRegex(Exception, "주문 금액 한도"):
-                orders._require_order_allowed("a1", "live", 1301, 1, 1, bucket="long")
+                orders._require_order_allowed("a1", "live", 1301, 1, 1)
 
             # 순매수 건수 한도(5건)에 닿으면 매수는 막히고 매도(-1)는 허용된다.
             now_iso = orders._now().isoformat()
@@ -736,7 +731,6 @@ class ManualOrdersTest(TestCase):
                     "_id": f"b{i}",
                     "account_id": "a1",
                     "side": "buy",
-                    "limit_bucket": "long",
                     "price": 10,
                     "quantity": 1,
                     "status": "filled",
@@ -746,8 +740,8 @@ class ManualOrdersTest(TestCase):
             )
             self.assertEqual(orders.order_limit_usage("a1")["used_count"], 5)
             with self.assertRaisesRegex(Exception, "순매수 건수 한도"):
-                orders._require_order_allowed("a1", "live", 10, 1, 1, bucket="long")
-            orders._require_order_allowed("a1", "live", -10, -1, 1, bucket="long")
+                orders._require_order_allowed("a1", "live", 10, 1, 1)
+            orders._require_order_allowed("a1", "live", -10, -1, 1)
 
             # 매수+매도 총 건수가 일일 총 주문 상한(max_count × 4 = 20)에 닿으면 순매수가 0이어도 막힌다.
             self.orders.docs.clear()
@@ -757,7 +751,6 @@ class ManualOrdersTest(TestCase):
                         "_id": f"pair-b{i}",
                         "account_id": "a1",
                         "side": "buy",
-                        "limit_bucket": "long",
                         "price": 10,
                         "quantity": 1,
                         "status": "filled",
@@ -769,7 +762,6 @@ class ManualOrdersTest(TestCase):
                         "_id": f"pair-s{i}",
                         "account_id": "a1",
                         "side": "sell",
-                        "limit_bucket": "long",
                         "price": 10,
                         "quantity": 1,
                         "status": "filled",
@@ -779,15 +771,14 @@ class ManualOrdersTest(TestCase):
             self.assertEqual(orders.order_limit_usage("a1")["used_count"], 0)
             self.assertEqual(orders.order_limit_usage("a1")["total_count"], 20)
             with self.assertRaisesRegex(Exception, "총 주문 건수 상한"):
-                orders._require_order_allowed("a1", "live", -10, -1, 1, bucket="long")
+                orders._require_order_allowed("a1", "live", -10, -1, 1)
 
-    def test_long_and_inverse_amounts_are_separate_with_shared_count(self):
+    def test_long_and_inverse_share_one_amount_limit(self):
         settings = {
             "account_id": "a1",
             "api_order_enabled": True,
             "api_order_max_count": 5,
-            "api_order_max_amount": 1000,
-            "api_order_max_short_amount": 300,
+            "api_order_max_amount": 1500,
         }
         used = [
             {"strategy_label": "KODEX 200", "price": 1000, "quantity": 1, "side": "buy"},
@@ -803,39 +794,19 @@ class ManualOrdersTest(TestCase):
         ):
             usage = orders.order_limit_usage("a1")
             self.assertEqual(usage["used_count"], 1)
-            self.assertEqual(usage["amounts"]["long"]["used_amount"], 1000)
-            self.assertEqual(usage["amounts"]["short"]["used_amount"], 200)
-            orders._require_order_allowed("a1", "live", 100, 1, 1, bucket="short")
-            with self.assertRaisesRegex(orders.OrderAmountLimitError, "숏 주문 금액 한도") as excess:
-                orders._require_order_allowed("a1", "live", 101, 1, 1, bucket="short")
-            with self.assertRaisesRegex(orders.OrderAmountLimitError, "롱 주문 금액 한도"):
-                orders._require_order_allowed("a1", "live", 1, 1, 1, bucket="long")
+            # 일반·인버스 종목의 순매수를 합쳐 한 한도로 센다.
+            self.assertEqual(usage["used_amount"], 1200)
+            orders._require_order_allowed("a1", "live", 300, 1, 1)
+            with self.assertRaisesRegex(orders.OrderAmountLimitError, "주문 금액 한도") as excess:
+                orders._require_order_allowed("a1", "live", 301, 1, 1)
             approval = {**excess.exception.terms, "day": orders._now().date().isoformat()}
-            with self.assertRaises(orders.OrderAmountLimitError):
-                orders._require_order_allowed(
-                    "a1", "live", 101, 1, 1, bucket="short", amount_approval={**approval, "bucket": "long"}
-                )
-            orders._require_order_allowed("a1", "live", 101, 1, 1, bucket="short", amount_approval=approval)
-            settings["api_order_max_short_amount"] = None
-            with self.assertRaisesRegex(orders.BrokerApiError, "숏 한도가 설정돼 있지"):
-                orders._require_order_allowed("a1", "live", 1, 1, 1, bucket="short")
-            with self.assertRaisesRegex(orders.BrokerApiError, "숏 한도가 설정돼 있지"):
-                orders._require_order_allowed("a1", "live", -1, 0, 2, bucket="short")
-            orders._require_order_allowed("a1", "live", -1, -1, 1, bucket="short")
-
-    def test_us_inverse_uses_original_name_and_excludes_short_term_bonds(self):
-        used = [
-            {"strategy_id": "inverse", "strategy_label": "SH", "country": "us"},
-            {"strategy_id": "bond", "strategy_label": "BSV", "country": "us"},
-        ]
-        settings = {
-            "strategies": {
-                "inverse": {"name": "ProShares Short S&P500"},
-                "bond": {"name": "Vanguard Short-Term Bond ETF"},
-            }
-        }
-        with patch.object(orders, "load_settings", return_value=settings):
-            self.assertEqual(orders._orders_by_amount_bucket(used), {"short": [used[0]], "long": [used[1]]})
+            orders._require_order_allowed("a1", "live", 301, 1, 1, amount_approval=approval)
+            settings["api_order_max_amount"] = None
+            with self.assertRaisesRegex(orders.BrokerApiError, "금액 한도가 설정돼 있지"):
+                orders._require_order_allowed("a1", "live", 1, 1, 1)
+            with self.assertRaisesRegex(orders.BrokerApiError, "금액 한도가 설정돼 있지"):
+                orders._require_order_allowed("a1", "live", -1, 0, 2)
+            orders._require_order_allowed("a1", "live", -1, -1, 1)
 
     def test_live_reservation_renews_and_is_not_stolen_after_created_at_is_old(self):
         from datetime import UTC, timedelta
@@ -1085,7 +1056,6 @@ class ManualOrdersTest(TestCase):
 
     def test_manual_amount_override_requires_explicit_and_untampered_confirmation(self):
         terms = {
-            "bucket": "long",
             "limit_krw": 3_000_000,
             "used_krw": 6_360_565,
             "amount_krw": 999_810,
@@ -1112,7 +1082,7 @@ class ManualOrdersTest(TestCase):
             self.sender.assert_called_once()
 
     def test_late_amount_limit_returns_new_confirmation(self):
-        terms = {"bucket": "long", "limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
+        terms = {"limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
         with (
             patch.dict("os.environ", {"FASTAPI_INTERNAL_TOKEN": "test-confirmation-key"}),
             patch.object(slack, "send_signal_order_messages", side_effect=orders.OrderAmountLimitError(terms)),
@@ -1127,9 +1097,8 @@ class ManualOrdersTest(TestCase):
             "api_order_max_amount": 300,
             "api_order_max_count": 5,
         }
-        used = [{"price": 250, "quantity": 1, "side": "buy", "limit_bucket": "long"}]
+        used = [{"price": 250, "quantity": 1, "side": "buy"}]
         approval = {
-            "bucket": "long",
             "limit_krw": 300,
             "amount_krw": 100,
             "projected_krw": 350,
@@ -1140,26 +1109,25 @@ class ManualOrdersTest(TestCase):
             patch.object(orders, "_today_api_orders", return_value=used),
         ):
             with self.assertRaises(orders.OrderAmountLimitError):
-                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, bucket="long")
-            actual = orders._check_order_allowed("a1", "live", 100, 1, 1, 1, bucket="long", amount_approval=approval)
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1)
+            actual = orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
             self.assertEqual(actual["projected_krw"], 350)
             with self.assertRaises(orders.OrderAmountLimitError):
-                orders._check_order_allowed("a1", "live", 101, 1, 1, 1, bucket="long", amount_approval=approval)
+                orders._check_order_allowed("a1", "live", 101, 1, 1, 1, amount_approval=approval)
             with self.assertRaises(orders.OrderAmountLimitError):
                 orders._check_order_allowed(
-                    "a1", "live", 100, 1, 1, 1, bucket="long", amount_approval={**approval, "day": "2000-01-01"}
+                    "a1", "live", 100, 1, 1, 1, amount_approval={**approval, "day": "2000-01-01"}
                 )
             settings["api_order_max_count"] = 1
             with self.assertRaisesRegex(orders.BrokerApiError, "순매수 건수 한도"):
-                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, bucket="long", amount_approval=approval)
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
             used.extend(used * 3)
             with self.assertRaisesRegex(orders.BrokerApiError, "총 주문 건수 상한"):
-                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, bucket="long", amount_approval=approval)
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
 
     def test_confirmed_override_is_recorded_and_second_order_rechecks_current_usage(self):
         settings = {"account_id": "a1", "api_order_enabled": True, "api_order_max_amount": 90, "api_order_max_count": 5}
         approval = {
-            "bucket": "long",
             "limit_krw": 90,
             "amount_krw": 110,
             "projected_krw": 110,
@@ -1172,7 +1140,6 @@ class ManualOrdersTest(TestCase):
             "quantity": 1,
             "strategy_id": "s1",
             "strategy_label": "종목",
-            "limit_bucket": "long",
             "venue": "KRX",
             "country": "kor",
             "instrument_kind": "etf",
@@ -1187,7 +1154,7 @@ class ManualOrdersTest(TestCase):
         ):
             order = orders.submit_order_record(base, "buy", 100, amount_approval=approval)
             self.assertEqual(order["amount_limit_override"]["max_price"], 110)
-            self.assertEqual(orders.order_limit_usage("a1")["amounts"]["long"]["used_amount"], 100)
+            self.assertEqual(orders.order_limit_usage("a1")["used_amount"], 100)
             with self.assertRaises(orders.OrderAmountLimitError):
                 orders.submit_order_record({**base, "ticker": "ETF2"}, "buy", 100, amount_approval=approval)
             with self.assertRaisesRegex(orders.BrokerApiError, "정정"):
@@ -1197,7 +1164,6 @@ class ManualOrdersTest(TestCase):
     def test_automatic_order_does_not_use_manual_amount_approval(self):
         settings = {"account_id": "a1", "api_order_enabled": True, "api_order_max_amount": 90, "api_order_max_count": 5}
         approval = {
-            "bucket": "long",
             "limit_krw": 90,
             "amount_krw": 100,
             "projected_krw": 100,
@@ -1207,7 +1173,7 @@ class ManualOrdersTest(TestCase):
             patch.object(orders, "account_env", return_value="live"),
             patch.object(orders, "load_account_docs", return_value=[settings]),
             patch.object(orders, "account_country", return_value="kor"),
-            patch.object(orders, "resolve_order", return_value={"price": 100, "quantity": 1, "limit_bucket": "long"}),
+            patch.object(orders, "resolve_order", return_value={"price": 100, "quantity": 1}),
             patch.object(orders, "submit_order_record") as submit,
         ):
             with self.assertRaises(orders.OrderAmountLimitError):
@@ -1215,9 +1181,9 @@ class ManualOrdersTest(TestCase):
             submit.assert_not_called()
 
     def test_slack_amount_override_is_only_offered_for_confirmed_single_buy(self):
-        terms = {"bucket": "long", "limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
+        terms = {"limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
         request = {"account_id": "a1", "side": "buy", "env": "live", "label": "종목", "ticker": "ETF", "round": 1}
-        order = {"quantity": 1, "price": 100, "country": "kor", "limit_bucket": "long"}
+        order = {"quantity": 1, "price": 100, "country": "kor"}
         with (
             patch.object(slack, "account_env", return_value="live"),
             patch.object(slack, "_resolve_request", return_value=order),
@@ -1657,7 +1623,6 @@ class ManualOrdersTest(TestCase):
             1,
             {
                 "strategy_label": "종목",
-                "limit_bucket": "long",
                 "ticker": "ETF",
                 "quantity": 10,
                 "venue": "KRX",
@@ -1782,7 +1747,7 @@ class ManualOrdersTest(TestCase):
         ):
             clock.now.return_value = now
             return trade_service._build_strategy_view(
-                "s1", setting, {"ETF": 110}, state, 10000000, kind="etf", country="kor", short_buy_configured=False
+                "s1", setting, {"ETF": 110}, state, 10000000, kind="etf", country="kor"
             )
 
     def test_signals_only_in_unused_judge_windows(self):
@@ -1931,7 +1896,8 @@ class ManualOrdersTest(TestCase):
                     "order_limit_usage",
                     return_value={
                         "enabled": True,
-                        "amounts": {"long": {"max_amount": max_amount, "used_amount": 5_362_645}},
+                        "max_amount": max_amount,
+                        "used_amount": 5_362_645,
                     },
                 ),
             ):
@@ -2440,9 +2406,7 @@ class MeritzOrderTransportTest(TestCase):
         self.assertIn("outcome=failed", self.diagnostics())
 
     def test_recovered_precheck_submits_exactly_once(self):
-        self.response.json.return_value.update(
-            {"price": 100, "quantity": 4, "signal_price": 120, "limit_bucket": "long"}
-        )
+        self.response.json.return_value.update({"price": 100, "quantity": 4, "signal_price": 120})
         self.mocks["get"].side_effect = [requests.ReadTimeout(), self.response]
         with (
             patch.object(orders, "account_env", return_value="live"),

@@ -37,7 +37,6 @@ from utils.strategy_trade_ledger import refresh_ledgers
 from utils.strategy_trade_market import format_money
 from utils.strategy_trade_orders import (
     ACTIVE_STATUSES,
-    AMOUNT_LIMIT_LABELS,
     FINISHED_STATUSES,
     MESSAGE_DONE,
     MESSAGE_FAILED,
@@ -498,7 +497,7 @@ def _order_view(request: dict[str, Any], order: dict[str, Any], target: dict[str
     submit = f"{side} 주문"
     if terms := target.get("amount_approval"):
         body += (
-            f"\n\n*오늘 {AMOUNT_LIMIT_LABELS[terms['bucket']]} 한도 초과*"
+            "\n\n*오늘 주문 금액 한도 초과*"
             f"\n한도 {terms['limit_krw']:,}원 · 이번 주문 {terms['amount_krw']:,}원"
             f"\n주문 후 순매수 {terms['projected_krw']:,}원"
             "\n확인하면 이 주문 한 건에 한해 금액 한도를 초과해 접수합니다."
@@ -661,7 +660,7 @@ def fill_confirm_modal(job: dict[str, Any]) -> None:
             order = _resolve_request(request, target["thread_ts"], fresh=True)
         if is_manual_amount_limit_buy(request):
             terms = buy_amount_limit_preview(
-                request["account_id"], order["price"] * order["quantity"], order["country"], order["limit_bucket"]
+                request["account_id"], order["price"] * order["quantity"], order["country"]
             )
             if terms:
                 target = {

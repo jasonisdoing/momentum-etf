@@ -19,7 +19,6 @@ with (Path(__file__).resolve().parent / "web" / "lib" / "leverage_name.json").op
 ) as leverage_name_file:
     _LEVERAGE_RULES = json.load(leverage_name_file)
 LEVERAGE_NAME_RE = re.compile("|".join(_LEVERAGE_RULES[key] for key in ("triple", "double", "inverse")), re.IGNORECASE)
-INVERSE_NAME_RE = re.compile(_LEVERAGE_RULES["inverse"], re.IGNORECASE)
 # 이름으로는 알 수 없는 2배 종목 티커.
 LEVERAGE_TICKERS = frozenset(_LEVERAGE_RULES["double_tickers"])
 

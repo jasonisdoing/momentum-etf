@@ -74,7 +74,6 @@ EDITABLE_KEYS: tuple[str, ...] = (
     "api_order_enabled",
     "api_order_max_count",
     "api_order_max_amount",
-    "api_order_max_short_amount",
 )
 
 # 합성 슬롯 — 최소 하나(전략 하나만 계좌에서 굴리는 용도도 허용, 2026-09), 최대 넷.
@@ -542,7 +541,7 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
             cleaned[key] = str(raw or "").strip()
         elif key == "api_order_enabled":
             cleaned[key] = bool(raw)
-        elif key in {"api_order_max_count", "api_order_max_amount", "api_order_max_short_amount"}:
+        elif key in {"api_order_max_count", "api_order_max_amount"}:
             cleaned[key] = _validate_order_limit(account_id, key, raw)
         elif key == "ma_alarm_enabled":
             cleaned[key] = bool(raw)
@@ -576,7 +575,7 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
         merged.get("api_order_max_count") and merged.get("api_order_max_amount")
     ):
         raise AccountSettingsStoreError(
-            f"'{account_id}' 의 API 주문을 켜려면 거래수 한도와 롱 한도를 먼저 입력해야 합니다."
+            f"'{account_id}' 의 API 주문을 켜려면 거래수 한도와 금액 한도를 먼저 입력해야 합니다."
         )
     if merged.get("trade_enabled"):
         _require_trade_capable(account_id, merged)

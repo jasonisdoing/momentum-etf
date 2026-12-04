@@ -136,9 +136,7 @@ def get_trade_signal_action(
             allow_unregistered_withdraw=False,
         )
         if order and request and is_manual_amount_limit_buy(request):
-            terms = buy_amount_limit_preview(
-                account_id, order["price"] * order["quantity"], order["country"], order["limit_bucket"]
-            )
+            terms = buy_amount_limit_preview(account_id, order["price"] * order["quantity"], order["country"])
             if terms:
                 state["amount_limit"] = amount_limit_confirmation(_signal_amount_reference(resolved_ts, request), terms)
         return state

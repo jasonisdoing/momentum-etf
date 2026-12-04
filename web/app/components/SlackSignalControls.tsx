@@ -69,7 +69,6 @@ export type SlackSignalActionTarget = {
 };
 
 export type OrderAmountLimit = {
-  bucket: "long" | "short";
   limit_krw: number;
   amount_krw: number;
   projected_krw: number;
@@ -78,7 +77,7 @@ export type OrderAmountLimit = {
 export function OrderAmountLimitNotice({ limit }: { limit: OrderAmountLimit }) {
   return (
     <div className="alert alert-warning" role="alert">
-      <strong>오늘 {limit.bucket === "short" ? "숏" : "롱"} 한도 초과</strong>
+      <strong>오늘 주문 금액 한도 초과</strong>
       <div>한도 {formatCurrencyPrice(limit.limit_krw, "KRW")} · 이번 주문 {formatCurrencyPrice(limit.amount_krw, "KRW")}</div>
       <div>주문 후 예상 순매수 <strong>{formatCurrencyPrice(limit.projected_krw, "KRW")}</strong></div>
       <div>확인하면 이 주문 한 건에 한해 금액 한도를 초과해 접수합니다.</div>
