@@ -5800,27 +5800,61 @@ a {
   font-weight: 700;
 }
 
+.strategyTradeSessionTradesCell .ag-cell-wrapper,
 .strategyTradeSessionTradesCell .ag-cell-value {
   width: 100%;
   min-width: 0;
 }
 
+.strategyTradeSessionTradesCell .ag-cell-value {
+  container: session-trades / inline-size;
+}
+
 .strategyTradeSessionTrades {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 2px;
-  max-width: 134px;
-  margin-inline-start: auto;
+  display: grid;
+  grid-template-columns: 32px;
+  justify-content: start;
+  row-gap: 2px;
   padding-block: 3px;
 }
 
 .strategyTradeSessionTrade {
+  position: relative;
   width: 32px;
   border-radius: 3px;
   background: color-mix(in srgb, currentColor 12%, transparent);
   line-height: 18px;
   text-align: center;
+}
+
+.strategyTradeSessionArrow {
+  display: none;
+  position: absolute;
+  inset-inline-start: 100%;
+  width: 12px;
+  color: var(--text-muted);
+  font-weight: 400;
+  text-align: center;
+}
+
+@container session-trades (88px <= width < 132px) {
+  .strategyTradeSessionTrades {
+    grid-template-columns: repeat(2, 44px);
+  }
+
+  .strategyTradeSessionTrade:not(:nth-child(2n), :last-child) .strategyTradeSessionArrow {
+    display: inline;
+  }
+}
+
+@container session-trades (width >= 132px) {
+  .strategyTradeSessionTrades {
+    grid-template-columns: repeat(3, 44px);
+  }
+
+  .strategyTradeSessionTrade:not(:nth-child(3n), :last-child) .strategyTradeSessionArrow {
+    display: inline;
+  }
 }
 
 .strategyTradeDetailedTable {

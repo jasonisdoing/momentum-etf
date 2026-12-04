@@ -953,6 +953,7 @@ function sessionTradeColumn(marketDate: string | null, currency: string): ColDef
   return {
     ...counts,
     autoHeight: true,
+    minWidth: 44,
     cellClass: ({ data }) => data?.todayTrades?.length ? "strategyTradeSessionTradesCell" : undefined,
     cellStyle: ({ data }) => data?.todayTrades?.length ? { paddingInline: "5px" } : null,
     cellRenderer: (params: { data?: TradeListRow }) => {
@@ -968,6 +969,7 @@ function sessionTradeColumn(marketDate: string | null, currency: string): ColDef
               title={`${FILL_LABELS[side]} · 체결가 ${formatPrice(price, currency)} · ${shares.toLocaleString()}주`}
             >
               {FILL_LABELS[side]}
+              <span aria-hidden="true" className="strategyTradeSessionArrow">→</span>
             </span>
           ))}
         </span>
