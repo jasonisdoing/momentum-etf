@@ -1036,8 +1036,8 @@ function tradeListLabel(key: string, name: string): TradeListRow {
 
 const tradeSettingColumns = [
   { field: "pct", headerName: "간격(%)", headerTooltip: "매매 간격 (%)", width: 74 },
-  { field: "rounds", headerName: "회차 수", width: 76 },
-  { field: "amount", headerName: "회차금액(만원)", width: 120 },
+  { field: "rounds", headerName: "회차 수", width: 71 },
+  { field: "amount", headerName: "금액(만원)", width: 96 },
 ] as const;
 
 function AccountSettingsCard({
@@ -1444,7 +1444,7 @@ function AccountSettingsCard({
                 </span>
               ),
             } satisfies ColDef<TradeListRow>,
-            { ...averageDailyMoveColumn<TradeListRow>(), width: 94 },
+            { ...averageDailyMoveColumn<TradeListRow>(), width: 84, minWidth: 84 },
           ]
           : []),
         // 회차금액 옆 읽기 전용 — 지금 현재가로 그 금액이 몇 주인지.
