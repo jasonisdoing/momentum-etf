@@ -50,8 +50,6 @@ type CoreView = {
     reserve_cash: number;
     spare_cash: number;
     sellable_core: number;
-    action: "accumulate" | "replenish" | null;
-    amount: number;
   } | null;
   core: Array<{
     ticker: string;
@@ -111,7 +109,6 @@ function SummaryItem({ label, value, title }: { label: string; value: string; ti
   );
 }
 
-const ACTION_WORDS = { accumulate: "코어 적립", replenish: "현금 보충" } as const;
 
 export function CoreTradeClient() {
   const toast = useToast();
@@ -382,7 +379,6 @@ export function CoreTradeClient() {
   const money = (value: number | null | undefined) => (value == null ? "-" : formatCurrencyPrice(value, currency));
   const corePctText =
     summary && summary.total_value > 0 ? ` (${((summary.core_value / summary.total_value) * 100).toFixed(1)}%)` : "";
-  const actionText = summary?.action ? `${ACTION_WORDS[summary.action]} ${money(summary.amount)}` : "없음";
 
   return (
     <PageFrame title="코어 사고팔기" fullWidth>
@@ -457,7 +453,6 @@ export function CoreTradeClient() {
                 <SummaryItem label="현금" value={money(summary?.cash)} title="계좌 통화 예수금" />
                 <SummaryItem label="예비 현금" value={money(summary?.reserve_cash)} title="적립할 때 현금으로 남겨 두는 금액(계좌 통화)" />
                 <SummaryItem label="보충 가능 코어" value={money(summary?.sellable_core)} title="코어 최소 비중까지 팔 수 있는 금액" />
-                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="적립 = 현금 − 예비 현금, 현금 보충 = 못 산 회차 금액 − 현금(최소 비중까지)" />
               </div>
             </div>
           </div>

@@ -180,8 +180,6 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             "reserve_cash": reserve_cash,
             "spare_cash": plan.spare_cash,
             "sellable_core": plan.sellable_core,
-            "action": plan.action,
-            "amount": plan.amount,
         },
         "action_groups": _action_groups(plan, core, names, trade["blocked_buys"], country),
         "core": [
@@ -226,6 +224,7 @@ def _action_groups(
 ) -> list[dict[str, Any]]:
     """오늘의 액션 — 합성 화면과 같은 모양(그룹·줄)으로 조립한다. 보충이면 코어 매도 뒤에 못 산 회차 매수가 이어진다."""
     from core.strategy.mix.actions import action_summary
+    from utils.formatters import format_price
     from utils.strategy_trade_config import TRADE_CURRENCIES
     from utils.strategy_trade_market import krw_rate
 
@@ -272,7 +271,13 @@ def _action_groups(
                     "quantity": int(buy["quantity"]),
                 }
             )
-    title = "현금 보충 — 코어를 판 뒤 사고팔기 회차를 산다" if plan.action == ACTION_REPLENISH else "코어 적립"
+    # 묶음 제목에 액션 종류와 금액(적립 = 현금 − 예비 현금, 보충 = 못 산 회차 금액 − 현금, 최소 비중까지)을 단다.
+    amount = format_price(plan.amount, currency)
+    title = (
+        f"현금 보충 {amount} — 코어를 판 뒤 사고팔기 회차를 산다"
+        if plan.action == ACTION_REPLENISH
+        else f"코어 적립 {amount} — 예비 현금을 넘는 현금으로 코어를 산다"
+    )
     return [{"key": "today", "title": title, "items": items, "section": "today"}]
 
 
