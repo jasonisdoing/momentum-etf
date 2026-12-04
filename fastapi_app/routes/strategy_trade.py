@@ -17,9 +17,9 @@ router = APIRouter(prefix="/internal/strategy-trade", tags=["strategy-trade"])
 
 def _screen_view(account_id: str | None) -> dict:
     """화면 데이터 — 운용 현황에 슬랙 신호 표시와 오늘 API 주문 한도·사용량(`order_limit`)을 붙인다."""
-    view = mark_sent_rounds(load_strategy_trade_view(account_id))
+    view = load_strategy_trade_view(account_id)
     view["order_limit"] = order_limit_usage(view["account_id"]) if view["account_id"] else None
-    return view
+    return mark_sent_rounds(view)
 
 
 @router.get("")

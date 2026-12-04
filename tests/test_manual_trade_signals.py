@@ -1572,6 +1572,29 @@ class ManualOrdersTest(TestCase):
         self.assertEqual(auto_first["quantity"], 200)
         self.assertEqual(second["quantity"], 100)
 
+    def test_screen_hides_amount_limit_failure_when_current_headroom_covers_order(self):
+        from fastapi_app.routes import strategy_trade
+
+        reason = "오늘 주문 금액 한도(5,000,000원)를 넘습니다 — 순매수 이미 4,887,835원, 이번 998,760원입니다."
+        self._record_failure("s1", 1, "buy", reason)
+        for max_amount, should_show in ((5_000_000, True), (6_361_405, False), (10_000_000, False)):
+            with (
+                self.subTest(max_amount=max_amount),
+                patch.object(
+                    strategy_trade,
+                    "load_strategy_trade_view",
+                    return_value={"account_id": "a1", "strategies": [deepcopy(self.strategy)]},
+                ),
+                patch.object(
+                    strategy_trade,
+                    "order_limit_usage",
+                    return_value={"enabled": True, "max_amount": max_amount, "used_amount": 5_362_645},
+                ),
+            ):
+                view = strategy_trade._screen_view("a1")
+                self.assertEqual(bool(view["strategies"][0]["rounds"][0]["order_failures"]), should_show)
+        self.assertEqual(self.failures["s1:1-buy"]["reason"], reason)
+
     def test_order_failure_withdraws_with_reason_records_screen_status_and_clears_on_success(self):
         from utils.strategy_trade_orders import OrderPrecheckError
 

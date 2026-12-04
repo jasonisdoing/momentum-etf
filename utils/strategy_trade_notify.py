@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from datetime import datetime
 from typing import Any
@@ -337,6 +338,19 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
     return triggers
 
 
+def _amount_limit_failure_resolved(reason: str, limit: dict[str, Any] | None) -> bool:
+    """저장된 주문 금액이 현재 남은 순매수 한도에 들어오는지 확인한다."""
+    if not limit or not limit["enabled"] or limit["max_amount"] is None:
+        return False
+    match = re.fullmatch(
+        r"오늘 주문 금액 한도\([\d,]+원\)를 넘습니다 — 순매수 이미 -?[\d,]+원, 이번 ([\d,]+)원입니다\.", reason
+    )
+    if not match:
+        return False
+    amount = int(match[1].replace(",", ""))
+    return limit["used_amount"] + amount <= limit["max_amount"]
+
+
 def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     """화면용 — 회차마다 활성 슬랙 신호의 방향·발송 기록 키·회수 가능 여부(`slack_signals`),
     아직 끝나지 않은 주문의 방향(`order_sides`), 체결 후 원장 반영 전 주문(`pending_sync_sides`)을 행에 적는다.
@@ -376,10 +390,12 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     }
     pending_sync_keys = filled_since_keys(ledger_at_by_strategy)
     today = datetime.now(KST).strftime("%Y-%m-%d")
+    limit = view.get("order_limit")
     failures = {
         failure_key: failure
         for failure_key, failure in _load_order_failures().items()
         if str(failure.get("at") or "").startswith(today)
+        and not _amount_limit_failure_resolved(failure["reason"], limit)
     }
     for strategy_view in view["strategies"]:
         if "error" in strategy_view:
