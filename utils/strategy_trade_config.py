@@ -125,10 +125,7 @@ def validate_strategy_trade_config(values: dict[str, Any]) -> dict[str, float | 
         raise ValueError(f"'회차 수' 는 {ROUNDS_MIN}~{ROUNDS_MAX} 사이여야 합니다.")
     cleaned["rounds"] = rounds
 
-    # 저장된 구형 auto_order(bool)도 호환 변환한다.
     raw_mode = values.get("mode")
-    if raw_mode is None and isinstance(values.get("auto_order"), bool):
-        raw_mode = TRADE_MODE_AUTO if values["auto_order"] else TRADE_MODE_MANUAL
     if not isinstance(raw_mode, str) or raw_mode not in _TRADE_MODE_RULES:
         labels = "·".join(trade_mode_label(mode) for mode in _TRADE_MODE_RULES)
         raise ValueError(f"'활성화'는 {labels} 중 하나여야 합니다.")

@@ -2222,7 +2222,7 @@ class TradeLedgerRecoveryTest(TestCase):
             clear.assert_called_once_with({"s1"})
 
     def test_amount_and_nonreducing_settings_save_without_unblocking_orders(self):
-        for changes in ({"round_size": 50}, {"trigger_pct": 8}, {"auto_order": True}, {"rounds": 12}, {}):
+        for changes in ({"round_size": 50}, {"trigger_pct": 8}, {"rounds": 12}, {}):
             with self.subTest(changes=changes), patch.object(trade_service, "read_ledgers") as read:
                 self.collection.update_one.reset_mock()
                 self.save(changes)
