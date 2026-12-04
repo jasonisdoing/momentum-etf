@@ -53,7 +53,15 @@ type CoreView = {
     action: "accumulate" | "replenish" | null;
     amount: number;
   } | null;
-  core: Array<{ ticker: string; weight_pct: number; price: number; quantity: number; value: number }>;
+  core: Array<{
+    ticker: string;
+    name: string | null;
+    daily_change_pct: number | null;
+    weight_pct: number;
+    price: number;
+    quantity: number;
+    value: number;
+  }>;
   /** 오늘의 액션 — 서버가 합성 화면과 같은 모양으로 조립한다(보충이면 코어 매도 → 사고팔기 회차 매수). */
   action_groups: ActionGroup[];
 };
@@ -182,9 +190,11 @@ export function CoreTradeClient() {
     };
   }, [toast]);
 
-  // 고른 풀의 포트폴리오 전략 — 종목명·일간과, 저장 전 미리보기용 종목·비중. 편집은 포트폴리오 전략 화면에서 한다.
+  // 저장된 풀은 코어 API 가 행(종목명·일간 포함)을 내려 준다. 저장 전 다른 풀을 고른 중일 때만
+  // 그 풀의 포트폴리오 전략(종목·비중·종목명)을 따로 불러 미리 보여 준다 — 풀 전체 지표 계산이라 느리다.
+  const previewPool = corePool && !(coreView?.summary && coreView.settings?.pool === corePool) ? corePool : "";
   useEffect(() => {
-    if (!corePool) {
+    if (!previewPool) {
       setUniverse([]);
       setPortfolioWeights([]);
       return;
@@ -192,7 +202,7 @@ export function CoreTradeClient() {
     let alive = true;
     void (async () => {
       try {
-        const resp = await fetch(`/api/strategy-portfolio?pool=${encodeURIComponent(corePool)}`, { cache: "no-store" });
+        const resp = await fetch(`/api/strategy-portfolio?pool=${encodeURIComponent(previewPool)}`, { cache: "no-store" });
         const payload = await resp.json();
         if (!resp.ok || payload.error) throw new Error(payload.error ?? "포트폴리오 전략을 불러오지 못했습니다.");
         if (!alive) return;
@@ -205,7 +215,7 @@ export function CoreTradeClient() {
     return () => {
       alive = false;
     };
-  }, [corePool, toast]);
+  }, [previewPool, toast]);
 
   const currency = view?.country_code ? CURRENCY_BY_COUNTRY[view.country_code] : undefined;
   const countryPools = useMemo(
@@ -252,9 +262,9 @@ export function CoreTradeClient() {
       const coreValue = computed.summary.core_value;
       return computed.core.map((row) => ({
         ticker: row.ticker,
-        name: names.get(row.ticker)?.name ?? "",
+        name: row.name ?? "",
         currency,
-        daily_change_pct: names.get(row.ticker)?.daily_change_pct ?? undefined,
+        daily_change_pct: row.daily_change_pct ?? undefined,
         current_price_num: row.price,
         weight_pct: row.weight_pct,
         core_weight_pct: coreValue > 0 ? (row.value / coreValue) * 100 : null,

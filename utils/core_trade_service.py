@@ -159,6 +159,8 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
     # 예비 현금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
     reserve_cash = float(settings["reserve_cash"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country)
     core = tuple(CoreHolding(ticker, weights[ticker], quantities[ticker], prices[ticker]) for ticker in tickers)
+    names = _core_names(settings["pool"])
+    changes = _daily_changes(country, tickers)
     plan = plan_core_trade(
         CoreTradeInputs(
             cash=float(state["cash"]),
@@ -181,10 +183,12 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             "action": plan.action,
             "amount": plan.amount,
         },
-        "action_groups": _action_groups(plan, core, _core_names(settings["pool"]), trade["blocked_buys"], country),
+        "action_groups": _action_groups(plan, core, names, trade["blocked_buys"], country),
         "core": [
             {
                 "ticker": holding.ticker,
+                "name": names.get(holding.ticker),
+                "daily_change_pct": changes.get(holding.ticker),
                 "weight_pct": holding.weight_pct,
                 "price": holding.price,
                 "quantity": holding.quantity,
@@ -200,6 +204,17 @@ def _core_names(pool: str) -> dict[str, str]:
     from utils.portfolio_service import load_universe
 
     return {str(row["ticker"]): str(row["name"]) for row in load_universe(pool) if row.get("name")}
+
+
+def _daily_changes(country: str, tickers: list[str]) -> dict[str, float | None]:
+    """코어 종목 일간 등락률 — 사고팔기 표와 같은 실시간 시세 소스. 못 받은 종목은 빈 값이다."""
+    from services.price_service import get_realtime_snapshot
+
+    snapshot = get_realtime_snapshot(country, tickers)
+    return {
+        ticker: (snapshot[ticker].get("changeRate") if isinstance(snapshot.get(ticker), dict) else None)
+        for ticker in tickers
+    }
 
 
 def _action_groups(
