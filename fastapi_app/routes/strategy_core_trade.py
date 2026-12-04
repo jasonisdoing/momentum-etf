@@ -10,10 +10,10 @@ router = APIRouter(prefix="/internal/strategy-core-trade", tags=["strategy-core-
 
 @router.get("")
 def get_strategy_core_trade(
-    account_id: str | None = Query(None),
+    account_id: str = Query(...),
     _: None = Depends(require_internal_token),
 ) -> dict:
-    """코어 사고팔기 계좌 목록과 고른 계좌(없으면 첫 계좌)의 코어 설정·요약·오늘의 코어 액션을 반환한다."""
+    """계좌의 코어 설정과, 설정이 다 있으면 요약·코어 표·오늘의 코어 액션을 반환한다."""
     return load_core_trade_view(account_id)
 
 

@@ -34,8 +34,6 @@ type AccountEntry = {
   /** 합성 슬리브별 종목풀 — 모멘텀·신고가가 서로 다른 풀을 볼 수 있다(계좌와 같은 국가). */
   /** 합성 전략 사용 여부 — 실제 조합(전략·종목풀·배분)은 `/strategy-mix` 에서 정한다. */
   mix_enabled?: boolean;
-  /** 코어 사고팔기 사용 여부 — 합성과 한 계좌에서 하나만 켠다. 코어 설정은 `/strategy-core-trade` 에서 정한다. */
-  core_trade_enabled?: boolean;
   /** 전략 사고팔기 사용 여부 — 켠 계좌만 `/strategy-trade` 에서 고를 수 있다. */
   trade_enabled?: boolean;
   /** 자산 화면·계좌 선택·집계에서 숨김 — 현금·보유·원금이 모두 0인 계좌만 켤 수 있다. */
@@ -119,7 +117,6 @@ type AccountDraft = {
   benchmarkName: string;
   regimeTicker: string;
   mix_enabled: boolean;
-  core_trade_enabled: boolean;
   trade_enabled: boolean;
   hidden: boolean;
   brokerProvider: string;
@@ -159,7 +156,6 @@ function toDraft(account: AccountEntry): AccountDraft {
     // 시장 레짐 지수(필수) — 미설정 계좌는 S&P 500 기본값으로 시작.
     regimeTicker: account.market_regime_index?.ticker || DEFAULT_REGIME_TICKER,
     mix_enabled: Boolean(account.mix_enabled),
-    core_trade_enabled: Boolean(account.core_trade_enabled),
     trade_enabled: Boolean(account.trade_enabled),
     hidden: Boolean(account.hidden),
     brokerProvider: account.broker_api?.provider ?? "",
@@ -194,7 +190,6 @@ function draftToValues(draft: AccountDraft, marketIndices: MarketIndexOption[]):
     },
     // 합성 전략 종목풀 — 없음이면 null 로 저장한다(그 계좌는 합성 화면에 안 뜬다).
     mix_enabled: draft.mix_enabled,
-    core_trade_enabled: draft.core_trade_enabled,
     trade_enabled: draft.trade_enabled,
     hidden: draft.hidden,
     // 증권사 API 연동 — 커넥터를 고르면 그대로 보낸다. 계좌번호가 필요한지(나무)·없어야 하는지(메리츠)는
@@ -947,12 +942,10 @@ export function AccountSettingsManager() {
 
   /** 체크박스 컬럼 — 공용 `GridCheckbox` 로 직접 그린다. */
   const booleanCol = (
-    field: "mix_enabled" | "core_trade_enabled" | "trade_enabled" | "hidden" | "ma_alarm_enabled" | "stoploss_alarm_enabled" | "api_order_enabled",
+    field: "mix_enabled" | "trade_enabled" | "hidden" | "ma_alarm_enabled" | "stoploss_alarm_enabled" | "api_order_enabled",
     headerName: string,
     width: number,
     headerTooltip: string,
-    /** 체크를 막을 이유 — 있으면 비활성으로 두고 툴팁으로 보여 준다(이미 켜진 값은 끌 수 있다). */
-    blockedReason?: (row: AccountGridRow) => string | null,
   ): ColDef<AccountGridRow> => ({
     field,
     headerName,
@@ -965,17 +958,13 @@ export function AccountSettingsManager() {
       if (!row) return null;
       // 모의 계좌는 합성·알림 대상이 아니다 — 체크박스 대신 막힌 표시.
       if (row.env === ENV_MOCK) return <span style={mutedStyle}>—</span>;
-      const checked = Boolean(row[field]);
-      const blocked = checked ? null : blockedReason?.(row) ?? null;
       return (
-        <span title={blocked ?? undefined}>
-          <GridCheckbox
-            checked={checked}
-            disabled={blocked !== null}
-            label={`${row.name} ${headerName}`}
-            onChange={(next) => updateDraft(row.account_id, { [field]: next })}
-          />
-        </span>
+        <GridCheckbox
+          checked={Boolean(row[field])}
+          disabled={false}
+          label={`${row.name} ${headerName}`}
+          onChange={(checked) => updateDraft(row.account_id, { [field]: checked })}
+        />
       );
     },
   });
@@ -1061,21 +1050,11 @@ export function AccountSettingsManager() {
     }),
     // 켜면 `/strategy-mix` 목록에 오른다. 어떤 전략을 어떤 풀로 굴릴지는 그 화면에서 고른다
     // — 배분(%)과 함께 보며 맞추는 값이라 한 화면에 모아 둔다.
-    // 합성과 코어 사고팔기는 같은 계좌 현금·종목으로 목표를 내므로 한 계좌에서 하나만 켠다(백엔드도 막는다).
     booleanCol(
       "mix_enabled",
       "합성",
       76,
-      "합성 전략을 운용할 계좌입니다. 전략·종목풀·배분은 /strategy-mix 에서 정합니다. 코어 사고팔기와 같이 켤 수 없습니다.",
-      (row) => (row.core_trade_enabled ? "코어 사고팔기를 끈 뒤 켤 수 있습니다." : null),
-    ),
-    booleanCol(
-      "core_trade_enabled",
-      "코어 사고팔기",
-      110,
-      "코어(포트폴리오 전략)와 사고팔기를 함께 운용할 계좌입니다. 코어 설정은 /strategy-core-trade 에서 정합니다. 합성과 같이 켤 수 없고, 사고팔기를 켠 계좌만 켤 수 있습니다.",
-      (row) =>
-        row.mix_enabled ? "합성을 끈 뒤 켤 수 있습니다." : !row.trade_enabled ? "사고팔기를 먼저 켜세요." : null,
+      "합성 전략을 운용할 계좌입니다. 전략·종목풀·배분은 /strategy-mix 에서 정합니다.",
     ),
     booleanCol(
       "trade_enabled",
