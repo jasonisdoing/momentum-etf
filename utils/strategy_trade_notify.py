@@ -1129,8 +1129,55 @@ def _manual_order(payload: dict[str, Any], *, fresh: bool) -> tuple[dict[str, An
     return strategy, trigger, preview
 
 
+def amount_limit_confirmation(reference: str, terms: dict[str, int]) -> dict[str, Any]:
+    """확인창에 제시한 한도·주문액·주문 후 사용액을 회차와 거래일에 묶는다."""
+    import hmac
+    import json
+    import os
+
+    secret = os.environ.get("FASTAPI_INTERNAL_TOKEN")
+    if not secret:
+        raise RuntimeError("FASTAPI_INTERNAL_TOKEN 환경변수가 필요합니다.")
+    day = datetime.now(KST).date().isoformat()
+    fields = ("limit_krw", "used_krw", "amount_krw", "projected_krw")
+    values = {key: terms[key] for key in fields}
+    payload = json.dumps([reference, day, values], sort_keys=True).encode()
+    return {**values, "day": day, "signature": hmac.digest(secret.encode(), payload, "sha256").hex()}
+
+
+def _manual_amount_limit_preview(strategy: dict[str, Any], preview: dict[str, Any]) -> dict[str, Any] | None:
+    from utils.strategy_trade_orders import buy_amount_limit_preview
+
+    if preview["side"] != "buy":
+        return None
+    terms = buy_amount_limit_preview(preview["account_id"], preview["price"] * preview["quantity"], strategy["country"])
+    return amount_limit_confirmation(preview["token"], terms) if terms else None
+
+
+def confirmed_amount_limit(reference: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    from hmac import compare_digest
+
+    if payload.get("confirm_amount_override") is not True:
+        return None
+    approval = payload.get("amount_limit")
+    keys = ("limit_krw", "used_krw", "amount_krw", "projected_krw")
+    error = "주문 한도 초과 확인이 만료되었거나 변경됐습니다. 다시 확인하세요."
+    if (
+        not isinstance(approval, dict)
+        or any(type(approval.get(key)) is not int for key in keys)
+        or not isinstance(approval.get("signature"), str)
+        or not approval["signature"].isascii()
+    ):
+        raise ValueError(error)
+    signed = amount_limit_confirmation(reference, approval)
+    if not compare_digest(approval["signature"], signed.pop("signature")):
+        raise ValueError(error)
+    return signed
+
+
 def preview_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
-    return _manual_order(payload, fresh=False)[2]
+    strategy, _, preview = _manual_order(payload, fresh=False)
+    return {**preview, "amount_limit": _manual_amount_limit_preview(strategy, preview)}
 
 
 def submit_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1144,12 +1191,15 @@ def submit_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
 def _submit_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
     """서버 선점 뒤 Slack 신호를 발송하고 바로 주문한다 — 주문은 Slack 버튼 확인과 같은 경로(현재 같은 쪽 1호가 지정가)다."""
     from utils.slack_mock_orders import send_signal_order_messages
-    from utils.strategy_trade_orders import find_duplicate_order, require_order_session
+    from utils.strategy_trade_orders import OrderAmountLimitError, find_duplicate_order, require_order_session
     from utils.strategy_trade_threads import complete_signal_thread, record_signal_thread, send_thread_message
 
     strategy, trigger, preview = _manual_order(payload, fresh=True)
     if payload.get("token") != preview["token"]:
         raise ValueError("회차 상태가 변경됐습니다. 확인창을 다시 열어 확인하세요.")
+    amount_approval = confirmed_amount_limit(preview["token"], payload) if preview["side"] == "buy" else None
+    if amount_approval is None and (limit := _manual_amount_limit_preview(strategy, preview)):
+        return {"confirmation_required": {**preview, "amount_limit": limit}}
     key = _trigger_key(trigger)
     sent_log = _load_sent_log()
     if retire_expired_signals(sent_log, (strategy["account_id"], strategy["ticker"])):
@@ -1183,5 +1233,13 @@ def _submit_manual_order(payload: dict[str, Any]) -> dict[str, Any]:
     entry["signal_ts"] = signal_ts
     record_signal_thread(signal_ts, [entry])
     _save_sent_log(sent_log)
-    send_signal_order_messages(strategy, [trigger], signal_ts)
+    try:
+        if amount_approval is None:
+            send_signal_order_messages(strategy, [trigger], signal_ts)
+        else:
+            send_signal_order_messages(strategy, [trigger], signal_ts, amount_approval=amount_approval)
+    except OrderAmountLimitError as exc:
+        return {
+            "confirmation_required": {**preview, "amount_limit": amount_limit_confirmation(preview["token"], exc.terms)}
+        }
     return {"sent": True, "duplicate": False}

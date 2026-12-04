@@ -188,6 +188,7 @@ class ManualOrdersTest(TestCase):
             patch.object(notify, "record_order_failure", side_effect=self._record_failure),
             patch.object(notify, "clear_order_failure", side_effect=self._clear_failure),
             patch.object(notify, "build_message", return_value="신호"),
+            patch.object(orders, "buy_amount_limit_preview", return_value=None),
             patch.object(orders, "find_duplicate_order", return_value=None),
             patch.object(orders, "is_instrument_trading_time", return_value=True),
             patch.object(orders, "active_order_keys", return_value=set()),
@@ -922,6 +923,150 @@ class ManualOrdersTest(TestCase):
         with self.assertRaisesRegex(ValueError, "변경"):
             notify.submit_manual_order(preview_cursor)
         self.assertEqual(self.sender.call_count, 1)
+
+    def test_manual_amount_override_requires_explicit_and_untampered_confirmation(self):
+        terms = {"limit_krw": 3_000_000, "used_krw": 6_360_565, "amount_krw": 999_810, "projected_krw": 7_360_375}
+        with (
+            patch.dict("os.environ", {"FASTAPI_INTERNAL_TOKEN": "test-confirmation-key"}),
+            patch.object(orders, "buy_amount_limit_preview", return_value=terms),
+        ):
+            preview = notify.preview_manual_order(self.payload)
+            self.assertEqual(preview["amount_limit"]["projected_krw"], 7_360_375)
+            response = notify.submit_manual_order(preview)
+            self.assertIn("confirmation_required", response)
+            self.sender.assert_not_called()
+
+            modified = {**preview, "amount_limit": {**preview["amount_limit"], "projected_krw": 8_000_000}}
+            with self.assertRaisesRegex(ValueError, "초과 확인"):
+                notify.submit_manual_order({**modified, "confirm_amount_override": True})
+            self.sender.assert_not_called()
+
+            self.assertTrue(notify.submit_manual_order({**preview, "confirm_amount_override": True})["sent"])
+            approval = slack.send_signal_order_messages.call_args.kwargs["amount_approval"]
+            self.assertEqual(approval["projected_krw"], 7_360_375)
+            self.sender.assert_called_once()
+
+    def test_late_amount_limit_returns_new_confirmation(self):
+        terms = {"limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
+        with (
+            patch.dict("os.environ", {"FASTAPI_INTERNAL_TOKEN": "test-confirmation-key"}),
+            patch.object(slack, "send_signal_order_messages", side_effect=orders.OrderAmountLimitError(terms)),
+        ):
+            response = notify.submit_manual_order(notify.preview_manual_order(self.payload))
+        self.assertEqual(response["confirmation_required"]["amount_limit"]["projected_krw"], 350)
+
+    def test_confirmed_amount_override_keeps_other_order_limits(self):
+        settings = {
+            "account_id": "a1",
+            "api_order_enabled": True,
+            "api_order_max_amount": 300,
+            "api_order_max_count": 5,
+        }
+        used = [{"price": 250, "quantity": 1, "side": "buy"}]
+        approval = {
+            "limit_krw": 300,
+            "amount_krw": 100,
+            "projected_krw": 350,
+            "day": datetime.now(notify.KST).date().isoformat(),
+        }
+        with (
+            patch.object(orders, "load_account_docs", return_value=[settings]),
+            patch.object(orders, "_today_api_orders", return_value=used),
+        ):
+            with self.assertRaises(orders.OrderAmountLimitError):
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1)
+            actual = orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
+            self.assertEqual(actual["projected_krw"], 350)
+            with self.assertRaises(orders.OrderAmountLimitError):
+                orders._check_order_allowed("a1", "live", 101, 1, 1, 1, amount_approval=approval)
+            with self.assertRaises(orders.OrderAmountLimitError):
+                orders._check_order_allowed(
+                    "a1", "live", 100, 1, 1, 1, amount_approval={**approval, "day": "2000-01-01"}
+                )
+            settings["api_order_max_count"] = 1
+            with self.assertRaisesRegex(orders.BrokerApiError, "순매수 건수 한도"):
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
+            used.extend(used * 3)
+            with self.assertRaisesRegex(orders.BrokerApiError, "총 주문 건수 상한"):
+                orders._check_order_allowed("a1", "live", 100, 1, 1, 1, amount_approval=approval)
+
+    def test_confirmed_override_is_recorded_and_second_order_rechecks_current_usage(self):
+        settings = {"account_id": "a1", "api_order_enabled": True, "api_order_max_amount": 90, "api_order_max_count": 5}
+        approval = {
+            "limit_krw": 90,
+            "amount_krw": 110,
+            "projected_krw": 110,
+            "day": datetime.now(notify.KST).date().isoformat(),
+        }
+        base = {
+            "account_id": "a1",
+            "env": "live",
+            "ticker": "ETF",
+            "quantity": 1,
+            "strategy_id": "s1",
+            "strategy_label": "종목",
+            "venue": "KRX",
+            "country": "kor",
+            "instrument_kind": "etf",
+        }
+        with (
+            patch.object(orders, "load_account_docs", return_value=[settings]),
+            patch.object(orders, "account_country", return_value="kor"),
+            patch.object(orders, "krw_rate", return_value=1),
+            patch.object(orders, "_order_venue", return_value="KRX"),
+            patch.object(orders, "serialize_order", side_effect=lambda value: value),
+            patch.object(orders, "place_limit_order", return_value={"order_no": "1", "message": ""}) as broker,
+        ):
+            order = orders.submit_order_record(base, "buy", 100, amount_approval=approval)
+            self.assertEqual(order["amount_limit_override"]["max_price"], 110)
+            self.assertEqual(orders.order_limit_usage("a1")["used_amount"], 100)
+            with self.assertRaises(orders.OrderAmountLimitError):
+                orders.submit_order_record({**base, "ticker": "ETF2"}, "buy", 100, amount_approval=approval)
+            with self.assertRaisesRegex(orders.BrokerApiError, "정정"):
+                orders._modify_remaining(order, 1, 111)
+            broker.assert_called_once()
+
+    def test_automatic_order_does_not_use_manual_amount_approval(self):
+        settings = {"account_id": "a1", "api_order_enabled": True, "api_order_max_amount": 90, "api_order_max_count": 5}
+        approval = {
+            "limit_krw": 90,
+            "amount_krw": 100,
+            "projected_krw": 100,
+            "day": datetime.now(notify.KST).date().isoformat(),
+        }
+        with (
+            patch.object(orders, "account_env", return_value="live"),
+            patch.object(orders, "load_account_docs", return_value=[settings]),
+            patch.object(orders, "account_country", return_value="kor"),
+            patch.object(orders, "resolve_order", return_value={"price": 100, "quantity": 1}),
+            patch.object(orders, "submit_order_record") as submit,
+        ):
+            with self.assertRaises(orders.OrderAmountLimitError):
+                orders.place_order("a1", "test", "s1", "buy", 1, {"auto": True}, amount_approval=approval)
+            submit.assert_not_called()
+
+    def test_slack_amount_override_is_only_offered_for_confirmed_single_buy(self):
+        terms = {"limit_krw": 300, "used_krw": 250, "amount_krw": 100, "projected_krw": 350}
+        request = {"account_id": "a1", "side": "buy", "env": "live", "label": "종목", "ticker": "ETF", "round": 1}
+        order = {"quantity": 1, "price": 100, "country": "kor"}
+        with (
+            patch.object(slack, "account_env", return_value="live"),
+            patch.object(slack, "_resolve_request", return_value=order),
+            patch.object(slack, "buy_amount_limit_preview", return_value=terms) as lookup,
+            patch.object(slack, "_order_price_details", return_value="가격"),
+            patch.object(slack, "_account_line", return_value="계좌"),
+            patch.object(slack, "_update_view") as update,
+        ):
+            slack.fill_confirm_modal({"target": {"request": request, "thread_ts": "root"}, "view_id": "view"})
+            view = update.call_args.args[1]
+            self.assertEqual(view["submit"]["text"], "한도 초과로 주문")
+            submitted = slack.submitted_request({"view": view})
+            self.assertEqual(submitted["amount_approval"]["projected_krw"], 350)
+            slack.fill_confirm_modal(
+                {"target": {"request": {**request, "auto": True}, "thread_ts": "root"}, "view_id": "view"}
+            )
+            self.assertNotIn("amount_approval", json.loads(update.call_args.args[1]["private_metadata"]))
+            lookup.assert_called_once()
 
     def test_ambiguous_send_not_retried(self):
         self.sender.side_effect = RuntimeError("전송 결과 불명")

@@ -32,7 +32,7 @@ import { GridToolbarButton } from "../components/GridToolbarButton";
 import { HoldingsGroupButton, HoldingsGroupDialog, HoldingsGroupName, type HoldingsGroupDraft } from "../components/HoldingsGroupControls";
 import { AppModal } from "../components/AppModal";
 import { StatusBadge } from "../components/StatusBadge";
-import { SlackSignalActionModal, SlackSignalBadge, type SlackSignalActionTarget } from "../components/SlackSignalControls";
+import { OrderAmountLimitNotice, SlackSignalActionModal, SlackSignalBadge, type OrderAmountLimit, type SlackSignalActionTarget } from "../components/SlackSignalControls";
 import { PageFrame } from "../components/PageFrame";
 import { useToast } from "../components/ToastProvider";
 import { useStockMemoSave } from "../components/useStockMemoSave";
@@ -1874,6 +1874,7 @@ function useStickyLefts(count: number) {
 type ManualOrderPreview = {
   account_id: string; account_name: string; strategy_id: string; ticker: string; name: string;
   round: number; side: "buy" | "sell"; price: number; quantity: number; token: string;
+  amount_limit?: OrderAmountLimit | null;
 };
 
 /** 서버에서 확인한 수동 주문 — Slack 신호를 남기고 자동 주문과 같은 호가(같은 쪽 1호가 지정가)로 바로 주문한다. */
@@ -1888,7 +1889,7 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
   const ordered = row.order_sides.includes(side) || row.manual_orders.some((order) => order.side === side);
   const pendingSync = (row.pending_sync_sides ?? []).includes(side);
   const request = { account_id: view.account_id, strategy_id: view.strategy_id, round: row.round, side };
-  const call = async (path: string, body: object) => {
+  const call = async <T,>(path: string, body: object): Promise<T> => {
     const response = await fetch(`/api/strategy-trade/manual-order${path}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
@@ -1898,7 +1899,7 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
   };
   const prepare = async () => {
     setBusy(true);
-    try { setPreview(await call("/preview", request)); }
+    try { setPreview(await call<ManualOrderPreview>("/preview", request)); }
     catch (error) { toast.error(error instanceof Error ? error.message : "주문 확인 실패"); }
     finally { setBusy(false); }
   };
@@ -1906,7 +1907,14 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
     if (!preview) return;
     setBusy(true);
     try {
-      const result = await call("", preview);
+      const result = await call<{ duplicate?: boolean; confirmation_required?: ManualOrderPreview }>("", {
+        ...preview,
+        confirm_amount_override: preview.amount_limit != null,
+      });
+      if (result.confirmation_required) {
+        setPreview(result.confirmation_required);
+        return;
+      }
       toast.success(result.duplicate ? "같은 회차·방향의 주문 요청이 이미 있습니다." : "수동 주문을 냈습니다. 결과는 Slack 스레드로 알립니다.");
       setPreview(null);
       await onSent();
@@ -1925,8 +1933,8 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
         onClose={() => { if (!busy) setPreview(null); }}
         footer={<div style={{ display: "flex", justifyContent: "flex-end", gap: 8, width: "100%" }}>
           <button type="button" className="btn" disabled={busy} onClick={() => setPreview(null)}>취소</button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? "주문 중…" : "확인 후 주문"}
+          <button type="button" className={preview?.amount_limit ? "btn btn-danger" : "btn btn-primary"} disabled={busy} onClick={() => void submit()}>
+            {busy ? "주문 중…" : preview?.amount_limit ? "한도 초과로 주문" : "확인 후 주문"}
           </button>
         </div>}>
         {preview ? <dl style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: 8 }}>
@@ -1937,6 +1945,7 @@ function ManualOrderButton({ view, row, onSent }: { view: StrategyView; row: Rou
           <dt>기준 가격</dt><dd>{formatPrice(preview.price, currency)}</dd>
           <dt>예상 수량</dt><dd>{preview.quantity.toLocaleString()}주</dd>
         </dl> : null}
+        {preview?.amount_limit ? <OrderAmountLimitNotice limit={preview.amount_limit} /> : null}
         <p>확인하면 지금의 {preview?.side === "sell" ? "매도" : "매수"} 1호가 지정가로 바로 주문합니다(자동 주문과 같은 호가). 접수·체결 결과는 Slack 스레드로 알립니다.</p>
         <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>체결 후에는 같은 신호로 재주문할 수 없습니다.</p>
       </AppModal>

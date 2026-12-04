@@ -107,6 +107,10 @@ def _resolve_trade_thread_ts(key_or_ts: str) -> str:
     return key_or_ts
 
 
+def _signal_amount_reference(thread_ts: str, request: dict) -> str:
+    return f"signal:{thread_ts}:{request['account_id']}:{request['strategy_id']}:{request['round']}:buy"
+
+
 @router.get("/signal-action")
 def get_trade_signal_action(
     account_id: str,
@@ -117,11 +121,13 @@ def get_trade_signal_action(
     _: None = Depends(require_internal_token),
 ) -> dict:
     """전략 사고팔기 웹 통합 모달에서 슬랙 신호의 실시간 상태를 조회한다."""
-    from utils.slack_mock_orders import describe_slack_thread_action
+    from utils.slack_mock_orders import describe_slack_thread_action, is_manual_amount_limit_buy
+    from utils.strategy_trade_notify import amount_limit_confirmation
+    from utils.strategy_trade_orders import buy_amount_limit_preview
 
     resolved_ts = _resolve_trade_thread_ts(thread_ts)
     try:
-        state, _, _ = describe_slack_thread_action(
+        state, request, order = describe_slack_thread_action(
             account_id,
             resolved_ts,
             side=side,
@@ -129,6 +135,10 @@ def get_trade_signal_action(
             ticker=ticker,
             allow_unregistered_withdraw=False,
         )
+        if order and request and is_manual_amount_limit_buy(request):
+            terms = buy_amount_limit_preview(account_id, order["price"] * order["quantity"], order["country"])
+            if terms:
+                state["amount_limit"] = amount_limit_confirmation(_signal_amount_reference(resolved_ts, request), terms)
         return state
     except (BrokerApiError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -137,7 +147,12 @@ def get_trade_signal_action(
 @router.post("/signal-action")
 def post_trade_signal_action(payload: dict = Body(...), _: None = Depends(require_internal_token)) -> dict:
     """전략 사고팔기 웹 통합 모달에서 슬랙 주문·호가정정·취소를 실행한다."""
-    from utils.slack_mock_orders import describe_slack_thread_action, execute_slack_thread_action
+    from utils.slack_mock_orders import (
+        describe_slack_thread_action,
+        execute_slack_thread_action,
+        is_manual_amount_limit_buy,
+    )
+    from utils.strategy_trade_notify import confirmed_amount_limit
 
     kind = str(payload.get("kind") or "").strip()
     account_id = str(payload.get("account_id") or "").strip()
@@ -149,6 +164,12 @@ def post_trade_signal_action(payload: dict = Body(...), _: None = Depends(requir
     if not kind or not account_id or not raw_ts:
         raise HTTPException(status_code=400, detail="kind·account_id·thread_ts 가 필요합니다.")
     resolved_ts = _resolve_trade_thread_ts(raw_ts)
+
+    def amount_confirmation(request: dict) -> dict | None:
+        if is_manual_amount_limit_buy(request):
+            return confirmed_amount_limit(_signal_amount_reference(resolved_ts, request), payload)
+        return None
+
     try:
         execute_slack_thread_action(
             kind,
@@ -158,6 +179,7 @@ def post_trade_signal_action(payload: dict = Body(...), _: None = Depends(requir
             ticker=str(ticker) if ticker else None,
             side=str(side) if side else None,
             round_no=int(round_no) if round_no is not None else None,
+            amount_confirmation=amount_confirmation,
         )
         state, _, _ = describe_slack_thread_action(
             account_id,

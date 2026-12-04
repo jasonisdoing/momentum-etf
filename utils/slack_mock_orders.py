@@ -18,8 +18,10 @@ import logging
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from slack_sdk.errors import SlackApiError
@@ -41,10 +43,12 @@ from utils.strategy_trade_orders import (
     MESSAGE_PARTIAL,
     MESSAGE_PENDING,
     MESSAGE_PLACED,
+    OrderAmountLimitError,
     OrderPrecheckError,
     RoundNotOrderableError,
     _orders,
     auto_follow_orders,
+    buy_amount_limit_preview,
     cancel_record,
     close_warning_slack_orders,
     close_warning_text,
@@ -119,6 +123,16 @@ AUTO_ORDER_TAG = "🤖[자동]"
 def is_auto_trigger(strategy_view: dict[str, Any], trigger: dict[str, Any]) -> bool:
     """자동 주문 대상 신호인지 — 「자동」을 켠 전략의 자동 신호만. 화면 수동 주문은 별도 분기에서 바로 실행한다."""
     return strategy_view["config"].get("mode") == "auto" and trigger.get("origin") != "manual"
+
+
+def is_manual_amount_limit_buy(request: dict[str, Any]) -> bool:
+    """사람이 확인하는 사고팔기 단건 매수에만 금액 한도 예외를 허용한다."""
+    return (
+        request["side"] == "buy"
+        and not request.get("auto")
+        and not _is_swap(request)
+        and request.get("mix_action_key") is None
+    )
 
 
 def _slack_of(target: dict[str, Any]) -> dict[str, Any]:
@@ -476,7 +490,16 @@ def _order_view(request: dict[str, Any], order: dict[str, Any], target: dict[str
     side = _action_word(request)
     summary = _order_text({**request, "quantity": order["quantity"]})
     body = f"*{summary}*\n{_account_line(request)}\n{_order_price_details(request, order)}"
-    return _modal_view(ORDER_CALLBACK_ID, f"{_env_word(request['env'])} {side} 주문 확인", f"{side} 주문", body, target)
+    submit = f"{side} 주문"
+    if terms := target.get("amount_approval"):
+        body += (
+            f"\n\n*오늘 주문 금액 한도 초과*"
+            f"\n한도 {terms['limit_krw']:,}원 · 이번 주문 {terms['amount_krw']:,}원"
+            f"\n주문 후 순매수 {terms['projected_krw']:,}원"
+            "\n확인하면 이 주문 한 건에 한해 금액 한도를 초과해 접수합니다."
+        )
+        submit = "한도 초과로 주문"
+    return _modal_view(ORDER_CALLBACK_ID, f"{_env_word(request['env'])} {side} 주문 확인", submit, body, target)
 
 
 def _swap_view(request: dict[str, Any], order: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
@@ -631,6 +654,15 @@ def fill_confirm_modal(job: dict[str, Any]) -> None:
             if request.get("mix_action_key") is not None:
                 raise
             order = _resolve_request(request, target["thread_ts"], fresh=True)
+        if is_manual_amount_limit_buy(request):
+            terms = buy_amount_limit_preview(
+                request["account_id"], order["price"] * order["quantity"], order["country"]
+            )
+            if terms:
+                target = {
+                    **target,
+                    "amount_approval": {**terms, "day": datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()},
+                }
     except RoundNotOrderableError as exc:
         note = _ALREADY_DONE_NOTE if exc.done else f"⌛ 주문할 수 없는 신호입니다: {exc}"
         _update_view(view_id, _status_view(request, target, note))
@@ -911,7 +943,21 @@ def _place(target: dict[str, Any], *, reraise: bool = False) -> dict[str, Any] |
                 request["side"],
                 request["round"],
                 slack,
+                **({"amount_approval": target["amount_approval"]} if target.get("amount_approval") else {}),
             )
+    except OrderAmountLimitError as exc:
+        if target.get("manual_screen"):
+            _handle_order_failure(target, side, exc)
+            raise
+        if is_manual_amount_limit_buy(request):
+            _release_reservation(target)
+            _update_message(target, _open_blocks(request, "한도 확인 후 주문"))
+            send_thread_message(f"⚠️ {exc} 주문 버튼에서 한도를 다시 확인하세요.", thread_ts=target["thread_ts"])
+        else:
+            _handle_order_failure(target, side, exc)
+        if reraise:
+            raise
+        return None
     except OrderUncertainError as exc:
         text = "⚠️ 증권사 접수 여부를 확인 중입니다. 주문내역을 확인하세요."
         send_thread_message(text, thread_ts=target["thread_ts"])
@@ -1262,7 +1308,13 @@ def close_session_threads(strategies: list[dict[str, Any]]) -> int:
     return closed
 
 
-def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dict[str, Any]], signal_ts: str) -> int:
+def send_signal_order_messages(
+    strategy_view: dict[str, Any],
+    triggers: list[dict[str, Any]],
+    signal_ts: str,
+    *,
+    amount_approval: dict[str, Any] | None = None,
+) -> int:
     """신호가 난 회차마다 주문 메시지(버튼)를 신호 메시지의 스레드로 보내고 그 스레드를 추적 대상으로 기록한다 — 보낸 건수.
 
     이미 주문이 진행 중인 회차는 건너뛴다. 자동 신호는 슬랙의 버튼과 모달 확인을 거쳐야 주문이 나간다 — 단 「자동」을
@@ -1280,7 +1332,7 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
     ]
     messages: list[dict[str, Any]] = []
     # 바로 주문할 메시지 — 자동 주문과 화면에서 사람이 확인한 수동 주문.
-    submit_now: list[dict[str, Any]] = []
+    submit_now: list[tuple[dict[str, Any], bool]] = []
     try:
         for trigger in pending:
             if trigger.get("origin") == "manual":
@@ -1300,7 +1352,7 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
                     auto=False,
                 )
                 messages.append(message)
-                submit_now.append(message)
+                submit_now.append((message, True))
                 continue
             message = send_order_message(
                 account_id,
@@ -1314,13 +1366,13 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
             )
             messages.append(message)
             if message["request"]["auto"]:
-                submit_now.append(message)
+                submit_now.append((message, False))
     finally:
         # 중간에 실패해도 이미 보낸 메시지는 스레드로 추적한다.
         if messages:
             register_signal_thread(get_slack_channel(), signal_ts, messages)
     channel = get_slack_channel()
-    for message in submit_now:
+    for message, manual_screen in submit_now:
         # 사람이 버튼을 누르고 확인한 것과 같은 대상 — 주문 실패는 `_place` 가 스레드로 알리고 버튼을 되살린다.
         try:
             _submit_order(
@@ -1330,8 +1382,15 @@ def send_signal_order_messages(strategy_view: dict[str, Any], triggers: list[dic
                     "message_ts": message["ts"],
                     "thread_ts": signal_ts,
                     "kind": "order",
+                    **(
+                        {"manual_screen": True, "amount_approval": amount_approval}
+                        if manual_screen and message["request"]["side"] == "buy"
+                        else {}
+                    ),
                 }
             )
+        except OrderAmountLimitError:
+            raise
         except Exception as exc:  # 한 건이 멈춰도 나머지 주문은 진행한다.
             logger.exception("신호 주문 처리 실패")
             send_thread_message(
@@ -1543,6 +1602,7 @@ def execute_slack_thread_action(
     confirmed: dict[str, Any] | None = None,
     confirmation_id: str | None = None,
     before_order: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
+    amount_confirmation: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> None:
     """웹 통합 모달의 주문·호가정정·취소를 슬랙과 동일한 종목 예약·스레드 동기화 경로로 실행한다."""
     if kind not in ("order", "modify", "cancel"):
@@ -1585,6 +1645,7 @@ def execute_slack_thread_action(
         request = message["request"]
         if before_order is not None:
             before_order(thread, message)
+        amount_approval = amount_confirmation(request) if amount_confirmation is not None else None
         if not reserve_signal_for_order(thread_ts, message["ts"]):
             raise BrokerApiError("이미 다른 주문이 진행 중입니다. 잠시 후 다시 확인하세요.")
         target: dict[str, Any] = {
@@ -1593,6 +1654,8 @@ def execute_slack_thread_action(
             "message_ts": message["ts"],
             "thread_ts": thread_ts,
         }
+        if amount_approval is not None:
+            target["amount_approval"] = amount_approval
         if confirmed is not None:
             target["confirmed"] = confirmed
         if confirmation_id is not None:

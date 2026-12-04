@@ -68,6 +68,23 @@ export type SlackSignalActionTarget = {
   withdrawPayload: Record<string, unknown>;
 };
 
+export type OrderAmountLimit = {
+  limit_krw: number;
+  amount_krw: number;
+  projected_krw: number;
+};
+
+export function OrderAmountLimitNotice({ limit }: { limit: OrderAmountLimit }) {
+  return (
+    <div className="alert alert-warning" role="alert">
+      <strong>오늘 주문 금액 한도 초과</strong>
+      <div>한도 {formatCurrencyPrice(limit.limit_krw, "KRW")} · 이번 주문 {formatCurrencyPrice(limit.amount_krw, "KRW")}</div>
+      <div>주문 후 예상 순매수 <strong>{formatCurrencyPrice(limit.projected_krw, "KRW")}</strong></div>
+      <div>확인하면 이 주문 한 건에 한해 금액 한도를 초과해 접수합니다.</div>
+    </div>
+  );
+}
+
 type SignalActionState = {
   phase: SlackSignalPhase;
   status_label: string;
@@ -76,6 +93,7 @@ type SignalActionState = {
   order_error?: string;
   confirmation_id?: string;
   confirmed?: Record<string, unknown>;
+  amount_limit?: OrderAmountLimit;
   order_preview?: {
     quantity: number;
     price: number;
@@ -174,6 +192,7 @@ export function SlackSignalActionModal({ target, onClose, onChanged, onWithdrawn
               thread_ts: state.thread_ts,
               ...(state.confirmation_id ? { confirmation_id: state.confirmation_id } : null),
               ...(state.confirmed ? { confirmed: state.confirmed } : null),
+              ...(state.amount_limit ? { amount_limit: state.amount_limit, confirm_amount_override: true } : null),
             }
           : {
               thread_ts: state.thread_ts,
@@ -274,11 +293,11 @@ export function SlackSignalActionModal({ target, onClose, onChanged, onWithdrawn
         {state?.phase === "ready_to_order" && state.order_preview ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className={state.amount_limit ? "btn btn-danger" : "btn btn-primary"}
             disabled={busy}
             onClick={() => void runAction("order")}
           >
-            {submitting ? "주문 중…" : `${target.sideLabel} 주문하기`}
+            {submitting ? "주문 중…" : state.amount_limit ? "한도 초과로 주문" : `${target.sideLabel} 주문하기`}
           </button>
         ) : null}
         {state?.phase === "active_order" && state.order ? (
@@ -329,6 +348,7 @@ export function SlackSignalActionModal({ target, onClose, onChanged, onWithdrawn
 
       {state?.phase === "ready_to_order" ? (
         <div style={boxStyle}>
+          {state.amount_limit ? <OrderAmountLimitNotice limit={state.amount_limit} /> : null}
           {state.order_preview ? (
             <>
               <div style={{ fontWeight: 600, marginBottom: 8, fontSize: "var(--fs-sm)" }}>

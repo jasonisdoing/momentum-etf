@@ -94,12 +94,50 @@ class OrderPrecheckError(BrokerApiError):
     """최초 주문 전송 전 검증 실패 — 접수 여부 불명과 구분한다."""
 
 
+class OrderAmountLimitError(OrderPrecheckError):
+    """순매수 금액 한도 초과. 수동 주문 확인에 같은 계산값을 사용한다."""
+
+    def __init__(self, terms: dict[str, int]) -> None:
+        self.terms = terms
+        super().__init__(
+            f"오늘 주문 금액 한도({terms['limit_krw']:,}원)를 넘습니다 — "
+            f"순매수 이미 {terms['used_krw']:,}원, 이번 {terms['amount_krw']:,}원입니다."
+        )
+
+
+def _amount_limit_excess(limit_krw: int, used_krw: int, amount_krw: int) -> dict[str, int] | None:
+    projected_krw = used_krw + amount_krw
+    if projected_krw <= limit_krw:
+        return None
+    return {"limit_krw": limit_krw, "used_krw": used_krw, "amount_krw": amount_krw, "projected_krw": projected_krw}
+
+
+def buy_amount_limit_preview(account_id: str, amount: int | float, country: str) -> dict[str, int] | None:
+    """수동 매수 확인용. 주문 단계에서 계좌 잠금 안에 같은 계산을 다시 한다."""
+    if account_env(account_id) == ACCOUNT_ENV_MOCK:
+        return None
+    usage = order_limit_usage(account_id)
+    if not usage["enabled"] or not usage["max_amount"]:
+        return None
+    return _amount_limit_excess(usage["max_amount"], usage["used_amount"], round(amount * krw_rate(country)))
+
+
+def amount_limit_approval_covers(terms: dict[str, int], approved: dict[str, Any] | None) -> bool:
+    return bool(
+        approved
+        and approved.get("day") == _now().date().isoformat()
+        and terms["limit_krw"] == approved["limit_krw"]
+        and terms["amount_krw"] <= approved["amount_krw"]
+        and terms["projected_krw"] <= approved["projected_krw"]
+    )
+
+
 @contextmanager
 def order_precheck(account_id: str, strategy_id: str, side: str):
     """최초 주문 전 검증 구간만 표시한다. 주문 접수 이후에는 사용하지 않는다."""
     try:
         yield
-    except RoundNotOrderableError:
+    except (RoundNotOrderableError, OrderAmountLimitError):
         raise
     except Exception as exc:
         logger.warning(
@@ -285,7 +323,15 @@ def order_limit_usage(account_id: str) -> dict[str, Any]:
     }
 
 
-def _require_order_allowed(account_id: str, env: str, amount: int | float, net_count: int, total_count: int) -> None:
+def _require_order_allowed(
+    account_id: str,
+    env: str,
+    amount: int | float,
+    net_count: int,
+    total_count: int,
+    *,
+    amount_approval: dict[str, Any] | None = None,
+) -> None:
     """운영 계좌의 주문 안전 장치 — 계좌의 API 주문 스위치와 하루 순매수 건수·금액 한도 및 총 주문 상한. 모의 계좌는 막지 않는다.
 
     ``net_count`` 는 이번 주문의 순매수 건수(매수 +1, 매도 -1, 매도 후 재매수 0),
@@ -294,7 +340,7 @@ def _require_order_allowed(account_id: str, env: str, amount: int | float, net_c
     매도는 순매수 한도를 쓰지 않고 오히려 되돌려 주되, 폭주 방지용 일일 총 건수 상한(설정의 4배)만 적용한다.
     """
     rate = _order_limit_rate(account_id, env, amount)
-    _check_order_allowed(account_id, env, amount, net_count, rate, total_count)
+    _check_order_allowed(account_id, env, amount, net_count, rate, total_count, amount_approval=amount_approval)
 
 
 def _order_limit_rate(account_id: str, env: str, amount: int | float) -> float | None:
@@ -320,11 +366,13 @@ def _check_order_allowed(
     net_count: int,
     rate: float | None,
     total_count: int,
-) -> None:
+    *,
+    amount_approval: dict[str, Any] | None = None,
+) -> dict[str, int] | None:
     """조회한 환율로 최신 계좌 설정·주문 기록을 검사한다. 외부 API는 호출하지 않는다."""
     doc = require_api_order_enabled(account_id, env)
     if doc is None:
-        return
+        return None
     max_count, max_amount = doc.get("api_order_max_count"), doc.get("api_order_max_amount")
     if not max_count or not max_amount:
         raise BrokerApiError(f"'{doc['account_id']}' 계좌의 하루 주문 건수·금액 한도가 설정돼 있지 않습니다.")
@@ -339,15 +387,15 @@ def _check_order_allowed(
         raise BrokerApiError(f"오늘 순매수 건수 한도({max_count}건)를 넘습니다 — 순매수 이미 {used_net_count}건입니다.")
     # 순매도 주문은 금액 한도를 넘길 수 없다 — 한도를 낮춘 뒤에도 매도는 나가야 한다(환율도 필요 없다).
     if amount <= 0:
-        return
+        return None
     if rate is None:
         raise BrokerApiError("매수 한도 검사에 원화 환율이 필요합니다.")
     used_krw = round(_net_buy_amount(used) * rate)
     amount_krw = round(amount * rate)
-    if used_krw + amount_krw > max_amount:
-        raise BrokerApiError(
-            f"오늘 주문 금액 한도({max_amount:,}원)를 넘습니다 — 순매수 이미 {used_krw:,}원, 이번 {amount_krw:,}원입니다."
-        )
+    excess = _amount_limit_excess(max_amount, used_krw, amount_krw)
+    if excess and not amount_limit_approval_covers(excess, amount_approval):
+        raise OrderAmountLimitError(excess)
+    return excess
 
 
 def _profit_metrics(strategy: dict[str, Any], row: dict[str, Any] | None, price: int | float) -> dict[str, Any]:
@@ -531,6 +579,8 @@ def place_order(
     side: str,
     round_no: int | None,
     slack: dict[str, str] | None,
+    *,
+    amount_approval: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """전략 종목을 같은 쪽 1호가 지정가로 계좌에 주문하고 기록한다.
 
@@ -540,15 +590,22 @@ def place_order(
     """
     if slack is None and side != "sell":
         raise BrokerApiError("모달에서 직접 내는 주문은 매도만 됩니다 — 매수는 슬랙 주문 메시지로 내세요.")
+    if side != "buy" or not slack or slack.get("auto"):
+        amount_approval = None
     env = account_env(account_id)
     # 주문 직전이라 저장된 원장이 아니라 지금 증권사 기준으로 다시 계산한다.
     with order_precheck(account_id, strategy_id, side):
         order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=True)
         _require_no_duplicate(account_id, strategy_id, side)
         sign = 1 if side == "buy" else -1
-        _require_order_allowed(account_id, env, sign * order["price"] * order["quantity"], sign, 1)
+        _require_order_allowed(
+            account_id, env, sign * order["price"] * order["quantity"], sign, 1, amount_approval=amount_approval
+        )
         base = _record_base(env, account_id, pool, strategy_id, round_no, order, slack)
-    return {**submit_order_record(base, side, order["price"]), "signal_price": order["signal_price"]}
+    return {
+        **submit_order_record(base, side, order["price"], amount_approval=amount_approval),
+        "signal_price": order["signal_price"],
+    }
 
 
 def place_swap(account_id: str, pool: str, strategy_id: str, round_no: int, slack: dict[str, str]) -> dict[str, Any]:
@@ -631,7 +688,9 @@ def _record_base(
     }
 
 
-def submit_order_record(base: dict[str, Any], side: str, price: int | float) -> dict[str, Any]:
+def submit_order_record(
+    base: dict[str, Any], side: str, price: int | float, *, amount_approval: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """기록을 남기고 증권사에 지정가 주문을 보낸다 → 기록(직렬화). 실패는 기록에 남기고 그대로 올린다."""
     now = _now()
     instrument = {**base, "label": base["strategy_label"], "exchange": base["venue"]}
@@ -662,7 +721,24 @@ def submit_order_record(base: dict[str, Any], side: str, price: int | float) -> 
         rate = _order_limit_rate(base["account_id"], base["env"], amount)
         # 다른 종목의 주문도 이 기록을 한도 사용량으로 보게 만든 뒤 외부 API를 호출한다.
         with order_limit_lock(base["account_id"]):
-            _check_order_allowed(base["account_id"], base["env"], amount, sign, rate, 1)
+            excess = _check_order_allowed(
+                base["account_id"], base["env"], amount, sign, rate, 1, amount_approval=amount_approval
+            )
+            if excess and amount_approval is not None:
+                approved_krw = min(amount_approval["amount_krw"], amount_approval["projected_krw"] - excess["used_krw"])
+                # 정정도 최초 확인에서 허용된 주문 금액을 넘지 않도록 지정가 상한을 보관한다.
+                assert rate is not None
+                max_price = tick_within(
+                    approved_krw / (rate * base["quantity"]),
+                    buy=True,
+                    kind=base["instrument_kind"],
+                    country=base["country"],
+                )
+                doc["amount_limit_override"] = {
+                    **excess,
+                    "approved_krw": approved_krw,
+                    "max_price": max(price, max_price),
+                }
             inserted = orders.insert_one(doc)
     logger.info(
         "[BROKER-ORDER] stage=submission outcome=started account=%s ticker=%s side=%s record_id=%s",
@@ -752,6 +828,11 @@ def _current_order_no(record: dict[str, Any]) -> str:
     raise BrokerApiError("증권사 주문내역에서 이 주문번호를 찾지 못했습니다.")
 
 
+def _check_amount_override_price(record: dict[str, Any], price: int | float) -> None:
+    if (override := record.get("amount_limit_override")) and price > override["max_price"]:
+        raise BrokerApiError("확인한 한도 초과 금액을 넘는 가격으로는 주문을 정정할 수 없습니다.")
+
+
 def preview_modify_record(order_id: str) -> dict[str, Any]:
     """대기중·부분체결 주문의 현재 상대 1호가 정정 내용을 미리 계산한다."""
     record = _orders().find_one({"_id": ObjectId(order_id)})
@@ -772,6 +853,7 @@ def preview_modify_record(order_id: str) -> dict[str, Any]:
         raise BrokerApiError(
             f"{record['ticker']} {label} {format_money(target_price, record['country'])}이 호가 단위와 맞지 않습니다."
         )
+    _check_amount_override_price(record, target_price)
     remaining = int(record["quantity"]) - int(record.get("filled_quantity") or 0)
     if remaining <= 0:
         raise BrokerApiError("정정할 미체결 수량이 없습니다.")
@@ -796,6 +878,7 @@ def modify_record(order_id: str) -> dict[str, Any]:
 
 def _modify_remaining(record: dict[str, Any], quantity: int, price: int | float) -> dict[str, Any]:
     """미체결 잔량을 새 지정가로 정정하고 상태를 다시 읽는다."""
+    _check_amount_override_price(record, price)
     orders = _orders()
     modified = broker_modify_order(
         record["account_id"], _current_order_no(record), record["ticker"], quantity, price, record["venue"]
@@ -830,7 +913,9 @@ def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float:
         distance = initial * (MIX_FOLLOW_LIMIT_PCT / 100.0)
     else:
         distance = initial * (float(strategy["config"]["trigger_pct"]) / 100.0) * WITHDRAWAL_GAP_FRACTION
-    return round(initial + distance if record["side"] == "buy" else initial - distance, 6)
+    limit = round(initial + distance if record["side"] == "buy" else initial - distance, 6)
+    override = record.get("amount_limit_override")
+    return min(limit, override["max_price"]) if override else limit
 
 
 def follow_record(order_id: Any) -> dict[str, Any] | None:
