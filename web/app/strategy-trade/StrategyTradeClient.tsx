@@ -16,7 +16,7 @@ import {
   tickerColumn,
 } from "@/lib/grid-cells";
 import type { HoldingsGroup } from "@/lib/holdings-store";
-import { formatSlashDateCommaWeekday } from "@/lib/datetime";
+import { formatKstDateTime, formatSlashDateCommaWeekday } from "@/lib/datetime";
 import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
 import { useFitDensity } from "@/lib/use-fit-one-line";
 import { formatCurrencyPrice, formatPrice } from "@/lib/price-format";
@@ -65,7 +65,8 @@ type Status = {
   held_count: number;
   waiting_first_entry: boolean;
   // 다음 판정 시각(한국시간 "HH:MM", 구간 진행 중이면 그 구간)과 지금 신호를 낼 수 있는지.
-  judge_time: string;
+  judge_time: string | null;
+  judge_at: string | null;
   judge_open: boolean;
   held_quantity: number;
   // 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률(%) — 보유가 없으면 null.
@@ -259,8 +260,6 @@ type View = {
     max_amount: number | null;
     used_amount: number;
   } | null;
-  /** 계좌 국가의 판정 구간 — 다음(진행 중이면 지금) 구간 시작 시각(한국시간)과 구간 안인지. 계좌가 없으면 null. */
-  judge: { time: string; open: boolean } | null;
 };
 
 /** 접으면 핵심 지표를 한 줄에, 펼치면 계좌 지표 전체를 세로로 표시한다. */
@@ -714,138 +713,77 @@ type TradeListRow = DraftRow & {
   todayTrades?: SessionTrade[];
   todayTradeCount?: { buy: number; sell: number };
   recentTradeCount?: { buy: number; sell: number };
-  tradeUntil?: TradeUntil;
+  tradeSignal?: TradeSignal;
 } & Partial<HoldingsRow>;
 
-type TradeUntil =
-  | { kind: "entry"; open: boolean }
-  | {
-      kind: "range";
-      buyPct: number | null;
-      sellPct: number | null;
-      buyReached: boolean;
-      sellReached: boolean;
-      tooltip: string;
-      sortKey: number;
-    };
+/** '신호' 칸 — 다음 판정에 나갈 신호(닿았으면 시각·회차, 아니면 가까운 쪽까지 남은 %). */
+type TradeSignal = { text: string; side: "buy" | "sell"; reached: boolean; tooltip: string; sortKey: number };
 
-function buildTradeUntil(status: Status | undefined): TradeUntil | undefined {
+function judgeWhen(status: Status): string | null {
+  if (status.judge_open) return "지금";
+  return status.judge_time;
+}
+
+function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   if (!status) return undefined;
+  const when = judgeWhen(status);
+  const whenTooltip = status.judge_at ? `다음 판정 ${formatKstDateTime(status.judge_at)}` : "원장 갱신 뒤 판정";
+  const reachedNote = " · 그 시각 가격이 선을 벗어나 있으면 신호가 나가지 않습니다";
   if (status.waiting_first_entry) {
-    return { kind: "entry", open: status.judge_open };
+    return {
+      text: when ? `${when} 1호 매수` : "원장 갱신 대기",
+      side: "buy",
+      reached: true,
+      tooltip: `보유가 없어 다음 판정에 현재가로 1호를 삽니다 · ${whenTooltip}`,
+      sortKey: -1,
+    };
   }
   const buyPct = status.next_buy_drop_pct ?? null;
   const sellPct = status.next_sell_rise_pct ?? null;
-  if (buyPct == null && sellPct == null) return undefined;
-  const tooltipParts: string[] = [];
-  if (buyPct != null && status.next_round != null) {
-    tooltipParts.push(`${status.next_round}호 매수 ${formatSigned(buyPct)}`);
+  const buyText = buyPct == null || status.next_round == null ? null : `${Math.abs(buyPct).toFixed(1)}% 내리면 ${status.next_round}호 매수`;
+  const sellText = sellPct == null || status.next_sell_round == null ? null : `${sellPct.toFixed(1)}% 오르면 ${status.next_sell_round}호 매도`;
+  const both = [buyText, sellText].filter(Boolean).join(" / ");
+  // 신호는 한 번에 하나라 매도가 닿아 있으면 매도가 먼저다.
+  if (sellPct != null && sellPct <= 0 && status.next_sell_round != null) {
+    return {
+      text: when ? `${when} ${status.next_sell_round}호 매도` : "원장 갱신 대기",
+      side: "sell",
+      reached: true,
+      tooltip: `${whenTooltip}${reachedNote}`,
+      sortKey: -2,
+    };
   }
-  if (sellPct != null && status.next_sell_round != null) {
-    tooltipParts.push(`${status.next_sell_round}호 매도 ${formatSigned(sellPct)}`);
+  if (buyPct != null && buyPct >= 0 && status.next_round != null) {
+    return {
+      text: when ? `${when} ${status.next_round}호 매수` : "원장 갱신 대기",
+      side: "buy",
+      reached: true,
+      tooltip: `${whenTooltip}${reachedNote}${sellText ? ` / ${sellText}` : ""}`,
+      sortKey: -1,
+    };
   }
-  const buyReached = buyPct != null && buyPct >= 0;
-  const sellReached = sellPct != null && sellPct <= 0;
-  const sortKey = sellReached
-    ? -2
-    : buyReached
-      ? -1
-      : Math.min(buyPct == null ? Infinity : Math.abs(buyPct), sellPct == null ? Infinity : Math.abs(sellPct));
-  return {
-    kind: "range",
-    buyPct,
-    sellPct,
-    buyReached,
-    sellReached,
-    tooltip: tooltipParts.join(" / "),
-    sortKey,
-  };
+  const buyDist = buyText == null ? Infinity : Math.abs(buyPct!);
+  const sellDist = sellText == null ? Infinity : sellPct!;
+  if (!Number.isFinite(buyDist) && !Number.isFinite(sellDist)) return undefined;
+  const sell = sellDist < buyDist;
+  return { text: (sell ? sellText : buyText)!, side: sell ? "sell" : "buy", reached: false, tooltip: both, sortKey: Math.min(buyDist, sellDist) };
 }
 
-/** 보유 중에는 매수(좌)~매도(우) 구간 안 현재가 위치 게이지를, 미보유 시에는 1호 매수 대기(판정 시각은 헤더)를 그린다. */
-function TradeUntilCell({ item }: { item: TradeUntil | undefined }) {
+function TradeSignalCell({ item }: { item: TradeSignal | undefined }) {
   if (!item) {
     return <div style={{ width: "100%", textAlign: "right", color: "var(--text-muted)" }}>-</div>;
   }
-  if (item.kind === "entry") {
-    const text = item.open ? "지금 1호 매수" : "1호 매수 대기";
-    return (
-      <div
-        style={{
-          width: "100%",
-          textAlign: "right",
-          color: item.open ? BUY_BADGE_COLOR : "var(--text-muted)",
-          fontWeight: item.open ? 700 : 500,
-        }}
-      >
-        {text}
-      </div>
-    );
-  }
-  const { buyPct, sellPct, buyReached, sellReached } = item;
-  if (buyPct == null || sellPct == null) {
-    const isSell = sellPct != null;
-    const color = isSell ? SELL_BADGE_COLOR : BUY_BADGE_COLOR;
-    const reached = isSell ? sellReached : buyReached;
-    const pct = (isSell ? sellPct : buyPct)!;
-    const text = reached
-      ? (isSell ? "매도 도달" : "매수 도달")
-      : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${isSell ? "매도" : "매수"}`;
-    return <div style={{ width: "100%", textAlign: "right", color, fontWeight: 700 }}>{text}</div>;
-  }
-  const buyDist = buyReached ? 0 : Math.abs(buyPct);
-  const sellDist = sellReached ? 0 : Math.abs(sellPct);
-  const total = buyDist + sellDist;
-  const ratio = total > 0 ? Math.min(1, Math.max(0, buyDist / total)) : 0.5;
-  const dotColor = ratio <= 0.35 ? BUY_BADGE_COLOR : ratio >= 0.65 ? SELL_BADGE_COLOR : "var(--text-muted)";
-  const buyText = buyReached ? "도달" : `${buyPct.toFixed(1)}%`;
-  const sellText = sellReached ? "도달" : `+${sellPct.toFixed(1)}%`;
-  const labelStyle: React.CSSProperties = { fontSize: "calc(var(--fs-sm) * 0.75)", fontWeight: 500, opacity: 0.85 };
   return (
-    <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 3, width: "100%", height: "100%", lineHeight: 1.1 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: "calc(var(--fs-sm) * 0.85)", fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>
-        <span style={{ color: BUY_BADGE_COLOR }}>
-          <span style={{ ...labelStyle, marginRight: 3 }}>매수</span>
-          {buyText}
-        </span>
-        <span style={{ color: SELL_BADGE_COLOR }}>
-          {sellText}
-          <span style={{ ...labelStyle, marginLeft: 3 }}>매도</span>
-        </span>
-      </div>
-      <div
-        style={{
-          position: "relative",
-          height: 5,
-          borderRadius: 999,
-          background: `linear-gradient(90deg, ${BUY_BADGE_COLOR} 0%, rgba(148,163,184,0.28) 50%, ${SELL_BADGE_COLOR} 100%)`,
-        }}
-      >
-        <span
-          style={{
-            position: "absolute",
-            left: "50%",
-            top: 0,
-            bottom: 0,
-            width: 1,
-            background: "rgba(148,163,184,0.65)",
-          }}
-        />
-        <span
-          style={{
-            position: "absolute",
-            top: "50%",
-            left: `${(ratio * 100).toFixed(1)}%`,
-            width: 9,
-            height: 9,
-            borderRadius: "50%",
-            background: dotColor,
-            border: "1.5px solid var(--panel, #fff)",
-            boxShadow: "0 0 0 1px rgba(15,23,42,0.18)",
-            transform: "translate(-50%, -50%)",
-          }}
-        />
-      </div>
+    <div
+      style={{
+        width: "100%",
+        textAlign: "right",
+        color: item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR,
+        fontWeight: item.reached ? 700 : 500,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {item.text}
     </div>
   );
 }
@@ -1172,7 +1110,7 @@ function AccountSettingsCard({
         recentTradeCount: status?.recent_buy_count != null && status?.recent_sell_count != null
           ? { buy: status.recent_buy_count, sell: status.recent_sell_count }
           : undefined,
-        tradeUntil: buildTradeUntil(row.mode === "disabled" ? undefined : status),
+        tradeSignal: buildTradeSignal(row.mode === "disabled" ? undefined : status),
         memo: memos[row.ticker] ?? "",
         statusRounds: validStrategy ? validStrategy.rounds.filter(hasRoundStatus) : [],
         current_price: price == null ? undefined : String(price),
@@ -1355,26 +1293,17 @@ function AccountSettingsCard({
         ...(column.field === "pct"
           ? [
             {
-              colId: "tradeUntil",
-              headerName: view.judge ? `거래까지 (${view.judge.open ? "판정 중" : `다음 판정 ${view.judge.time}`})` : "거래까지",
-              headerTooltip: "보유 중이면 매수선(좌)~매도선(우) 사이 현재가 위치, 보유 0주이면 1호 매수 대기. 신호는 아침·마감 전 판정 구간에서만 구간마다 한 번 낸다",
-              width: 148,
-              minWidth: 140,
+              colId: "tradeSignal",
+              headerName: "신호",
+              headerTooltip: "다음 판정(아침·마감 전, 구간마다 한 번)에 나갈 신호 — 선에 닿았으면 판정 시각과 회차, 아니면 가까운 쪽까지 남은 %",
+              width: 180,
+              minWidth: 160,
               cellStyle: { display: "flex", alignItems: "center" },
-              valueGetter: ({ data }) => {
-                const item = data?.tradeUntil;
-                if (!item) return null;
-                if (item.kind === "range") return item.sortKey;
-                return item.open ? -1 : 10_000;
-              },
-              tooltipValueGetter: ({ data }) => {
-                const item = data?.tradeUntil;
-                if (!item) return undefined;
-                return item.kind === "entry" ? "보유가 없어 다음 판정 구간에 현재가로 1호를 산다" : item.tooltip;
-              },
+              valueGetter: ({ data }) => data?.tradeSignal?.sortKey ?? null,
+              tooltipValueGetter: ({ data }) => data?.tradeSignal?.tooltip,
               cellRenderer: ({ data, node }: { data?: TradeListRow; node?: { rowPinned?: unknown } }) => {
                 if (!data || data.is_group || node?.rowPinned) return null;
-                return <TradeUntilCell item={data.tradeUntil} />;
+                return <TradeSignalCell item={data.tradeSignal} />;
               },
             } satisfies ColDef<TradeListRow>,
             sessionTradeColumn(view.market_date, currency),
@@ -1430,7 +1359,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, view.judge, currency]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, currency]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",
@@ -2222,7 +2151,7 @@ function StrategySection({
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>{canSell ? "매수 정지" : "정지"}</span>
         ) : status.waiting_first_entry ? (
           <span style={{ fontWeight: 700 }}>
-            1호 진입 대기 — {status.judge_time} 매수 예정
+            1호 진입 대기 — {status.judge_time ?? "원장 갱신 뒤"} 매수 예정
           </span>
         ) : status.next_round == null ? (
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>회차 소진 — 매도 대기</span>
@@ -2385,7 +2314,7 @@ function StrategySection({
                         <span style={{ color: BUY_BADGE_COLOR, fontWeight: 700 }}>
                           {row.buy_limit != null
                             ? `다음 매수 ${formatPrice(row.buy_limit, currency)}`
-                            : `${status.judge_time} 매수 예정`}
+                            : `${status.judge_time ?? "원장 갱신 뒤"} 매수 예정`}
                           {row.cash_short ? (
                             <span style={{ marginLeft: 6, color: "var(--text-muted)", fontWeight: 400 }}>한도 소진</span>
                           ) : null}

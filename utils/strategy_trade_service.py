@@ -592,27 +592,15 @@ def _load_ticker_status(
     }
 
 
-def _judge_schedule(country: ladder.Country, *, now: datetime) -> tuple[int | None, datetime]:
-    """지금 들어 있는 판정 구간 번호(0 아침·1 마감 전, 밖이면 None)와 다음(진행 중이면 지금) 구간 시작 시각(KST).
+def _current_window(country: ladder.Country, now_local: datetime) -> int | None:
+    """지금 들어 있는 판정 구간 번호(0 아침·1 마감 전) — 거래일이 아니거나 구간 밖이면 None."""
+    from utils.market_session import _is_trading_day
 
-    구간이 열려 있어도 거래일·거래 시간 판정은 따로 한다(`_judge_open`).
-    """
-    from utils.market_session import _is_trading_day, _next_trading_day
-
-    now_local = _market_now(country, now)
-    today_local = now_local.date()
-    windows = JUDGE_WINDOWS[country]
-    trading_day = _is_trading_day(country, today_local)
-    current = next(
-        (idx for idx, (start, end) in enumerate(windows) if trading_day and start <= now_local.time() < end), None
+    if not _is_trading_day(country, now_local.date()):
+        return None
+    return next(
+        (idx for idx, (start, end) in enumerate(JUDGE_WINDOWS[country]) if start <= now_local.time() < end), None
     )
-    upcoming = next((start for start, end in windows if now_local.time() < end), None)
-    if trading_day and upcoming is not None:
-        day, start_time = today_local, upcoming
-    else:
-        day, start_time = _next_trading_day(country, today_local), windows[0][0]
-    start = datetime.combine(day, start_time, tzinfo=now_local.tzinfo)
-    return current, start.astimezone(KST)
 
 
 def _window_used(country: ladder.Country, window: int, ledger: Ledger, zone: Any) -> bool:
@@ -625,30 +613,39 @@ def _window_used(country: ladder.Country, window: int, ledger: Ledger, zone: Any
     return any(datetime.fromisoformat(at) >= morning_end for at in order_times)
 
 
-def _judge_header(country: ladder.Country) -> dict[str, Any]:
-    """화면 '거래까지' 헤더에 보일 판정 구간 — 같은 국가 전략은 모두 같은 구간이다."""
-    window, start = _judge_schedule(country, now=datetime.now(KST))
-    return {"time": f"{start:%H:%M}", "open": window is not None}
+def _next_judge_at(country: ladder.Country, ledger: Ledger, now_local: datetime) -> datetime:
+    """다음에 쓸 수 있는 판정 구간의 시작 시각(KST, 진행 중이면 그 구간) — 이미 쓴 구간은 건너뛴다."""
+    from utils.market_session import _is_trading_day, _next_trading_day
+
+    today_local = now_local.date()
+    windows = JUDGE_WINDOWS[country]
+    if _is_trading_day(country, today_local):
+        for idx, (start, end) in enumerate(windows):
+            if now_local.time() < end and not _window_used(country, idx, ledger, now_local.tzinfo):
+                return datetime.combine(today_local, start, tzinfo=now_local.tzinfo).astimezone(KST)
+    day = _next_trading_day(country, today_local)
+    return datetime.combine(day, windows[0][0], tzinfo=now_local.tzinfo).astimezone(KST)
 
 
 def _judge_open(
     kind: ladder.InstrumentKind, country: ladder.Country, ledger: Ledger, *, now: datetime
-) -> tuple[bool, datetime]:
-    """지금 이 종목에 신호를 낼 수 있는지(판정 구간 안·거래 중·그 구간 미사용)와 다음 판정 시작 시각(KST).
+) -> tuple[bool, datetime | None]:
+    """지금 이 종목에 신호를 낼 수 있는지(판정 구간 안·거래 중·그 구간 미사용)와 다음에 쓸 수 있는 판정 시각(KST).
 
-    원장이 오늘 세션 것이 아니면 오늘 주문을 몰라 판정하지 않는다.
+    원장이 오늘 세션 것이 아니면 오늘 주문을 몰라 판정하지 않고 다음 판정 시각도 None 이다.
     """
     from utils.market_session import is_instrument_trading_time
 
-    window, start = _judge_schedule(country, now=now)
+    if ledger.as_of != session_trade_date(country, now):
+        return False, None
     now_local = _market_now(country, now)
+    window = _current_window(country, now_local)
     allowed = (
         window is not None
         and is_instrument_trading_time(country, kind, now=now_local)
-        and ledger.as_of == session_trade_date(country, now)
         and not _window_used(country, window, ledger, now_local.tzinfo)
     )
-    return allowed, start
+    return allowed, _next_judge_at(country, ledger, now_local)
 
 
 def _market_now(country: ladder.Country, now: datetime | None) -> datetime:
@@ -960,7 +957,6 @@ def _build_strategy_view(
     last_fill = regular_lots[-1].price if regular_lots else None
     # 신호는 판정 구간(아침·마감 전)에서만, 구간마다 한 번 낸다 — 매수·매도·1호 모두 같다.
     signal_open, judge_at = _judge_open(kind, country, ledger, now=datetime.now(KST))
-    judge_time = f"{judge_at:%H:%M}"
     close_entry = buy_allowed and held_rounds == 0 and signal_open
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
@@ -1144,9 +1140,10 @@ def _build_strategy_view(
             "held_count": held_rounds,
             # 회차 수 0(대기) 전략은 1호도 사지 않는다.
             "waiting_first_entry": buy_allowed and held_rounds == 0 and max_rounds > 0,
-            # 다음 판정 시각(한국시간, 구간 진행 중이면 그 구간)과 지금 신호를 낼 수 있는지.
-            "judge_time": judge_time,
-            "judge_at": judge_at.isoformat(),
+            # 다음에 쓸 수 있는 판정 시각(한국시간, 진행 중이면 그 구간·이미 쓴 구간은 건너뜀)과 지금 신호를 낼 수
+            # 있는지. 원장이 오늘 것이 아니면 시각을 모른다(None).
+            "judge_time": f"{judge_at:%H:%M}" if judge_at is not None else None,
+            "judge_at": judge_at.isoformat() if judge_at is not None else None,
             "judge_open": signal_open,
             "next_round": (held_rounds + 1) if buy_allowed and held_rounds < max_rounds else None,
             "next_ticker": ticker if buy_allowed and held_rounds < max_rounds else None,
@@ -1545,8 +1542,6 @@ def load_strategy_trade_view(account_id: str | None) -> dict[str, Any]:
         "account_id": selected,
         "country_code": country,
         "market_date": session_trade_date(country, datetime.now(KST)).isoformat() if country is not None else None,
-        # 계좌 국가의 판정 구간 — 다음(진행 중이면 지금) 구간 시작 시각(한국시간)과 구간 안인지.
-        "judge": _judge_header(country) if country is not None else None,
         "slack_enabled": account["slack_enabled"],
         "groups": _normalize_trade_groups(account.get("groups", [])),
         "pool_options": pool_options(list(pools)),

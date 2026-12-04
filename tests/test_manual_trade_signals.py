@@ -1717,11 +1717,12 @@ class ManualOrdersTest(TestCase):
             (15, 9, 59, 1, "15:00"),
             (15, 10, 0, None, "09:20"),
         )
+        empty = ledger.Ledger(0, (), (), (), "", "kor", "2026-11-30", 0, ())
         for hour, minute, second, window, next_time in cases:
             now = datetime(2026, 11, 30, hour, minute, second, tzinfo=trade_service.KST)
             with self.subTest(now=now):
-                current, start = trade_service._judge_schedule("kor", now=now)
-                self.assertEqual((current, f"{start:%H:%M}"), (window, next_time))
+                self.assertEqual(trade_service._current_window("kor", now), window)
+                self.assertEqual(f"{trade_service._next_judge_at('kor', empty, now):%H:%M}", next_time)
 
     def _judged(self, now: datetime, order_times: tuple[str, ...], *, held: bool) -> dict:
         """판정 구간 규칙으로 만든 전략 현황 — 보유 1회차(매도가 도달) 또는 보유 없음(1호 대기)."""
@@ -1772,22 +1773,33 @@ class ManualOrdersTest(TestCase):
         morning = self._judged(datetime(2026, 11, 30, 9, 25, tzinfo=trade_service.KST), sold, held=False)
         self.assertFalse(morning["rounds"][0]["buy_reached"])
         self.assertFalse(morning["status"]["judge_open"])
-        self.assertEqual(morning["status"]["judge_time"], "09:20")
+        # 아침 구간을 이미 썼으니 다음 판정은 마감 전 구간이다.
+        self.assertEqual(morning["status"]["judge_time"], "15:00")
         closing = self._judged(datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST), sold, held=False)
         self.assertTrue(closing["rounds"][0]["buy_reached"])
         self.assertTrue(closing["rounds"][0]["close_entry"])
         self.assertEqual(closing["status"]["judge_at"], "2026-11-30T15:00:00+09:00")
+        # 마감 전 구간까지 쓰면 다음 판정은 다음 거래일 아침이다.
+        both = self._judged(
+            datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST),
+            (*sold, "2026-11-30T15:01:00+09:00"),
+            held=False,
+        )
+        self.assertFalse(both["status"]["judge_open"])
+        self.assertEqual(both["status"]["judge_at"], "2026-12-01T09:20:00+09:00")
 
     def test_judge_schedule_skips_weekends_after_close_or_on_holiday(self):
+        empty = ledger.Ledger(0, (), (), (), "", "kor", "2026-11-27", 0, ())
         for now, expected in (
             (datetime(2026, 11, 27, 15, 10, tzinfo=trade_service.KST), datetime(2026, 11, 30, 9, 20)),
             (datetime(2026, 11, 28, 12, 0, tzinfo=trade_service.KST), datetime(2026, 11, 30, 9, 20)),
             (datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST), datetime(2026, 11, 30, 15, 0)),
         ):
             with self.subTest(now=now):
-                window, start = trade_service._judge_schedule("kor", now=now)
-                self.assertIsNone(window)
-                self.assertEqual(start, expected.replace(tzinfo=trade_service.KST))
+                self.assertIsNone(trade_service._current_window("kor", now))
+                self.assertEqual(
+                    trade_service._next_judge_at("kor", empty, now), expected.replace(tzinfo=trade_service.KST)
+                )
 
     def test_manual_first_entry_allowed_when_automatic_entry_is_skipped(self):
         self.strategy["rounds"][0].update(buy_reached=False, close_entry=False)

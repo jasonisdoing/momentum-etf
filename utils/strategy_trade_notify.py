@@ -294,6 +294,11 @@ def _confirm_line(pending: dict[str, Any], index: dict[str, Any] | None, country
     return build_confirm_line(f"{pending['round']}호 {pending['name']}", pending["action"], detail)
 
 
+def _judge_label(status: dict[str, Any]) -> str:
+    """다음 판정 시각(한국시간) — 원장이 오늘 것이 아니면 시각을 모른다고 적는다."""
+    return status["judge_time"] if status["judge_time"] is not None else "원장 갱신 뒤 판정"
+
+
 def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
     """전략 하나에서 지정가에 닿은 회차를 모은다. 없으면 빈 리스트."""
     sid = strategy_view["strategy_id"]
@@ -346,8 +351,6 @@ def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
                     "index": index,
                     "profit_pct": None,
                     "close_entry": row["close_entry"],
-                    # 판정 구간에 사는 1호의 그 구간 시각(한국시간) — 신호 문구에 쓴다.
-                    "entry_time": strategy_view["status"]["judge_time"],
                     "rebuy": False,
                     "fill_price": None,
                 }
@@ -530,7 +533,7 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
     elif next_row is not None and next_row["close_entry"]:
         parts.append(f"📉 *{status['next_round']}호 {status['judge_time']} 매수!*")
     elif status["waiting_first_entry"]:
-        parts.append(f"⏳ 1호 {status['judge_time']} 매수 예정")
+        parts.append(f"⏳ 1호 {_judge_label(status)} 매수 예정")
     elif drop >= 0 and status["sell_pending"]:
         parts.append(f"📉 {status['next_round']}호 매수가 도달 — {status['next_sell_round']}호 매도 체결 뒤 매수")
     elif drop >= 0:
@@ -560,7 +563,7 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
     def plan_text(row: dict[str, Any]) -> str:
         """매수 예정 — 보유가 없으면 회차 가격이 없어 다음 판정 시각(한국시간)을 적는다."""
         if row["buy_index"] is None:
-            return f"{status['judge_time']} 매수 예정"
+            return f"{_judge_label(status)} 매수 예정"
         return f"매수 예정 {_level(row['buy_index'], country)}"
 
     for row in strategy_view["rounds"]:
