@@ -1692,6 +1692,14 @@ class ManualOrdersTest(TestCase):
             summary = trade_service._realized_summary(snapshot, market_date="2026-12-03")
             self.assertEqual(summary["today_buy_count"], 1, country)
             self.assertEqual(summary["today_sell_count"], 1, country)
+            self.assertEqual(
+                summary["today_trades"],
+                [
+                    {"side": "buy", "price": 120.0, "shares": 3},
+                    {"side": "sell", "price": 130.0, "shares": 2},
+                ],
+                country,
+            )
             self.assertEqual(summary["today_buy_amount"], 360.0, country)
             self.assertEqual(summary["today_sell_amount"], 260.0, country)
             self.assertEqual(summary["realized_today"], 20.0, country)

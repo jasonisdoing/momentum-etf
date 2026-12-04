@@ -70,6 +70,7 @@ type Status = {
   average_price: number | null;
   average_profit_pct: number | null;
   realized_today?: number;
+  today_trades?: SessionTrade[];
   today_buy_count?: number;
   today_sell_count?: number;
   recent_buy_count?: number;
@@ -88,6 +89,7 @@ type Status = {
 };
 
 type TradeSide = "buy" | "sell";
+type SessionTrade = { side: TradeSide; price: number; shares: number };
 /** 회차 표의 체결 뱃지 — 짝 번호(`pairs`)는 매수는 자기 번호, 매도는 판 매수의 번호다(최근 30일 안 매수만). */
 /** 체결 출처 — 백엔드 `strategy_trade_ledger.SOURCE_*`. */
 type FillSource = "auto" | "confirmed" | "manual_order" | "api" | "hts";
@@ -698,6 +700,7 @@ type TradeListRow = DraftRow & {
   /** 회차 기준 실현손익·합계 손익(원) — 아래 손익 요약(`history_summary`)과 같은 값. */
   realized_krw?: number;
   total_krw?: number;
+  todayTrades?: SessionTrade[];
   todayTradeCount?: { buy: number; sell: number };
   recentTradeCount?: { buy: number; sell: number };
   tradeUntil?: TradeUntil;
@@ -940,6 +943,39 @@ function tradeCountColumn(
     },
   };
 }
+function sessionTradeColumn(marketDate: string | null, currency: string): ColDef<TradeListRow> {
+  const counts = tradeCountColumn(
+    "todayTradeCount",
+    marketDate ? `거래(${formatSlashDateCommaWeekday(marketDate)})` : "거래",
+    "거래 세션의 체결 순서. 사고팔기 합계 행은 매수·매도 횟수.",
+  );
+  const renderCounts = counts.cellRenderer;
+  return {
+    ...counts,
+    autoHeight: true,
+    cellClass: ({ data }) => data?.todayTrades?.length ? "strategyTradeSessionTradesCell" : undefined,
+    cellStyle: ({ data }) => data?.todayTrades?.length ? { paddingInline: "5px" } : null,
+    cellRenderer: (params: { data?: TradeListRow }) => {
+      const trades = params.data?.todayTrades;
+      if (!trades?.length) return renderCounts(params);
+      return (
+        <span className="strategyTradeSessionTrades">
+          {trades.map(({ side, price, shares }, index) => (
+            <span
+              key={index}
+              className="strategyTradeHistoryMark strategyTradeSessionTrade"
+              style={{ color: FILL_COLORS[side] }}
+              title={`${FILL_LABELS[side]} · 체결가 ${formatPrice(price, currency)} · ${shares.toLocaleString()}주`}
+            >
+              {FILL_LABELS[side]}
+            </span>
+          ))}
+        </span>
+      );
+    },
+  };
+}
+
 const tradeGridTheme = createAppGridTheme();
 const EMPTY_TRADE_ROWS: TradeListRow[] = [];
 /** 두 그리드(계좌 행·사고팔기 행) 공통 옵션. */
@@ -1171,6 +1207,7 @@ function AccountSettingsCard({
         pnl_krw: pnl && rate != null ? pnl.unrealized * rate : undefined,
         realized_krw: pnl && rate != null ? pnl.realized * rate : undefined,
         total_krw: pnl && rate != null ? pnl.total * rate : undefined,
+        todayTrades: status?.today_trades,
         todayTradeCount: status?.today_buy_count != null && status?.today_sell_count != null
           ? { buy: status.today_buy_count, sell: status.today_sell_count }
           : undefined,
@@ -1362,8 +1399,8 @@ function AccountSettingsCard({
               colId: "tradeUntil",
               headerName: "거래까지",
               headerTooltip: "보유 중이면 매수선(좌)~매도선(우) 사이 현재가 위치, 보유 0주이면 다음 1호 매수까지 남은 시간",
-              width: 176,
-              minWidth: 160,
+              width: 148,
+              minWidth: 140,
               cellStyle: { display: "flex", alignItems: "center" },
               valueGetter: ({ data }) => {
                 const item = data?.tradeUntil;
@@ -1383,11 +1420,7 @@ function AccountSettingsCard({
                 return <TradeUntilCell item={data.tradeUntil} nowMs={nowMs} />;
               },
             } satisfies ColDef<TradeListRow>,
-            tradeCountColumn(
-              "todayTradeCount",
-              view.market_date ? `거래(${formatSlashDateCommaWeekday(view.market_date)})` : "거래",
-              view.market_date ? `${view.market_date} 거래 세션 매수 / 매도 체결 횟수` : "당일 거래 세션 매수 / 매도 체결 횟수",
-            ),
+            sessionTradeColumn(view.market_date, currency),
             tradeCountColumn("recentTradeCount", "거래(30일)", "최근 30일(달력) 매수 / 매도 체결 횟수"),
             {
               field: "heldRounds", headerName: "보유", headerTooltip: "보유 회차 / 저장된 전체 회차", width: 64, type: "rightAligned",
@@ -1440,7 +1473,7 @@ function AccountSettingsCard({
       valueGetter: (row) => (row?.is_label || row?.key === TOTAL_ROW_KEY || row?.key === TRADE_TOTAL_ROW_KEY ? null : row?.mdd_pct),
       isPartial: (row) => Boolean(row?.mdd_partial),
     }),
-  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, nowMs]);
+  ], [saving, onOpenSignal, onOpenFailure, updateRow, view.market_date, currency, nowMs]);
 
   const tradeRowClass = ({ data }: RowClassParams<TradeListRow>) => [
     data?.is_group || data?.key === TOTAL_ROW_KEY || data?.key === TRADE_TOTAL_ROW_KEY ? "assetsGroupRow" : "",

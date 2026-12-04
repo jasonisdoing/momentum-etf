@@ -5800,6 +5800,29 @@ a {
   font-weight: 700;
 }
 
+.strategyTradeSessionTradesCell .ag-cell-value {
+  width: 100%;
+  min-width: 0;
+}
+
+.strategyTradeSessionTrades {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 134px;
+  margin-inline-start: auto;
+  padding-block: 3px;
+}
+
+.strategyTradeSessionTrade {
+  width: 32px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  line-height: 18px;
+  text-align: center;
+}
+
 .strategyTradeDetailedTable {
   --trade-table-cell-padding: 8px;
   --trade-table-slot-padding: 2px;

@@ -863,6 +863,9 @@ def _realized_summary(ledger: Ledger, *, market_date: str) -> dict[str, Any]:
         ),
         "realized_recent": sum(t.realized for t in sells if t.realized is not None),
         "realized_unknown_sells": sum(1 for t in sells if t.realized is None),
+        "today_trades": [
+            {"side": "buy" if t.buy else "sell", "price": t.price, "shares": t.shares} for t in today_trades
+        ],
         "today_buy_count": sum(1 for t in today_trades if t.buy),
         "today_sell_count": sum(1 for t in today_trades if not t.buy),
         "recent_buy_count": sum(1 for t in ledger.trades if t.buy),
