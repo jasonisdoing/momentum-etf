@@ -1,9 +1,59 @@
 """관심목록 호주 ETF 지원·정규화·공개 응답 형식 단위 테스트."""
 
+from datetime import datetime, timedelta
 from unittest import TestCase, main
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from utils import watchlist_service
+
+
+class WatchlistHourChangeTest(TestCase):
+    def test_uses_nearest_earlier_premarket_bar_and_rejects_missing_baseline(self):
+        from utils.watchlist_hour_change import hourly_change_pct
+
+        for zone, open_hour, open_minute in (("America/New_York", 9, 30), ("Asia/Seoul", 9, 0)):
+            with self.subTest(zone=zone):
+                now = datetime(2026, 12, 4, open_hour, open_minute + 7, tzinfo=ZoneInfo(zone))
+                target = now - timedelta(hours=1)
+                points = [
+                    (int((target - timedelta(minutes=7)).timestamp() * 1000), 90),
+                    (int((target - timedelta(minutes=2)).timestamp() * 1000), 100),
+                    (int((target + timedelta(minutes=3)).timestamp() * 1000), 101),
+                ]
+                self.assertAlmostEqual(hourly_change_pct(points, 102, now), 2)
+                self.assertIsNone(hourly_change_pct([points[0], points[2]], 102, now))
+
+    def test_quote_response_requests_hourly_history_only_for_korean_and_us_regular_lists(self):
+        from fastapi_app.routes.quotes import get_quotes
+        from services import price_service
+
+        for country, session, enabled, expected in (
+            ("kor", "regular", True, True),
+            ("us", "regular", True, True),
+            ("us", "premarket", True, False),
+            ("us", "regular", False, False),
+            ("kor", "closed", True, False),
+            ("au", "regular", True, False),
+        ):
+            with (
+                self.subTest(country=country, session=session, enabled=enabled),
+                patch.object(
+                    price_service, "get_realtime_snapshot_with_max_age", return_value={"AAA": {"nowVal": 102}}
+                ),
+                patch.object(price_service, "get_realtime_cache_meta", return_value={"is_stale": False}),
+                patch.object(
+                    price_service,
+                    "quote_session_changes",
+                    return_value={"session": session, "show_extended": session == "premarket", "changes": {}},
+                ),
+                patch("utils.watchlist_hour_change.watchlist_hour_change", return_value=2) as hourly,
+            ):
+                result = get_quotes(country, "AAA", "watchlist", None, hour_change=enabled)
+                self.assertEqual(result["show_hour_change"], expected)
+                quote = result["quotes"]["AAA"]
+                self.assertEqual("hour_change_pct" in quote, expected)
+                self.assertEqual(hourly.call_count, int(expected))
 
 
 class WatchlistAustraliaPoolTest(TestCase):

@@ -1,6 +1,7 @@
 export type WatchQuote = {
   price: number | null; change_pct: number | null;
   regular_change_pct?: number | null; extended_change_pct?: number | null; regular_change_pending?: boolean;
+  hour_change_pct?: number | null;
   extended_source?: "futures";
   delay_label?: string | null; refresh_ok: boolean;
 };

@@ -47,7 +47,7 @@ def _latest_trading_day_points(country: str, candles: list[dict]) -> dict:
     return {"trading_date": day.isoformat(), "points": selected}
 
 
-def _load_reference_chart(symbol: str) -> dict:
+def load_reference_chart_closes(symbol: str, interval_minutes: int, count: int):
     import yfinance as yf
 
     from services.price_service import reference_quote_source_symbol
@@ -60,8 +60,8 @@ def _load_reference_chart(symbol: str) -> dict:
         candles = fetch_toss_stock_candles(
             reference_quote_source_symbol(symbol),
             securities_type=item["chart_type"],
-            interval=f"min:{_INTERVAL_MINUTES}",
-            count=97,
+            interval=f"min:{interval_minutes}",
+            count=count,
         )
         close = pd.Series(
             [candle["c"] for candle in candles],
@@ -70,13 +70,18 @@ def _load_reference_chart(symbol: str) -> dict:
     elif item["source"] in {"fx", "yahoo"}:
         with yfinance_lock():
             bars = yf.Ticker(reference_quote_source_symbol(symbol)).history(
-                period="2d", interval=f"{_INTERVAL_MINUTES}m", timeout=8
+                period="2d", interval=f"{interval_minutes}m", timeout=8
             )
         close = bars["Close"].dropna() if not bars.empty else None
     else:
         raise ValueError(f"지원하지 않는 참고 시세 원천입니다: {item['source']}")
     if close is None or close.empty or close.index.tz is None:
         raise ValueError("시간대가 있는 매크로 차트 데이터를 받지 못했습니다.")
+    return close
+
+
+def _load_reference_chart(symbol: str) -> dict:
+    close = load_reference_chart_closes(symbol, _INTERVAL_MINUTES, 97)
     end = close.index.max()
     selected = close[close.index >= end - timedelta(hours=24)]
     points = [
@@ -95,6 +100,21 @@ def _load_reference_chart(symbol: str) -> dict:
     }
 
 
+def load_watchlist_stock_candles(country: str, symbol: str, interval_minutes: int, count: int) -> list[dict]:
+    interval = f"min:{interval_minutes}"
+    if country == "us":
+        code = resolve_toss_us_product_codes([symbol]).get(symbol)
+        if not code:
+            raise ValueError(f"{symbol}의 미국 종목 코드를 확인하지 못했습니다.")
+        return fetch_toss_candles(code, interval=interval, count=count)
+
+    import re
+
+    if not re.fullmatch(r"[0-9A-Z]{6}", symbol):
+        raise ValueError("한국 종목코드는 영문·숫자 6자리여야 합니다.")
+    return fetch_toss_stock_candles(f"A{symbol}", securities_type="kr-s", interval=interval, count=count)
+
+
 def load_watchlist_chart(country: str, ticker: str) -> dict:
     if country not in {option["value"] for option in WATCHLIST_COUNTRIES}:
         raise ValueError("지원하지 않는 국가입니다.")
@@ -107,19 +127,7 @@ def load_watchlist_chart(country: str, ticker: str) -> dict:
     symbol = _stock_symbol(country, ticker)
 
     def fetch() -> dict:
-        if country == "us":
-            code = resolve_toss_us_product_codes([symbol]).get(symbol)
-            if not code:
-                raise ValueError(f"{symbol}의 미국 종목 코드를 확인하지 못했습니다.")
-            candles = fetch_toss_candles(code, interval=f"min:{_INTERVAL_MINUTES}", count=96)
-        else:
-            import re
-
-            if not re.fullmatch(r"[0-9A-Z]{6}", symbol):
-                raise ValueError("한국 종목코드는 영문·숫자 6자리여야 합니다.")
-            candles = fetch_toss_stock_candles(
-                f"A{symbol}", securities_type="kr-s", interval=f"min:{_INTERVAL_MINUTES}", count=96
-            )
+        candles = load_watchlist_stock_candles(country, symbol, _INTERVAL_MINUTES, 96)
         return {
             "country": country,
             "ticker": symbol,

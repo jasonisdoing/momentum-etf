@@ -7,11 +7,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from config import WATCHLIST_MARKET_CAP_TABS, WATCHLIST_REFERENCE_ITEMS, watchlist_quote_refresh_seconds
+from config import (
+    WATCHLIST_CHART_COUNTRIES,
+    WATCHLIST_MARKET_CAP_TABS,
+    WATCHLIST_REFERENCE_ITEMS,
+    watchlist_quote_refresh_seconds,
+)
 from fastapi_app.dependencies import require_internal_token
 
 router = APIRouter(prefix="/internal/quotes", tags=["quotes"])
@@ -23,6 +29,7 @@ def get_quotes(
     tickers: str = Query(..., description="쉼표로 구분한 티커 목록"),
     profile: Literal["standard", "watchlist", "market-cap"] = Query("standard"),
     _: None = Depends(require_internal_token),
+    hour_change: bool = False,
 ) -> dict:
     """티커별 현재가와 등락률을 돌려준다 — `{ticker: {price, change_pct}}`."""
     from services.price_service import (
@@ -48,6 +55,15 @@ def get_quotes(
     else:
         snapshot = get_realtime_snapshot(country, stocks)
     session_changes = quote_session_changes(country, stocks, snapshot) if watchlist else None
+    from utils.market_session import REGULAR
+
+    include_hour_change = (
+        hour_change
+        and country in WATCHLIST_CHART_COUNTRIES
+        and session_changes is not None
+        and session_changes["session"] == REGULAR
+    )
+    now = datetime.now().astimezone()
     futures_by_index = {}
     if profile == "market-cap" and session_changes is not None and session_changes["show_extended"]:
         tab = next((tab for tab in WATCHLIST_MARKET_CAP_TABS if tab["country"] == country), None)
@@ -80,6 +96,12 @@ def get_quotes(
                 quotes[ticker]["refresh_ok"] = meta is not None and meta["is_stale"] is False
         if session_changes is not None and ticker in session_changes["changes"]:
             quotes[ticker].update(session_changes["changes"][ticker])
+        if include_hour_change and quotes[ticker]["refresh_ok"] and entry.get("hasSessionTrade") is not False:
+            from utils.watchlist_hour_change import watchlist_hour_change
+
+            quotes[ticker]["hour_change_pct"] = watchlist_hour_change(
+                country, ticker, float(price), now, reference=ticker in reference_codes
+            )
         if ticker in futures_by_index:
             future = reference_quotes.get(futures_by_index[ticker], {})
             quotes[ticker].update(
@@ -88,5 +110,9 @@ def get_quotes(
             )
     result = {"quotes": quotes}
     if session_changes is not None:
-        result.update(session=session_changes["session"], show_extended=session_changes["show_extended"])
+        result.update(
+            session=session_changes["session"],
+            show_extended=session_changes["show_extended"],
+            show_hour_change=include_hour_change,
+        )
     return result

@@ -5,7 +5,7 @@
 }
 /* 국장은 숫자 컬럼만 필요한 폭으로 두고 남는 공간을 종목명에 배분한다. */
 .korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 6.5) calc(var(--fs-base) * 4.5); }
-.hasExtended { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
+.hasExtraQuoteColumn { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
 .toolbar {
   display: flex;
   align-items: center;
@@ -152,8 +152,9 @@ button.stockIdentity { min-height: 44px; cursor: pointer; }
 
 /* 리스트 모드에서 숫자와 종목 이름의 배치를 맞춘다. */
 .listMode { --quote-columns: minmax(0, 1fr) minmax(74px, 0.9fr) minmax(72px, 0.85fr); }
-.listMode.hasExtended { --quote-columns: minmax(0, 1fr) minmax(72px, 0.9fr) minmax(68px, 0.85fr) minmax(68px, 0.85fr); }
+.listMode.hasExtraQuoteColumn { --quote-columns: minmax(0, 1fr) minmax(72px, 0.9fr) minmax(68px, 0.85fr) minmax(68px, 0.85fr); }
 .listMode.korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 5.2) calc(var(--fs-base) * 4.8); }
+.listMode.korean.hasExtraQuoteColumn { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 5.2) calc(var(--fs-base) * 4.2) calc(var(--fs-base) * 4.2); }
 .listMode .listChip:not([aria-pressed="true"]) { background: var(--bg-muted); color: var(--text-muted); }
 .listMode .viewSelect { background: var(--bg-muted); color: var(--ink); border-color: var(--line); }
 .listMode .columnHeader { min-height: 30px; padding: 6px 4px; font-size: var(--fs-sm); font-weight: 500; color: var(--text-muted); border-bottom: 1px solid var(--line); }
