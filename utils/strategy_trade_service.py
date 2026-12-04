@@ -1169,16 +1169,12 @@ def _build_strategy_view(
             **_realized_summary(ledger, market_date=session_trade_date(country, datetime.now(KST)).isoformat()),
             # 다음 회차를 살 현금이 없어 매수를 멈췄는지(한도 소진).
             "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
-            # 보유 회차의 매입원가 합(종목 통화) — 코어 사고팔기의 실현 기준 초과분 계산에 쓴다.
-            "held_cost": sum(lot.shares * lot.price for lot in regular_lots),
             # 판정 구간에 매수선에 닿았는데 현금만 모자라 신호를 못 낸 회차 — 코어 사고팔기 현금 보충 대상.
             "cash_blocked_buy": (
                 {"round": next_row["round"], "quantity": next_row["quantity"], "amount": next_row["buy_amount"]}
                 if next_row is not None and next_row["buy_cash_blocked"]
                 else None
             ),
-            # 다음 회차 한 번을 사는 데 드는 금액(종목 통화) — 매수가 막혔거나 회차가 다 찼으면 0.
-            "next_buy_amount": (next_row["buy_amount"] if buy_allowed and next_row is not None else 0.0),
             "budget_short": bool(buy_allowed and next_row is not None and next_row["budget_short"]),
         },
         # 증권사에 걸린 우리 기록에 없는(수동) 미체결 주문 — 슬랙 주문을 막는 근거다.

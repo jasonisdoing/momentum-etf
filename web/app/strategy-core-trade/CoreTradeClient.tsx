@@ -32,7 +32,7 @@ const gridTheme = createAppGridTheme();
 type PoolOption = PoolLabelSource & { country_code?: string | null };
 type UniverseRow = { ticker: string; name: string; daily_change_pct: number | null };
 
-type CoreSettings = { pool: string | null; principal: number | null; floor_pct: number | null };
+type CoreSettings = { pool: string | null; reserve_cash: number | null; floor_pct: number | null };
 type CoreView = {
   /** 계좌 설정에서 코어 사고팔기를 켠 계좌. */
   account_options: Array<AccountOptionBase & { country_code: string }>;
@@ -46,8 +46,7 @@ type CoreView = {
     core_value: number;
     trade_value: number;
     cash: number;
-    reserve: number;
-    realized_excess: number;
+    reserve_cash: number;
     spare_cash: number;
     sellable_core: number;
     action: "accumulate" | "replenish" | null;
@@ -104,7 +103,7 @@ function SummaryItem({ label, value, title }: { label: string; value: string; ti
   );
 }
 
-const ACTION_WORDS = { accumulate: "이익 적립", replenish: "현금 보충" } as const;
+const ACTION_WORDS = { accumulate: "코어 적립", replenish: "현금 보충" } as const;
 
 export function CoreTradeClient() {
   const toast = useToast();
@@ -115,7 +114,7 @@ export function CoreTradeClient() {
   const [coreView, setCoreView] = useState<CoreView | null>(null);
   // 코어 설정 입력 — 저장 전까지 화면 안에서만 바뀐다.
   const [corePool, setCorePool] = useState("");
-  const [principal, setPrincipal] = useState("");
+  const [reserveCash, setReserveCash] = useState("");
   const [floorPct, setFloorPct] = useState("");
   const [saving, setSaving] = useState(false);
   const [universe, setUniverse] = useState<UniverseRow[]>([]);
@@ -125,7 +124,7 @@ export function CoreTradeClient() {
   const applyCoreView = useCallback((next: CoreView) => {
     setCoreView(next);
     setCorePool(next.settings?.pool ?? "");
-    setPrincipal(next.settings?.principal == null ? "" : String(next.settings.principal));
+    setReserveCash(next.settings?.reserve_cash == null ? "" : String(next.settings.reserve_cash));
     setFloorPct(next.settings?.floor_pct == null ? "" : String(next.settings.floor_pct));
   }, []);
 
@@ -216,7 +215,7 @@ export function CoreTradeClient() {
   const savedSettings = coreView?.settings;
   const dirty =
     corePool !== (savedSettings?.pool ?? "") ||
-    principal !== (savedSettings?.principal == null ? "" : String(savedSettings.principal)) ||
+    reserveCash !== (savedSettings?.reserve_cash == null ? "" : String(savedSettings.reserve_cash)) ||
     floorPct !== (savedSettings?.floor_pct == null ? "" : String(savedSettings.floor_pct));
 
   const save = async () => {
@@ -229,7 +228,7 @@ export function CoreTradeClient() {
         body: JSON.stringify({
           account_id: view.account_id,
           core_trade_pool: corePool,
-          core_trade_principal: principal,
+          core_trade_reserve_cash: reserveCash,
           core_trade_floor_pct: floorPct,
         }),
       });
@@ -424,14 +423,14 @@ export function CoreTradeClient() {
                       ))}
                     </select>
                   </label>
-                  <label className="appLabeledField" title="사고팔기에 쓰는 돈의 기준 — 현금 + 사고팔기 매입원가가 이 금액을 넘는 실현이익을 코어로 옮긴다.">
-                    <span className="appLabeledFieldLabel">사고팔기 원금(만원)</span>
+                  <label className="appLabeledField" title="현금이 이 금액을 넘으면 넘는 만큼 코어를 산다 — 다시 찰 때까지 코어를 사지 않아 잦은 매매를 막는다.">
+                    <span className="appLabeledFieldLabel">예비 현금(만원)</span>
                     <input
                       className="form-control form-control-sm"
                       type="number" min={0} step="any" style={{ width: "9rem" }}
-                      value={principal}
+                      value={reserveCash}
                       disabled={saving}
-                      onChange={(event) => setPrincipal(event.target.value)}
+                      onChange={(event) => setReserveCash(event.target.value)}
                     />
                   </label>
                   <label className="appLabeledField" title="사고팔기 현금을 보충할 때도 코어를 이 비중 아래로는 팔지 않는다.">
@@ -463,10 +462,9 @@ export function CoreTradeClient() {
                 <SummaryItem label="코어 평가액" value={`${money(summary?.core_value)}${corePctText}`} title="코어 종목 평가액과 합계 대비 비중" />
                 <SummaryItem label="사고팔기 평가액" value={money(summary?.trade_value)} title="계좌 사고팔기 종목의 보유 평가액" />
                 <SummaryItem label="현금" value={money(summary?.cash)} title="계좌 통화 예수금" />
-                <SummaryItem label="다음 회차 몫" value={money(summary?.reserve)} title="사고팔기 종목들의 다음 회차 매수 금액 합 — 이만큼은 현금으로 남겨 둔다" />
-                <SummaryItem label="실현 초과분" value={money(summary?.realized_excess)} title="현금 + 사고팔기 매입원가 − 사고팔기 원금" />
+                <SummaryItem label="예비 현금" value={money(summary?.reserve_cash)} title="적립할 때 현금으로 남겨 두는 금액(계좌 통화)" />
                 <SummaryItem label="보충 가능 코어" value={money(summary?.sellable_core)} title="코어 최소 비중까지 팔 수 있는 금액" />
-                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="이익 적립 = min(실현 초과분, 현금 − 다음 회차 몫), 현금 보충 = 못 산 회차 금액 − 현금(최소 비중까지)" />
+                <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="적립 = 현금 − 예비 현금, 현금 보충 = 못 산 회차 금액 − 현금(최소 비중까지)" />
                 {summary && summary.blocked_buys.length > 0 ? (
                   <SummaryItem
                     label="보충 뒤 매수"

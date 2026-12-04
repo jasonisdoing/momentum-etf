@@ -69,7 +69,7 @@ EDITABLE_KEYS: tuple[str, ...] = (
     # 코어 사고팔기 설정 — 코어로 쓸 포트폴리오 전략의 종목풀, 사고팔기 원금(만원 — 사고팔기 회차 금액과 같은 단위),
     # 코어 최소 비중(%). 셋은 함께 저장하고, 코어 사고팔기를 끈 동안에도 남겨 둔다.
     "core_trade_pool",
-    "core_trade_principal",
+    "core_trade_reserve_cash",
     "core_trade_floor_pct",
     "broker_api",
     "URL",
@@ -520,8 +520,8 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
             cleaned[key] = _validate_pct(account_id, key, raw)
         elif key == "core_trade_pool":
             cleaned[key] = _validate_mix_pool(account_id, "코어", raw, values, existing_doc)
-        elif key == "core_trade_principal":
-            cleaned[key] = _validate_core_principal(account_id, raw)
+        elif key == "core_trade_reserve_cash":
+            cleaned[key] = _validate_core_reserve_cash(account_id, raw)
         elif key == "core_trade_floor_pct":
             if raw in (None, ""):
                 raise AccountSettingsStoreError(f"'{account_id}' 의 코어 최소 비중을 입력하세요.")
@@ -585,9 +585,9 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
                 f"{joined} + 현금 {cleaned['mix_cash_pct']}% = {round(total, 2)}%"
             )
 
-    core_keys = {"core_trade_pool", "core_trade_principal", "core_trade_floor_pct"}
+    core_keys = {"core_trade_pool", "core_trade_reserve_cash", "core_trade_floor_pct"}
     if core_keys.intersection(cleaned) and not core_keys.issubset(cleaned):
-        raise AccountSettingsStoreError("코어 종목풀·사고팔기 원금·코어 최소 비중을 함께 저장하세요.")
+        raise AccountSettingsStoreError("코어 종목풀·예비 현금·코어 최소 비중을 함께 저장하세요.")
 
     if existing_doc["env"] == ACCOUNT_ENV_MOCK:
         _validate_mock_limits(account_id, cleaned)
@@ -609,16 +609,16 @@ def _validate_values(account_id: str, values: dict[str, Any], existing_doc: dict
     return cleaned
 
 
-def _validate_core_principal(account_id: str, raw: Any) -> float:
-    """사고팔기 원금(만원) — 0보다 큰 숫자."""
+def _validate_core_reserve_cash(account_id: str, raw: Any) -> float:
+    """예비 현금(만원) — 0 이상 숫자(0 이면 남는 현금을 모두 코어로 적립)."""
     if raw in (None, ""):
-        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금을 입력하세요.")
+        raise AccountSettingsStoreError(f"'{account_id}' 의 예비 현금을 입력하세요.")
     try:
         amount = float(raw)
     except (TypeError, ValueError) as exc:
-        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금은 숫자여야 합니다: {raw}") from exc
-    if isinstance(raw, bool) or not math.isfinite(amount) or amount <= 0:
-        raise AccountSettingsStoreError(f"'{account_id}' 의 사고팔기 원금은 0보다 커야 합니다: {raw}")
+        raise AccountSettingsStoreError(f"'{account_id}' 의 예비 현금은 숫자여야 합니다: {raw}") from exc
+    if isinstance(raw, bool) or not math.isfinite(amount) or amount < 0:
+        raise AccountSettingsStoreError(f"'{account_id}' 의 예비 현금은 0 이상이어야 합니다: {raw}")
     return amount
 
 

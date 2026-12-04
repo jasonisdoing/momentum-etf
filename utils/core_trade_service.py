@@ -1,7 +1,7 @@
 """코어 사고팔기 화면 데이터 — 계좌의 코어(포트폴리오 전략) 보유와 사고팔기 현황으로 오늘의 코어 액션을 낸다.
 
 판정은 `core/strategy/core_trade.py` 가 단일 소스다. 사고팔기 종목·회차는 사고팔기 설정을 그대로 쓰고,
-코어 설정(종목풀·사고팔기 원금·코어 최소 비중)은 계좌 설정에 저장한다.
+코어 설정(종목풀·예비 현금·코어 최소 비중)은 계좌 설정에 저장한다.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import Any
 
 from core.strategy.core_trade import CoreHolding, CoreTradeInputs, plan_core_trade
 
-_SETTING_KEYS = ("core_trade_pool", "core_trade_principal", "core_trade_floor_pct")
+_SETTING_KEYS = ("core_trade_pool", "core_trade_reserve_cash", "core_trade_floor_pct")
 
 
 def _core_account_docs() -> list[dict[str, Any]]:
@@ -23,7 +23,7 @@ def _core_account_docs() -> list[dict[str, Any]]:
 def _settings(doc: dict[str, Any]) -> dict[str, Any]:
     return {
         "pool": doc.get("core_trade_pool"),
-        "principal": doc.get("core_trade_principal"),
+        "reserve_cash": doc.get("core_trade_reserve_cash"),
         "floor_pct": doc.get("core_trade_floor_pct"),
     }
 
@@ -62,7 +62,7 @@ def _held_quantities(account_id: str, tickers: list[str]) -> dict[str, int]:
 
 
 def _trade_totals(account_id: str) -> dict[str, Any]:
-    """계좌 사고팔기 전략 전부의 보유 평가액·매입원가·다음 회차 금액 합."""
+    """계좌 사고팔기 전략 전부의 보유 평가액과 현금이 모자라 못 산 회차."""
     from utils.strategy_trade_service import account_trade_views
 
     views = account_trade_views(account_id)
@@ -73,8 +73,6 @@ def _trade_totals(account_id: str) -> dict[str, Any]:
         )
     return {
         "value": sum(view["status"]["held_quantity"] * float(view["index"]["close"]) for view in views),
-        "held_cost": sum(float(view["status"]["held_cost"]) for view in views),
-        "reserve": sum(float(view["status"]["next_buy_amount"]) for view in views),
         # 매수선에 닿았는데 현금이 모자라 못 산 회차 — 코어 매도와 짝으로 보여 준다.
         "blocked_buys": [
             {
@@ -120,7 +118,8 @@ def load_core_trade_view(account_id: str | None) -> dict[str, Any]:
         return view
     doc = next(item for item in docs if item["account_id"] == selected)
     view["settings"] = _settings(doc)
-    if view["settings"]["pool"] is None:
+    if any(value is None for value in view["settings"].values()):
+        # 코어 설정 셋이 다 저장되기 전에는 계산하지 않는다 — 화면에서 빈 칸을 채워 저장한다.
         return view
     try:
         return {**view, **_core_plan(selected, doc, view["settings"])}
@@ -154,16 +153,15 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
     if missing:
         raise ValueError(f"코어 종목 현재가가 없습니다: {', '.join(missing)}")
 
+    # 예비 현금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
+    reserve_cash = float(settings["reserve_cash"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country)
     core = tuple(CoreHolding(ticker, weights[ticker], quantities[ticker], prices[ticker]) for ticker in tickers)
     plan = plan_core_trade(
         CoreTradeInputs(
             cash=float(state["cash"]),
-            trade_held_cost=trade["held_cost"],
             trade_value=trade["value"],
-            reserve=trade["reserve"],
+            reserve_cash=reserve_cash,
             blocked_buy_amount=sum(item["amount"] for item in trade["blocked_buys"]),
-            # 원금은 만원 — 사고팔기 회차 금액과 같은 환율로 계좌 통화로 바꾼다.
-            principal=float(settings["principal"]) * ROUND_SIZE_UNIT_KRW / krw_rate(country),
             floor_pct=float(settings["floor_pct"]),
             core=core,
         )
@@ -174,8 +172,7 @@ def _core_plan(account_id: str, doc: dict[str, Any], settings: dict[str, Any]) -
             "core_value": plan.core_value,
             "trade_value": trade["value"],
             "cash": float(state["cash"]),
-            "reserve": trade["reserve"],
-            "realized_excess": plan.realized_excess,
+            "reserve_cash": reserve_cash,
             "spare_cash": plan.spare_cash,
             "sellable_core": plan.sellable_core,
             "action": plan.action,
