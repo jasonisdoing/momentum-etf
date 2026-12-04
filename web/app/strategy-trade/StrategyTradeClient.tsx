@@ -224,7 +224,7 @@ type StrategyConfigRow = {
 
 type TickerOption = { ticker: string; name: string; pools: string[]; kind: "stock" | "etf" };
 
-type View = {
+export type View = {
   /** 사고팔기를 운영할 수 있는 계좌 — 증권사 API 가 연동된 운영 계좌. */
   account_options: Array<AccountOptionBase & { country_code: string }>;
   /** 지금 보는 계좌. 운영할 수 있는 계좌가 없으면 null. */
@@ -718,7 +718,7 @@ type TradeListRow = DraftRow & {
 } & Partial<HoldingsRow>;
 
 /** '신호' 칸 — 다음 판정에 나갈 신호(닿았으면 시각·회차, 아니면 가까운 쪽까지 남은 %). */
-type TradeSignal = { text: string; side: "buy" | "sell"; reached: boolean; tooltip: string; sortKey: number };
+export type TradeSignal = { text: string; side: "buy" | "sell"; reached: boolean; tooltip: string; sortKey: number };
 
 function judgeWhen(status: Status): string | null {
   if (status.judge_open) return "지금";
@@ -730,7 +730,7 @@ function remainingPctText(pct: number): string {
   return (Math.ceil(Math.round(Math.abs(pct) * 100) / 10) / 10).toFixed(1);
 }
 
-function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
+export function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   if (!status) return undefined;
   const when = judgeWhen(status);
   const whenTooltip = status.judge_at ? `다음 판정 ${formatKstDateTime(status.judge_at)}` : "원장 갱신 뒤 판정";
@@ -776,7 +776,7 @@ function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
 }
 
 // 상세 모달은 문구 끝 버튼으로만 연다 — 행의 다른 셀 클릭으로는 열지 않는다.
-function TradeSignalCell({ item, ticker, onOpen }: { item: TradeSignal | undefined; ticker: string; onOpen: () => void }) {
+export function TradeSignalCell({ item, ticker, onOpen }: { item: TradeSignal | undefined; ticker: string; onOpen: () => void }) {
   return (
     <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "0.25rem" }}>
       {item ? (
@@ -986,10 +986,8 @@ function AccountSettingsCard({
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<{ accountId: string; ticker: string } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [detailMode, setDetailMode] = useState<"summary" | "detail">("summary");
   const openDetails = useCallback((ticker: string) => {
     setSelection({ accountId, ticker });
-    setDetailMode("summary");
     setDetailOpen(true);
   }, [accountId]);
   const [slack, setSlack] = useState(view.slack_enabled);
@@ -1065,11 +1063,8 @@ function AccountSettingsCard({
     JSON.stringify(comparableDrafts(drafts)) !== JSON.stringify(comparableDrafts(view.configs.map(rowFromConfig)));
 
   const poolLabel = useCallback(
-    (pool: string) => {
-      const option = view.pool_options.find((item) => item.ticker_type === pool);
-      return option ? formatPoolLabel(option) : pool;
-    },
-    [view.pool_options],
+    (pool: string) => viewPoolLabel(view, pool),
+    [view],
   );
   const updateRow = useCallback((key: string, patch: Partial<DraftRow>) => {
     setDrafts((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -1091,10 +1086,6 @@ function AccountSettingsCard({
     () => new Map(view.strategies.map((strategy) => [strategy.strategy_id, strategy])),
     [view.strategies],
   );
-  const selectedStrategy = selectedRow?.strategy_id ? strategiesById.get(selectedRow.strategy_id) : undefined;
-  const details = selectedStrategy?.ticker === selectedRow?.ticker ? selectedStrategy : undefined;
-  // 모달 제목의 간격%는 편집 중인 값이 아니라 저장된 설정을 보여 준다.
-  const selectedConfig = view.configs.find((config) => config.strategy_id === selectedRow?.strategy_id);
   const quotesByTicker = useMemo(() => new Map(view.configs.map((config) => [config.ticker, config])), [view.configs]);
   const { gridRows, pinnedRows, tradeValuationKrw, realizedTodayKrw, realizedRecentKrw } = useMemo(() => {
     const stockRows = drafts.map((row): TradeListRow => {
@@ -1647,37 +1638,16 @@ function AccountSettingsCard({
 
       </section>
 
-      <AppModal
+      <TradeDetailModal
+        view={view}
+        strategyId={selectedRow?.strategy_id}
+        ticker={selectedRow?.ticker}
         open={detailOpen && selection?.accountId === accountId}
-        title={
-          selectedConfig ? (
-            <>
-              {selectedConfig.name} ({selectedConfig.ticker}) · <b style={{ fontWeight: 800 }}>{selectedConfig.trigger_pct}% 사고팔기</b>
-            </>
-          ) : (
-            "매매 이력"
-          )
-        }
-        size="full"
         onClose={() => setDetailOpen(false)}
-      >
-        <div className="strategyTradeDetailToolbar">
-          <div className="appSegmentedToggle" role="group" aria-label="매매 이력 보기">
-            {([["summary", "요약"], ["detail", "상세"]] as const).map(([mode, label]) => (
-              <button key={mode} type="button" aria-pressed={detailMode === mode}
-                className={`appSegmentedToggleButton${detailMode === mode ? " is-active" : ""}`}
-                onClick={() => setDetailMode(mode)}>{label}</button>
-            ))}
-          </div>
-        </div>
-        {details ? (
-          <StrategySection key={details.strategy_id} view={details} mode={detailMode}
-            poolLabel={poolLabel(details.pool)} krwRate={view.krw_rate}
-            onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} onSignalSent={onSignalSent} />
-        ) : (
-          <div className="tableMuted">전략을 저장하면 운용 상세가 표시됩니다.</div>
-        )}
-      </AppModal>
+        onOpenSignal={onOpenSignal}
+        onOpenFailure={onOpenFailure}
+        onSignalSent={onSignalSent}
+      />
 
       <HoldingsGroupDialog
         draft={groupDraft}
@@ -2018,6 +1988,84 @@ function TradeMetricsLine({ view, children }: { view: StrategyView; children?: R
   );
 }
 
+/** 종목풀 표시 이름 — 화면에 없는 풀이면 키를 그대로 보여 준다. */
+function viewPoolLabel(view: View, pool: string): string {
+  const option = view.pool_options.find((item) => item.ticker_type === pool);
+  return option ? formatPoolLabel(option) : pool;
+}
+
+type TradeSignalHandlers = {
+  onOpenSignal: (row: RoundRow, signal: SlackSignal, label: string) => void;
+  onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
+  onSignalSent: () => Promise<void>;
+};
+
+/** 사고팔기 종목 상세(요약·상세) 모달 — 사고팔기·코어 사고팔기 화면이 같이 쓴다. */
+export function TradeDetailModal({
+  view,
+  strategyId,
+  ticker,
+  open,
+  onClose,
+  onOpenSignal,
+  onOpenFailure,
+  onSignalSent,
+}: {
+  view: View;
+  strategyId: string | null | undefined;
+  ticker: string | undefined;
+  open: boolean;
+  onClose: () => void;
+} & TradeSignalHandlers) {
+  const [mode, setMode] = useState<"summary" | "detail">("summary");
+  // 열 때마다 요약부터 보여 준다.
+  useEffect(() => {
+    if (open) setMode("summary");
+  }, [open, strategyId]);
+  const strategy = strategyId ? view.strategies.find((item) => item.strategy_id === strategyId) : undefined;
+  // 편집 중에 티커를 바꾼 행이면 저장된 전략과 맞지 않으므로 상세를 보이지 않는다.
+  const details = strategy?.ticker === ticker ? strategy : undefined;
+  // 모달 제목의 간격%는 편집 중인 값이 아니라 저장된 설정을 보여 준다.
+  const config = view.configs.find((item) => item.strategy_id === strategyId);
+  const currency = view.country_code ? CURRENCY_BY_COUNTRY[view.country_code] : undefined;
+  if (!currency) throw new Error(`지원하지 않는 계좌 국가입니다: ${view.country_code ?? "-"}`);
+  return (
+    <AppModal
+      open={open}
+      title={
+        config ? (
+          <>
+            {config.name} ({config.ticker}) · <b style={{ fontWeight: 800 }}>{config.trigger_pct}% 사고팔기</b>
+          </>
+        ) : (
+          "매매 이력"
+        )
+      }
+      size="full"
+      onClose={onClose}
+    >
+      <TradeCurrencyContext.Provider value={currency}>
+        <div className="strategyTradeDetailToolbar">
+          <div className="appSegmentedToggle" role="group" aria-label="매매 이력 보기">
+            {([["summary", "요약"], ["detail", "상세"]] as const).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={mode === value}
+                className={`appSegmentedToggleButton${mode === value ? " is-active" : ""}`}
+                onClick={() => setMode(value)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {details ? (
+          <StrategySection key={details.strategy_id} view={details} mode={mode}
+            poolLabel={viewPoolLabel(view, details.pool)} krwRate={view.krw_rate}
+            onOpenSignal={onOpenSignal} onOpenFailure={onOpenFailure} onSignalSent={onSignalSent} />
+        ) : (
+          <div className="tableMuted">전략을 저장하면 운용 상세가 표시됩니다.</div>
+        )}
+      </TradeCurrencyContext.Provider>
+    </AppModal>
+  );
+}
+
 function StrategySection({
   view,
   mode,
@@ -2343,44 +2391,10 @@ function StrategySection({
   );
 }
 
-export function StrategyTradeClient() {
-  const toast = useToast();
-  const [view, setView] = useState<View | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [pendingAccountId, setPendingAccountId] = useState<string | null>(null);
-  const requestSeqRef = useRef(0);
+/** 슬랙 신호 관리·주문 실패 모달 — 사고팔기·코어 사고팔기 화면이 같은 모달을 쓴다. */
+export function useTradeSignalModals(view: View | null, reload: () => Promise<void>) {
   const [managingSignal, setManagingSignal] = useState<SlackSignalActionTarget | null>(null);
   const [failureModal, setFailureModal] = useState<{ row: RoundRow; failure: OrderFailure } | null>(null);
-
-  const load = useCallback(
-    async (accountId: string | null, remembered = false) => {
-      const seq = ++requestSeqRef.current;
-      setLoading(true);
-      setPendingAccountId(accountId);
-      try {
-        const query = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
-        const resp = await fetch(`/api/strategy-trade${query}`, { cache: "no-store" });
-        const payload = await resp.json();
-        if (seq !== requestSeqRef.current) return;
-        // 기억해 둔 계좌가 더는 운영 가능한 계좌가 아니면 첫 계좌로 연다(다른 화면과 같은 방식).
-        if (!resp.ok && remembered) return await load(null);
-        if (!resp.ok) throw new Error(payload?.error ?? "운용 현황을 불러오지 못했습니다.");
-        setView(payload as View);
-        writeRememberedTradeAccountId((payload as View).account_id);
-      } catch (error) {
-        if (seq === requestSeqRef.current) {
-          toast.error(error instanceof Error ? error.message : "운용 현황을 불러오지 못했습니다.");
-        }
-      } finally {
-        if (seq === requestSeqRef.current) {
-          setLoading(false);
-          setPendingAccountId(null);
-        }
-      }
-    },
-    [toast],
-  );
-
   const openSignalModal = useCallback(
     (row: RoundRow, signal: SlackSignal, label: string) => {
       if (!view?.account_id) return;
@@ -2420,6 +2434,73 @@ export function StrategyTradeClient() {
     },
     [view],
   );
+  const openFailure = useCallback((row: RoundRow, failure: OrderFailure) => setFailureModal({ row, failure }), []);
+  const modals = view ? (
+    <>
+      <SlackSignalActionModal
+        target={managingSignal?.accountId === view.account_id ? managingSignal : null}
+        onClose={() => setManagingSignal(null)}
+        onChanged={() => void reload()}
+      />
+      <AppModal
+        open={failureModal !== null}
+        title={failureModal ? `${failureModal.row.round}호 ${SIDE_WORDS[failureModal.failure.side]}실패` : "주문 실패"}
+        onClose={() => setFailureModal(null)}
+        footer={<button type="button" className="btn btn-primary" onClick={() => setFailureModal(null)}>확인</button>}
+      >
+        {failureModal ? (
+          <dl style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: 8, marginBottom: 12 }}>
+            <dt>종목</dt><dd>{failureModal.row.name} ({failureModal.row.ticker})</dd>
+            <dt>시각</dt><dd>{failureModal.failure.at.slice(0, 19).replace("T", " ")}</dd>
+            <dt>실패 사유</dt><dd style={{ color: "var(--up-color, #d64545)", fontWeight: 600 }}>{failureModal.failure.reason}</dd>
+          </dl>
+        ) : null}
+        <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+          슬랙 신호는 사유와 함께 회수됐으며, 한도·현금 등 조건이 해소되면 자동 또는 수동으로 다시 주문할 수 있습니다.
+        </p>
+      </AppModal>
+    </>
+  ) : null;
+  return { openSignal: openSignalModal, openFailure, modals };
+}
+
+export function StrategyTradeClient() {
+  const toast = useToast();
+  const [view, setView] = useState<View | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [pendingAccountId, setPendingAccountId] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+
+  const load = useCallback(
+    async (accountId: string | null, remembered = false) => {
+      const seq = ++requestSeqRef.current;
+      setLoading(true);
+      setPendingAccountId(accountId);
+      try {
+        const query = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+        const resp = await fetch(`/api/strategy-trade${query}`, { cache: "no-store" });
+        const payload = await resp.json();
+        if (seq !== requestSeqRef.current) return;
+        // 기억해 둔 계좌가 더는 운영 가능한 계좌가 아니면 첫 계좌로 연다(다른 화면과 같은 방식).
+        if (!resp.ok && remembered) return await load(null);
+        if (!resp.ok) throw new Error(payload?.error ?? "운용 현황을 불러오지 못했습니다.");
+        setView(payload as View);
+        writeRememberedTradeAccountId((payload as View).account_id);
+      } catch (error) {
+        if (seq === requestSeqRef.current) {
+          toast.error(error instanceof Error ? error.message : "운용 현황을 불러오지 못했습니다.");
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setPendingAccountId(null);
+        }
+      }
+    },
+    [toast],
+  );
+
+  const signalModals = useTradeSignalModals(view, () => load(view?.account_id ?? null));
 
   useEffect(() => {
     // 마지막으로 고른 계좌는 브라우저에 기억한다(사고팔기 화면 전용 키).
@@ -2471,34 +2552,13 @@ export function StrategyTradeClient() {
             switching={loading}
             onAccountChange={(next) => void load(next)}
             onSaved={setView}
-            onOpenSignal={openSignalModal}
-            onOpenFailure={(row, failure) => setFailureModal({ row, failure })}
+            onOpenSignal={signalModals.openSignal}
+            onOpenFailure={signalModals.openFailure}
             onSignalSent={() => load(view.account_id)}
           />
         </div>
 
-        <SlackSignalActionModal
-          target={managingSignal?.accountId === view.account_id ? managingSignal : null}
-          onClose={() => setManagingSignal(null)}
-          onChanged={() => void load(view.account_id)}
-        />
-        <AppModal
-          open={failureModal !== null}
-          title={failureModal ? `${failureModal.row.round}호 ${SIDE_WORDS[failureModal.failure.side]}실패` : "주문 실패"}
-          onClose={() => setFailureModal(null)}
-          footer={<button type="button" className="btn btn-primary" onClick={() => setFailureModal(null)}>확인</button>}
-        >
-          {failureModal ? (
-            <dl style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: 8, marginBottom: 12 }}>
-              <dt>종목</dt><dd>{failureModal.row.name} ({failureModal.row.ticker})</dd>
-              <dt>시각</dt><dd>{failureModal.failure.at.slice(0, 19).replace("T", " ")}</dd>
-              <dt>실패 사유</dt><dd style={{ color: "var(--up-color, #d64545)", fontWeight: 600 }}>{failureModal.failure.reason}</dd>
-            </dl>
-          ) : null}
-          <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
-            슬랙 신호는 사유와 함께 회수됐으며, 한도·현금 등 조건이 해소되면 자동 또는 수동으로 다시 주문할 수 있습니다.
-          </p>
-        </AppModal>
+        {signalModals.modals}
       </TradeCurrencyContext.Provider>
     </PageFrame>
   );
