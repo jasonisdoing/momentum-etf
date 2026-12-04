@@ -8,6 +8,7 @@ import { formatPoolLabel, type PoolLabelSource } from "@/lib/pool-label";
 import { formatCurrencyPrice } from "@/lib/price-format";
 
 import { holdingMetricColumns } from "../assets/holding-metric-columns";
+import { ActionGroupList, type ActionGroup } from "../components/ActionGroupList";
 import AccountSelect, { type AccountOptionBase } from "../components/AccountSelect";
 import { readRememberedMomentumEtfAccountId, writeRememberedMomentumEtfAccountId } from "../components/account-selection";
 import { AppAgGrid } from "../components/AppAgGrid";
@@ -51,10 +52,10 @@ type CoreView = {
     sellable_core: number;
     action: "accumulate" | "replenish" | null;
     amount: number;
-    /** 매수선에 닿았는데 현금이 모자라 못 산 사고팔기 회차 — 보충 매도와 짝. */
-    blocked_buys: Array<{ ticker: string; name: string; round: number; quantity: number; amount: number }>;
   } | null;
-  core: Array<{ ticker: string; weight_pct: number; price: number; quantity: number; value: number; trade_quantity: number }>;
+  core: Array<{ ticker: string; weight_pct: number; price: number; quantity: number; value: number }>;
+  /** 오늘의 액션 — 서버가 합성 화면과 같은 모양으로 조립한다(보충이면 코어 매도 → 사고팔기 회차 매수). */
+  action_groups: ActionGroup[];
 };
 
 type CoreRow = {
@@ -67,7 +68,6 @@ type CoreRow = {
   core_weight_pct: number | null;
   quantity?: number;
   value: number | null;
-  trade_quantity: number | null;
 };
 
 type TradeRow = {
@@ -260,7 +260,6 @@ export function CoreTradeClient() {
         core_weight_pct: coreValue > 0 ? (row.value / coreValue) * 100 : null,
         quantity: row.quantity,
         value: row.value,
-        trade_quantity: row.trade_quantity,
       }));
     }
     return portfolioWeights.map((row) => ({
@@ -271,7 +270,6 @@ export function CoreTradeClient() {
       weight_pct: row.weight_pct,
       core_weight_pct: null,
       value: null,
-      trade_quantity: null,
     }));
   }, [coreView, corePool, universe, portfolioWeights, currency]);
 
@@ -315,21 +313,6 @@ export function CoreTradeClient() {
       },
       { ...quantity, headerName: "보유수량", width: 88 },
       amountColumn<CoreRow>(),
-      {
-        colId: "trade_quantity", headerName: "오늘의 액션", headerTooltip: "매수 = 사고팔기 이익 적립, 매도 = 사고팔기 현금 보충",
-        width: 150, type: "rightAligned",
-        valueGetter: ({ data }) => data?.trade_quantity,
-        cellRenderer: ({ value }: { value?: number | null }) => {
-          if (value == null) return "-";
-          if (value === 0) return <span style={{ color: "var(--text-muted)" }}>-</span>;
-          const buy = value > 0;
-          return (
-            <span style={{ color: buy ? "var(--up-color, #d64545)" : "var(--down-color, #2f6fd0)", fontWeight: 700 }}>
-              {buy ? "매수" : "매도"} {Math.abs(value).toLocaleString("ko-KR")}주
-            </span>
-          );
-        },
-      },
     ],
     [],
   );
@@ -465,13 +448,6 @@ export function CoreTradeClient() {
                 <SummaryItem label="예비 현금" value={money(summary?.reserve_cash)} title="적립할 때 현금으로 남겨 두는 금액(계좌 통화)" />
                 <SummaryItem label="보충 가능 코어" value={money(summary?.sellable_core)} title="코어 최소 비중까지 팔 수 있는 금액" />
                 <SummaryItem label="오늘의 코어 액션" value={summary ? actionText : "-"} title="적립 = 현금 − 예비 현금, 현금 보충 = 못 산 회차 금액 − 현금(최소 비중까지)" />
-                {summary && summary.blocked_buys.length > 0 ? (
-                  <SummaryItem
-                    label="보충 뒤 매수"
-                    value={summary.blocked_buys.map((buy) => `${buy.name} ${buy.round}호 ${buy.quantity}주`).join(", ")}
-                    title="매수선에 닿았는데 현금이 모자라 못 산 사고팔기 회차 — 코어를 판 뒤 산다"
-                  />
-                ) : null}
               </div>
             </div>
           </div>
@@ -480,6 +456,21 @@ export function CoreTradeClient() {
         <section className="appSection">
           <div className="card appCard">
             <div className="card-body appCardBodyTight">
+              {summary ? (
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                    오늘의 액션
+                    <span style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)", marginLeft: 8, fontWeight: 500 }}>
+                      증권사 앱에서 직접 주문 — 보충이면 코어를 판 뒤 사고팔기 회차를 산다
+                    </span>
+                  </div>
+                  {coreView?.action_groups.length ? (
+                    <ActionGroupList groups={coreView.action_groups} />
+                  ) : (
+                    <div style={{ color: "var(--text-muted)", fontSize: "var(--fs-sm)" }}>오늘은 할 일이 없습니다.</div>
+                  )}
+                </div>
+              ) : null}
               <h2 style={{ fontSize: "var(--fs-lg)", fontWeight: 800, margin: "0 0 8px" }}>코어</h2>
               {corePool ? (
                 <AppAgGrid<CoreRow>

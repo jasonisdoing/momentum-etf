@@ -1075,6 +1075,7 @@ def _build_strategy_view(
                 "quantity": buy_quantity,
                 # 이 회차를 사는 데 드는 금액(종목 통화) — 현금 부족 판정과 같은 값.
                 "buy_amount": buy_quantity * buy_price,
+                "buy_price": buy_price,
                 "fill_price": None,
                 "bought_on": None,
                 "source": None,
@@ -1171,7 +1172,12 @@ def _build_strategy_view(
             "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
             # 판정 구간에 매수선에 닿았는데 현금만 모자라 신호를 못 낸 회차 — 코어 사고팔기 현금 보충 대상.
             "cash_blocked_buy": (
-                {"round": next_row["round"], "quantity": next_row["quantity"], "amount": next_row["buy_amount"]}
+                {
+                    "round": next_row["round"],
+                    "quantity": next_row["quantity"],
+                    "price": next_row["buy_price"],
+                    "amount": next_row["buy_amount"],
+                }
                 if next_row is not None and next_row["buy_cash_blocked"]
                 else None
             ),
