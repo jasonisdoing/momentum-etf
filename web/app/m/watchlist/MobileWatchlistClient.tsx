@@ -299,17 +299,26 @@ export function MobileWatchlistClient() {
     {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
     <fieldset hidden={!ready} disabled={saving || !ready} className={styles.editor}>
     <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editingList ? styles.editing : ""} ${extraChangeLabel ? styles.hasExtraQuoteColumn : ""}`}>
-      <div className={styles.toolbar}>
-        <nav className={styles.listSelector} aria-label="관심목록 선택">
-          {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
-            onClick={() => setSelectedId(list.id)}>{listLabel(list)}</button>)}
-          {marketCapTabs.map((tab) => {
-            const { emoji, text } = splitName(tab.name);
-            return <button key={tab.id} type="button" aria-pressed={tab.id === selectedId} className={styles.listChip}
-              onClick={() => setSelectedId(tab.id)}><span>{emoji}</span><span>{text}</span></button>;
-          })}
-        </nav>
-        <button type="button" className={styles.editButton} disabled={!verified} aria-label="관심목록 설정" title="관심목록 설정" aria-pressed={editing} aria-expanded={editing} aria-controls="watchlist-settings" onClick={() => setEditing((current) => !current)}><span aria-hidden="true">⚙️</span></button>
+      <div className={styles.stickyHeader}>
+        <div className={styles.toolbar}>
+          <nav className={styles.listSelector} aria-label="관심목록 선택">
+            {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
+              onClick={() => setSelectedId(list.id)}>{listLabel(list)}</button>)}
+            {marketCapTabs.map((tab) => {
+              const { emoji, text } = splitName(tab.name);
+              return <button key={tab.id} type="button" aria-pressed={tab.id === selectedId} className={styles.listChip}
+                onClick={() => setSelectedId(tab.id)}><span>{emoji}</span><span>{text}</span></button>;
+            })}
+          </nav>
+          <button type="button" className={styles.editButton} disabled={!verified} aria-label="관심목록 설정" title="관심목록 설정" aria-pressed={editing} aria-expanded={editing} aria-controls="watchlist-settings" onClick={() => setEditing((current) => !current)}><span aria-hidden="true">⚙️</span></button>
+        </div>
+        {selected && viewMode === "list" ? <div className={styles.columnHeader}>
+          <span>{country === "kor" ? "종목" : "티커"}</span>
+          <span>현재가</span>
+          <span>{showExtended ? "정규장%" : "변동%"}</span>
+          {extraChangeLabel ? <span>{extraChangeLabel}</span> : null}
+          {editingList ? <span>순서·삭제</span> : null}
+        </div> : null}
       </div>
       {/* 설치 이벤트는 처음부터 수신하고 설정을 열 때만 컨트롤을 표시한다. */}
       <div id="watchlist-settings" hidden={!editing}>
@@ -335,7 +344,6 @@ export function MobileWatchlistClient() {
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
         {isFixedList && marketCap.loading && marketCap.stocks.length === 0 ? <p className={styles.notice}>시총 상위 종목을 불러오는 중…</p> : null}
-        {viewMode === "list" ? <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{extraChangeLabel ? <span>{extraChangeLabel}</span> : null}{editingList ? <span>순서·삭제</span> : null}</div> : null}
         {editingList ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name, country: selected.country }); }}><IconPencil size={15} /> {selected.name}</button>
           <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />

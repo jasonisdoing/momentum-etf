@@ -6,15 +6,17 @@
 /* 국장은 숫자 컬럼만 필요한 폭으로 두고 남는 공간을 종목명에 배분한다. */
 .korean { --quote-columns: minmax(0, 1fr) calc(var(--fs-base) * 6.5) calc(var(--fs-base) * 4.5); }
 .hasExtraQuoteColumn { --quote-columns: minmax(0, 1fr) minmax(76px, 1fr) minmax(60px, 0.8fr) minmax(60px, 0.8fr); }
+.stickyHeader {
+  position: sticky;
+  top: 0;
+  z-index: 11;
+  background: var(--bg);
+}
 .toolbar {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 6px 0;
-  position: sticky;
-  top: 0;
-  z-index: 11;
-  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 .listSelector {
