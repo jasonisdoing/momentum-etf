@@ -8,6 +8,42 @@ from zoneinfo import ZoneInfo
 from utils import watchlist_service
 
 
+class TossDaymarketSessionTest(TestCase):
+    def test_daymarket_quotes_continue_after_order_cutoff_until_premarket(self):
+        from services.price_service import _extended_change
+        from utils.market_session import DAYMARKET, PREMARKET, is_instrument_trading_time, market_session
+        from utils.realtime_quotes import _toss_us_price_entry
+
+        et = ZoneInfo("America/New_York")
+        kst = ZoneInfo("Asia/Seoul")
+        for month, day, korean_hour in ((12, 7, 17), (7, 8, 16)):
+            with (
+                self.subTest(month=month),
+                patch(
+                    "utils.trading_calendar.get_trading_days",
+                    side_effect=lambda start, end, country: [datetime.fromisoformat(start)],
+                ),
+            ):
+                before_cutoff = datetime(2026, month, day, 3, 49, tzinfo=et)
+                at_cutoff = before_cutoff + timedelta(minutes=1)
+                before_open = at_cutoff + timedelta(minutes=9)
+                at_open = before_open + timedelta(minutes=1)
+                self.assertEqual(before_open.astimezone(kst).hour, korean_hour)
+                self.assertTrue(is_instrument_trading_time("us", "etf", now=before_cutoff))
+                for instant in (at_cutoff, before_open):
+                    self.assertFalse(is_instrument_trading_time("us", "etf", now=instant))
+                    session = market_session("us", now=instant)
+                    self.assertEqual(session["session"], DAYMARKET)
+                    self.assertEqual(session["next_change_at"], at_open.isoformat())
+                self.assertEqual(market_session("us", now=at_open)["session"], PREMARKET)
+                self.assertTrue(is_instrument_trading_time("us", "etf", now=at_open))
+                price = _toss_us_price_entry(
+                    {"close": 102, "base": 100, "tradeDateTime": before_open.isoformat()}, DAYMARKET, ""
+                )
+                self.assertEqual(price["lastRegularClose"], 100)
+                self.assertAlmostEqual(_extended_change("us", price, DAYMARKET, before_open), 2.0)
+
+
 class WatchlistHourChangeTest(TestCase):
     def test_uses_nearest_earlier_premarket_bar_and_rejects_missing_baseline(self):
         from utils.watchlist_hour_change import hourly_change_pct

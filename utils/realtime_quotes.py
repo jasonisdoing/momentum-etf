@@ -29,7 +29,6 @@ from config import (
     AU_QUOTEAPI_URL,
     CACHE_TTL_COMPUTE,
     CACHE_TTL_LIVE,
-    MARKET_SCHEDULES,
     NAVER_FINANCE_ETF_API_URL,
     NAVER_FINANCE_HEADERS,
     TOSS_INVEST_API_BASE_URL,
@@ -787,14 +786,12 @@ def resolve_toss_us_product_codes(symbols: Sequence[str]) -> dict[str, str]:
     return _resolve_toss_product_codes(normalized_symbols)
 
 
-def _toss_closed_regular_close_field(local_stamp: pd.Timestamp | None, closed_day: str, in_daymarket_gap: bool) -> str:
+def _toss_closed_regular_close_field(local_stamp: pd.Timestamp | None, closed_day: str) -> str:
     """토스의 마감 응답에서 마지막 정규장 종가 필드를 식별한다."""
-    if local_stamp is not None:
-        return "close" if local_stamp.date().isoformat() == closed_day else "base"
-    return "base" if in_daymarket_gap else "close"
+    return "base" if local_stamp is not None and local_stamp.date().isoformat() != closed_day else "close"
 
 
-def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in_daymarket_gap: bool) -> dict[str, Any]:
+def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str) -> dict[str, Any]:
     """토스 응답을 현재 세션 가격과 정규장 종가로 변환한다."""
     from utils.market_session import AFTERMARKET, CLOSED, PREMARKET
 
@@ -805,24 +802,18 @@ def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in
         if not pd.isna(stamp) and stamp.tzinfo is not None:
             local_stamp = stamp.tz_convert(ZoneInfo("America/New_York"))
     regular_field = (
-        _toss_closed_regular_close_field(local_stamp, closed_day, in_daymarket_gap)
+        _toss_closed_regular_close_field(local_stamp, closed_day)
         if session == CLOSED
         else "close"
         if session == AFTERMARKET
         else "base"
     )
-    price_field = (
-        "close"
-        if in_daymarket_gap
-        else regular_field
-        if session == CLOSED
-        else ("afterMarketClose" if session == AFTERMARKET else "close")
-    )
+    price_field = regular_field if session == CLOSED else "afterMarketClose" if session == AFTERMARKET else "close"
     price = _safe_float(item.get(price_field))
     if price is None or not isfinite(price) or price <= 0:
         raise ValueError(f"토스 미국 {session} 시세의 {price_field}가 유효하지 않습니다.")
 
-    regular_close = price if (session == CLOSED and not in_daymarket_gap) else _safe_float(item.get(regular_field))
+    regular_close = price if session == CLOSED else _safe_float(item.get(regular_field))
     if regular_close is not None and (not isfinite(regular_close) or regular_close <= 0):
         regular_close = None
     if session == CLOSED and regular_close is None:
@@ -839,7 +830,7 @@ def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in
         entry["tradeDateTime"] = local_stamp.tz_convert("UTC").isoformat()
     if regular_close is not None:
         entry["regularClose"] = regular_close
-    if (session != CLOSED or in_daymarket_gap) and regular_close is not None:
+    if session != CLOSED and regular_close is not None:
         entry["lastRegularClose"] = regular_close
         # 장외 가격의 등락률은 마지막 정규장 종가부터 계산한다.
         # 정규장의 전날 대비 등락률은 확정 봉을 읽는 화면이 별도로 계산한다.
@@ -856,7 +847,7 @@ def _toss_us_price_entry(item: dict[str, Any], session: str, closed_day: str, in
         elif session == AFTERMARKET:
             raise ValueError("토스 미국 애프터마켓 시세의 base(전일 종가)가 유효하지 않습니다.")
     # 응답의 close가 확정 정규장 가격인 경우에만 정규장 등락률의 원본을 전달한다.
-    if regular_field == "close" and not in_daymarket_gap and local_stamp is not None:
+    if regular_field == "close" and local_stamp is not None:
         previous = _safe_float(item.get("base"))
         if regular_close is not None and previous is not None and isfinite(previous) and previous > 0:
             entry["regularChangeRate"] = (regular_close / previous - 1.0) * 100.0
@@ -902,18 +893,9 @@ def fetch_toss_us_stock_snapshot(tickers: Sequence[str]) -> dict[str, dict[str, 
         return {}
 
     from utils.market_session import CLOSED, last_closed_session_date, market_session
-    from utils.trading_calendar import get_trading_days
 
     session = market_session("us")["session"]
     closed_day = last_closed_session_date("us") if session == CLOSED else ""
-    now_local = datetime.now(ZoneInfo("America/New_York"))
-    day = now_local.date().isoformat()
-    schedule = MARKET_SCHEDULES["us"]
-    in_daymarket_gap = (
-        session == CLOSED
-        and schedule["daymarket_close"] <= now_local.time() < schedule["premarket_open"]
-        and bool(get_trading_days(day, day, "us"))
-    )
 
     # 1단계: symbol → productCode 매핑
     symbol_to_code = _resolve_toss_product_codes(normalized_symbols)
@@ -956,7 +938,7 @@ def fetch_toss_us_stock_snapshot(tickers: Sequence[str]) -> dict[str, dict[str, 
                 continue
 
             try:
-                snapshot[sym] = _toss_us_price_entry(item, session, closed_day, in_daymarket_gap)
+                snapshot[sym] = _toss_us_price_entry(item, session, closed_day)
             except (ValueError, TypeError) as exc:
                 logger.warning("토스 미국 시세 제외 (%s): %s", sym, exc)
 

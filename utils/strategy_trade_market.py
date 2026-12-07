@@ -9,9 +9,9 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
-from config import MARKET_SCHEDULES
+from config import MARKET_SCHEDULES, US_DAYMARKET_ORDER_CLOSE
 from utils.market_session import (
-    _in_us_daymarket,
+    _in_us_daymarket_order_window,
     is_instrument_trading_time,
     is_kor_venue_open,
     kor_order_venue,
@@ -25,7 +25,7 @@ KOR_CLOSE_WARNING_WINDOWS = {
     "NXT": ((time(19, 50), time(20, 0)),),
 }
 #: 미장 마감 경고 구간(ET) — 애프터마켓 마감 20:00 전, 데이장 마감 03:50 전 각 10분.
-US_CLOSE_WARNING_WINDOWS = ((time(19, 50), time(20, 0)), (time(3, 40), time(3, 50)))
+US_CLOSE_WARNING_WINDOWS = ((time(19, 50), time(20, 0)), (time(3, 40), US_DAYMARKET_ORDER_CLOSE))
 
 
 def _zone(country: str) -> ZoneInfo:
@@ -66,7 +66,7 @@ def broker_order_date(country: str, created: datetime) -> str:
 def session_trade_date(country: str, at: datetime) -> date:
     """주문이 속한 **거래 세션의 날짜** — 만료 판정용. 미국 데이장은 20:00 ET 이후라도 다음 거래일 세션에 속한다."""
     local = at.astimezone(_zone(country))
-    if country == "us" and (daymarket_day := _in_us_daymarket(local)) is not None:
+    if country == "us" and (daymarket_day := _in_us_daymarket_order_window(local)) is not None:
         return daymarket_day
     return local.date()
 

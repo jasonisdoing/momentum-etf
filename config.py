@@ -400,7 +400,8 @@ MARKET_SCHEDULES = {
         # 데이장(오버나이트) — 애프터가 끝난 20:00 부터 다음 거래일 새벽까지. 한국 주간에
         # 미국 주식이 거래되는 구간이다. 자정을 넘기므로 시작·종료가 다른 날짜에 있다.
         "daymarket_open": time(20, 0),
-        "daymarket_close": time(3, 50),
+        # 토스 시세의 데이마켓은 프리마켓이 시작하는 04:00 ET까지다.
+        "daymarket_close": time(4, 0),
         "timezone": "America/New_York",
         "name": "미국",
     },
@@ -420,6 +421,8 @@ MARKET_SCHEDULES = {
 _KOR_REGULAR_ORDER_WINDOW = (MARKET_SCHEDULES["kor"]["open"], time(15, 20))
 _KOR_REGULAR_WINDOW = (MARKET_SCHEDULES["kor"]["open"], MARKET_SCHEDULES["kor"]["close"])
 _KOR_KRX_AFTER_WINDOW = (time(16, 0), MARKET_SCHEDULES["kor"]["aftermarket_close"])
+# 미장 데이장 주문 마감은 토스 시세 마감과 구분한다(미국 동부시간).
+US_DAYMARKET_ORDER_CLOSE = time(3, 50)
 # 미장 새 주문은 애프터마켓 종료 10분 전부터 데이장 개장까지 받지 않는다(미국 동부시간).
 _US_EQUITY_WINDOWS = (
     (MARKET_SCHEDULES["us"]["premarket_open"], MARKET_SCHEDULES["us"]["open"]),
