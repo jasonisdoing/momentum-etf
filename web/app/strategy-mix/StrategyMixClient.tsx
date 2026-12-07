@@ -415,6 +415,7 @@ function ActionGroupList({ groups, signals, onSelect, onManageSignal }: {
                       {signal.state === "sent" ? (
                         <SlackSignalBadge
                           label="수동주문"
+                          color="var(--tblr-green, #2fb344)"
                           compact
                           title="눌러서 주문·정정·취소·회수"
                           onClick={onManageSignal ? () => onManageSignal(item, withdrawKey) : undefined}

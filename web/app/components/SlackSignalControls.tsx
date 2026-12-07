@@ -29,13 +29,14 @@ export function FormattedAlertMessage({ message }: { message: string }) {
 }
 
 
-export function SlackSignalBadge({ label, compact, title = "눌러서 주문·정정·취소·회수", onClick }: {
+export function SlackSignalBadge({ label, color, compact, title = "눌러서 주문·정정·취소·회수", onClick }: {
   label: string;
+  color: string;
   compact: boolean;
   title?: string;
   onClick?: () => void;
 }) {
-  const badge = <StatusBadge color="var(--tblr-green, #2fb344)" compact={compact}>{label}</StatusBadge>;
+  const badge = <StatusBadge color={color} compact={compact}>{label}</StatusBadge>;
   if (!onClick) return <span>{badge}</span>;
 
   return (

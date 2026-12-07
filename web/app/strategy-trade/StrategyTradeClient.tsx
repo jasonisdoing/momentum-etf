@@ -380,8 +380,17 @@ const cardStyle: React.CSSProperties = {
   gap: 6,
 };
 
-// 매수·매도 행동 배지 — 이 화면에서 가장 중요한 정보라 테두리로 강조한다.
-// 내리면 매수 = 파란색(하락), 오르면 매도 = 빨간색(상승).
+// 매수·매도·도달·반영중·실패 색은 /strategy-trade 전체에서 이 상수만 쓴다.
+// (+/− 손익·등락·12개월 고점/저점의 빨강·파랑과 겹치지 않게 매수=주황, 매도=청보라, 도달=녹색으로 둔다.)
+const TRADE_SIDE_COLORS: Record<TradeSide, string> = {
+  buy: "var(--tblr-orange, #f76707)",
+  sell: "#7048e8",
+};
+const REACHED_BADGE_COLOR = "var(--tblr-green, #2fb344)";
+const PENDING_SYNC_BADGE_COLOR = "var(--tblr-cyan, #17a2b8)";
+const FAILURE_BADGE_COLOR = "var(--tblr-danger, #c92a2a)";
+const FAILURE_BADGE_BG = "color-mix(in srgb, var(--tblr-danger, #c92a2a) 10%, transparent)";
+
 function actionBadgeStyle(color: string): React.CSSProperties {
   return {
     fontWeight: 800,
@@ -391,8 +400,6 @@ function actionBadgeStyle(color: string): React.CSSProperties {
     color,
   };
 }
-const BUY_BADGE_COLOR = "var(--down-color, #2f6fd0)";
-const SELL_BADGE_COLOR = "var(--up-color, #d64545)";
 
 const thStyle: React.CSSProperties = { padding: "4px var(--trade-table-cell-padding, 8px)", textAlign: "right" };
 // 회차 표 고정 열(위치~손익)의 폭 — 날짜 열이 몇 개든 같은 폭이고, 날짜가 적으면 오른쪽이 비어 보인다.
@@ -456,8 +463,8 @@ function hasRoundStatus(row: RoundRow): boolean {
   );
 }
 
-/** 상태 칸 — 지정가에 닿았으면 도달(빨강), 슬랙 신호·주문이 나갔으면 방향을 붙여 매도슬랙·매수주문처럼(녹색),
- *  체결 후 원장 반영 전이면 반영중(청록), 최근 주문 실패가 있으면 실패(주황)로 사유를 보여준다.
+/** 상태 칸 — 지정가에 닿았으면 도달(녹색), 슬랙 신호·주문이 나갔으면 방향 색(매수=주황·매도=청보라),
+ *  체결 후 원장 반영 전이면 반영중(청록), 최근 주문 실패가 있으면 실패(경고 빨강)로 사유를 보여준다.
  *  회수할 수 있는 신호에만 버튼을 표시한다.
  *  `compact` 는 좁은 칸용(패딩·간격 축소), `showRound` 는 상단 목록처럼 회차 번호를 앞에 붙일 때 켠다. */
 function RoundStatus({
@@ -476,7 +483,7 @@ function RoundStatus({
   const currency = useTradeCurrency();
   const badges = [
     ...(row.buy_reached || row.sell_reached
-      ? [<StatusBadge key="reached" color="var(--up-color, #d64545)" compact={compact}>도달</StatusBadge>]
+      ? [<StatusBadge key="reached" color={REACHED_BADGE_COLOR} compact={compact}>도달</StatusBadge>]
       : []),
     ...row.slack_signals.map((signal) => {
       const label = signal.manual
@@ -488,18 +495,19 @@ function RoundStatus({
         <SlackSignalBadge
           key={`slack-${signal.side}`}
           label={label}
+          color={TRADE_SIDE_COLORS[signal.side]}
           compact={compact}
           onClick={() => onOpenSignal(row, signal, label)}
         />
       );
     }),
     ...row.order_sides.map((side) => (
-      <StatusBadge key={`order-${side}`} color="var(--tblr-green, #2fb344)" compact={compact}>
+      <StatusBadge key={`order-${side}`} color={TRADE_SIDE_COLORS[side]} compact={compact}>
         {SIDE_WORDS[side]}주문
       </StatusBadge>
     )),
     ...(row.pending_sync_sides ?? []).map((side) => (
-      <StatusBadge key={`sync-${side}`} color="var(--tblr-cyan, #17a2b8)" compact={compact}>
+      <StatusBadge key={`sync-${side}`} color={PENDING_SYNC_BADGE_COLOR} compact={compact}>
         {SIDE_WORDS[side]}반영중
       </StatusBadge>
     )),
@@ -511,14 +519,14 @@ function RoundStatus({
         onClick={() => onOpenFailure(row, failure)}
         style={{ all: "unset", cursor: "pointer", whiteSpace: "nowrap" }}
       >
-        <StatusBadge color="var(--tblr-orange, #f76707)" compact={compact}>
+        <StatusBadge color={FAILURE_BADGE_COLOR} background={FAILURE_BADGE_BG} compact={compact}>
           {SIDE_WORDS[failure.side]}실패
         </StatusBadge>
       </button>
     )),
     ...row.manual_orders.map((order, index) => (
       <span key={`manual-${index}`} title={`${formatCurrencyPrice(order.price, currency)} · ${order.quantity.toLocaleString()}주`}>
-        <StatusBadge color="var(--tblr-green, #2fb344)" compact={compact}>{order.source === "api" ? "" : "수동"}{SIDE_WORDS[order.side]}주문</StatusBadge>
+        <StatusBadge color={TRADE_SIDE_COLORS[order.side]} compact={compact}>{order.source === "api" ? "" : "수동"}{SIDE_WORDS[order.side]}주문</StatusBadge>
       </span>
     )),
   ];
@@ -529,9 +537,6 @@ function RoundStatus({
     </span>
   );
 }
-
-// 매수는 보라, 매도는 주황 — 빨강·파랑은 상승·하락 손익색이라 헷갈리고 초록은 슬랙·주문 표시가 쓴다.
-const FILL_COLORS = { buy: "var(--tblr-purple, #ae3ec9)", sell: "var(--tblr-orange, #f76707)" } as const;
 
 // 체결 출처의 전체 표기와 요약 약자는 같은 정의를 사용한다.
 const FILL_SOURCES: Record<FillSource, { label: string; short: string; description: string }> = {
@@ -558,7 +563,7 @@ function DailyTradeBadges({ badges }: { badges: TradeBadge[] }) {
         ].filter((value) => value !== null).join("\n");
         return (
           <span key={idx} className="strategyTradeHistoryMark" title={description}
-            style={{ color: FILL_COLORS[badge.side] }}>
+            style={{ color: TRADE_SIDE_COLORS[badge.side] }}>
             {label}·{source.short}
           </span>
         );
@@ -622,9 +627,10 @@ function PriceGapRow({ gap, columnCount }: { gap: { round: number; pct: number }
 
 function RecentPriceRow({ index, columnCount, kind }: { index: IndexStatus; columnCount: number; kind: "high" | "low" }) {
   const currency = useTradeCurrency();
+  // 12개월 고점·저점은 매매 방향이 아닌 주가 기준선이라 등락색(빨강·파랑)으로 구분한다.
   const [label, price, date, color] = kind === "high"
-    ? [index.recent_high_label, index.recent_high, index.recent_high_date, SELL_BADGE_COLOR] as const
-    : [index.recent_low_label, index.recent_low, index.recent_low_date, BUY_BADGE_COLOR] as const;
+    ? [index.recent_high_label, index.recent_high, index.recent_high_date, "var(--up-color, #d64545)"] as const
+    : [index.recent_low_label, index.recent_low, index.recent_low_date, "var(--down-color, #2f6fd0)"] as const;
   return (
     <tr>
       <td colSpan={columnCount} style={{ padding: "2px 8px" }}>
@@ -763,7 +769,7 @@ function TradeSignalCell({ item, ticker, onOpen }: { item: TradeSignal | undefin
       {item ? (
         <span
           style={{
-            color: item.side === "sell" ? SELL_BADGE_COLOR : BUY_BADGE_COLOR,
+            color: TRADE_SIDE_COLORS[item.side],
             fontWeight: item.reached ? 700 : 500,
             whiteSpace: "nowrap",
           }}
@@ -817,8 +823,8 @@ function tradeCountColumn(
         return <span style={{ color: "var(--text-muted)" }}>-</span>;
       }
       const parts: Array<{ text: string; color: string }> = [];
-      if (count.buy > 0) parts.push({ text: `${count.buy}회 매수`, color: "var(--up-color, #d64545)" });
-      if (count.sell > 0) parts.push({ text: `${count.sell}회 매도`, color: "var(--down-color, #2f6fd0)" });
+      if (count.buy > 0) parts.push({ text: `${count.buy}회 매수`, color: TRADE_SIDE_COLORS.buy });
+      if (count.sell > 0) parts.push({ text: `${count.sell}회 매도`, color: TRADE_SIDE_COLORS.sell });
       return (
         <span style={{ whiteSpace: "nowrap" }}>
           {parts.map((part, index) => (
@@ -854,7 +860,7 @@ function sessionTradeColumn(marketDate: string | null, currency: string): ColDef
             <span
               key={index}
               className="strategyTradeHistoryMark strategyTradeSessionTrade"
-              style={{ color: FILL_COLORS[side] }}
+              style={{ color: TRADE_SIDE_COLORS[side] }}
               title={`${FILL_LABELS[side]} · 체결가 ${formatPrice(price, currency)} · ${shares.toLocaleString()}주`}
             >
               {FILL_LABELS[side]}
@@ -2138,7 +2144,7 @@ function StrategySection({
         ) : status.cash_short ? (
           <span style={actionBadgeStyle("var(--text-muted)")}>⏸ {status.next_round}호 한도 소진 — 현금 부족</span>
         ) : nextRow?.close_entry ? (
-          <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.first_entry_time} 매수!</span>
+          <span style={actionBadgeStyle(TRADE_SIDE_COLORS.buy)}>📉 {status.next_round}호 {status.first_entry_time} 매수!</span>
         ) : null}
         {status.day_buy_blocked || status.day_sell_blocked ? (
           <span style={actionBadgeStyle("var(--text-muted)")}>
@@ -2284,7 +2290,7 @@ function StrategySection({
                           </span>
                           {/* 팔 수 있는 회차(가장 깊은 보유)만 실제 매도 지정가 — 체결가 +간격%. */}
                           {canSell && row.round === status.held_count && row.sell_limit != null ? (
-                            <div style={{ color: SELL_BADGE_COLOR, fontSize: "var(--fs-sm)", fontWeight: 700 }}>
+                            <div style={{ color: TRADE_SIDE_COLORS.sell, fontSize: "var(--fs-sm)", fontWeight: 700 }}>
                               매도 {formatPrice(row.sell_limit, currency)}
                               {row.rebuy_after_sell ? " 후 재매수" : ""}
                             </div>
@@ -2293,7 +2299,7 @@ function StrategySection({
                       ) : canBuy && row.is_next ? (
                         // 다음 회차의 실제 매수 지정가 — 마지막 체결가 −간격%(위치 가격과 조금 다를 수 있다).
                         // 보유가 없으면 가격이 없고 다음 1호 매수 시각(한국시간)을 적는다.
-                        <span style={{ color: BUY_BADGE_COLOR, fontWeight: 700 }}>
+                        <span style={{ color: TRADE_SIDE_COLORS.buy, fontWeight: 700 }}>
                           {row.buy_limit != null
                             ? `다음 매수 ${formatPrice(row.buy_limit, currency)}`
                             : `${status.first_entry_time} 매수 예정`}
@@ -2389,7 +2395,7 @@ export function StrategyTradeClient() {
         title: `${row.round}호 ${row.name}(${row.ticker})`,
         text: `${label} · ${row.quantity.toLocaleString()}주`,
         sideLabel,
-        sideColor: signal.side === "sell" ? "var(--down-color, #2f6fd0)" : "var(--up-color, #d64545)",
+        sideColor: TRADE_SIDE_COLORS[signal.side],
         withdrawKey: signal.can_withdraw ? signal.key : null,
         statusUrl: `/api/strategy-trade/signal-action?${params.toString()}`,
         actionUrl: "/api/strategy-trade/signal-action",
