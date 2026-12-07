@@ -1323,6 +1323,16 @@ class ManualOrdersTest(TestCase):
         first = record("buy", 1, 1000)
         self.assertEqual(follow(first, 1030, 1031)[0]["price"], 1016)
 
+        # 금액 한도 초과를 확인받은 미체결 매수 — 확인한 가격 위로는 따라가지 않되, 한계(1,016원) 안이면 취소하지 않는다.
+        approved = record("buy", 1, 1000)
+        self.orders.update_one(
+            {"_id": approved},
+            {"$set": {"status": "pending", "filled_quantity": 0, "amount_limit_override": {"max_price": 1000}}},
+        )
+        result, modify = follow(approved, 1005, 1006)
+        self.assertIsNone(result)
+        modify.assert_not_called()
+
     def test_manual_order_follows_from_initial_price_and_cancels_pending_on_exceed(self):
         self.strategy["config"]["trigger_pct"] = 5
         doc_id = self.orders.insert_one(

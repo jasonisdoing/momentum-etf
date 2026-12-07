@@ -949,9 +949,7 @@ def _follow_limit(strategy: dict[str, Any], record: dict[str, Any]) -> float:
         distance = initial * (MIX_FOLLOW_LIMIT_PCT / 100.0)
     else:
         distance = initial * (float(strategy["config"]["trigger_pct"]) / 100.0) * WITHDRAWAL_GAP_FRACTION
-    limit = round(initial + distance if record["side"] == "buy" else initial - distance, 6)
-    override = record.get("amount_limit_override")
-    return min(limit, override["max_price"]) if override else limit
+    return round(initial + distance if record["side"] == "buy" else initial - distance, 6)
 
 
 def follow_record(order_id: Any) -> dict[str, Any] | None:
@@ -997,6 +995,9 @@ def follow_record(order_id: Any) -> dict[str, Any] | None:
             updated = orders.find_one({"_id": record["_id"]})
             return None if updated is None else {**serialize_order(updated), "follow_action": "canceled"}
     price = min(price, bound) if buy else max(price, bound)
+    # 금액 한도 초과를 확인받은 매수는 확인한 금액을 넘는 가격으로는 따라가지 않는다 — 취소하지 않고 그 가격에 둔다.
+    if override := record.get("amount_limit_override"):
+        price = min(price, override["max_price"])
     if not (price > record["price"] if buy else price < record["price"]):
         return None
     remaining = int(record["quantity"]) - int(record.get("filled_quantity") or 0)
