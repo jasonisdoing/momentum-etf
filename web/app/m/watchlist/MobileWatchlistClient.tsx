@@ -96,7 +96,7 @@ export function MobileWatchlistClient() {
   const requestHourChange = viewMode === "list" && countryOption?.charts_supported === true;
   const { quotes, showExtended, showHourChange, auChange, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey, isFixedList, requestHourChange);
   const showAuChange = viewMode === "list" && auChange !== null;
-  const auChangeLabel = auChange?.hours == null ? "최근 변동%" : `${auChange.hours}시간%`;
+  const auChangeLabel = auChange?.label ?? "최근 변동%";
   const extraChangeLabel = showExtended ? "확장%" : showHourChange ? "1시간%" : showAuChange ? auChangeLabel : null;
   const nameSymbols = isFixedList ? "" : allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
   const stockNames = useWatchlistNames(country, nameSymbols);
