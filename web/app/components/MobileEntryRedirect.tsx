@@ -8,7 +8,7 @@ import { useEffect } from "react";
  * 미니앱 설치는 전용 manifest로 `/m`에서 시작한다. 일반 웹 홈 접속만 폭으로 구분한다.
  * `/?desktop=1`로 들어오면 탭이 살아 있는 동안 데스크톱 화면을 유지한다.
  */
-const MOBILE_MAX_WIDTH = 768;
+const MOBILE_MAX_WIDTH = 1024;
 const SKIP_KEY = "momentum-etf:skip-mobile-redirect";
 
 export function MobileEntryRedirect() {
