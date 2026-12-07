@@ -281,6 +281,49 @@ const SLOT_KEY_ORDER = ["a", "b", "c", "d"] as const;
 /** 사고팔기 줄 이름을 비워 두면 쓰는 이름. */
 const TRADE_DEFAULT_NAME = "사고팔기";
 
+type TradeCashUsage = {
+  held: number;
+  pct: number | null;
+  cashTarget: number;
+  targetRemain: number | null;
+  actualCash: number | null;
+  actualCashPct: number | null;
+  otherExcessPct: number | null;
+  over: boolean;
+};
+
+/** 사고팔기 줄·그룹 행이 공통으로 쓰는 남은 현금(실제 계좌 예수금 기준)과 목표 여유 차이 문구. */
+function formatTradeCashDetail(
+  usage: TradeCashUsage,
+  options?: { cashAmountText?: string; prefixCashTarget?: boolean },
+): string {
+  const { cashTarget, targetRemain, actualCashPct, otherExcessPct, over } = usage;
+  const amountSuffix = options?.cashAmountText ? ` ${options.cashAmountText}` : "";
+  if (over && targetRemain != null) {
+    const actualPart = actualCashPct != null ? ` · 남은 현금 ${actualCashPct.toFixed(1)}%${amountSuffix}` : "";
+    return options?.prefixCashTarget
+      ? `⚠ 현금 몫 ${cashTarget.toFixed(1)}% 를 ${(-targetRemain).toFixed(1)}%p 초과${actualPart}`
+      : `⚠ 오늘 현금 목표 ${cashTarget.toFixed(1)}% 를 ${(-targetRemain).toFixed(1)}%p 초과${actualPart}`;
+  }
+  if (actualCashPct == null || targetRemain == null) {
+    return options?.prefixCashTarget
+      ? "계좌 평가액이 없어 비중을 계산할 수 없습니다"
+      : `남은 현금 - (목표 여유 ${targetRemain == null ? "-" : `${targetRemain.toFixed(1)}%`})`;
+  }
+  const prefix = options?.prefixCashTarget ? `현금 몫 ${cashTarget.toFixed(1)}% · ` : "";
+  const remainText = `남은 현금 ${actualCashPct.toFixed(1)}%${amountSuffix}`;
+  const diff = otherExcessPct ?? 0;
+  if (diff >= 0.05) {
+    return `${prefix}${remainText} (목표 여유 ${targetRemain.toFixed(1)}% · 타 보유 +${diff.toFixed(1)}%p 초과)`;
+  }
+  if (diff <= -0.05) {
+    return `${prefix}${remainText} (목표 여유 ${targetRemain.toFixed(1)}% · 슬리브 미매수 ${(-diff).toFixed(1)}%p 포함)`;
+  }
+  return options?.prefixCashTarget
+    ? `${prefix}${remainText}`
+    : `${remainText} (오늘 현금 목표 ${cashTarget.toFixed(1)}% 기준)`;
+}
+
 
 /** 보유 표 행 — 현금 행도 같은 표에 넣는다 (비중 합이 100%임을 한눈에 보이게). */
 // 보유 목록 안쪽 탭 — 모멘텀·신고가 화면과 같은 구성. 차트는 열 때만 그린다.
@@ -574,20 +617,57 @@ export function StrategyMixClient() {
     (positions?.holdings ?? []).map((row) => row.ticker),
   );
 
-  // 사고팔기 사용량 — 합성 현금 몫 안에서 사고팔기 보유가 차지하는 비중. 사고팔기 매수는 계좌 예수금을
-  // 그대로 쓰므로(한도로 묶지 않는다) 현금 몫을 넘을 수 있고, 넘으면 화면이 경고한다.
+  // 사고팔기 사용량 및 실제 계좌 현금 — 목표 현금 여유(오늘 현금 목표 - 사고팔기)와 실제 계좌 남은 현금을 함께 계산해
+  // 타 보유 초과분·슬리브 미매수분 때문에 두 숫자가 어긋나지 않게 한다.
   // 표시 여부는 등록 종목 유무(구조)로 정한다 — 보유가 0 이어도 칸은 남는다.
-  // 비교 기준은 오늘의 현금 목표(빈 슬롯 현금 포함) — 설정 영역과 보유 표가 같은 값을 쓴다.
-  const tradeUsage = useMemo(() => {
+  const tradeUsage = useMemo<TradeCashUsage | null>(() => {
     if (!positions?.trade_tickers?.length) return null;
     const held = positions.holdings
       .filter((holding) => holding.is_trade_strategy)
       .reduce((acc, holding) => acc + (holding.held_value ?? 0), 0);
     const pct = positions.capital_krw > 0 ? (held / positions.capital_krw) * 100 : null;
     const cashTarget = positions.summary.cash_pct;
-    const remain = pct == null ? null : cashTarget - pct;
-    return { held, pct, cashTarget, remain, over: remain != null && remain < 0 };
-  }, [positions]);
+    const targetRemain = pct == null ? null : cashTarget - pct;
+    const actualCash = positions.account?.cash_balance ?? null;
+    const actualCashPct =
+      totalAsset && totalAsset > 0 && actualCash != null ? (actualCash / totalAsset) * 100 : null;
+    const otherExcessPct =
+      targetRemain != null && actualCashPct != null ? targetRemain - actualCashPct : null;
+    return {
+      held,
+      pct,
+      cashTarget,
+      targetRemain,
+      actualCash,
+      actualCashPct,
+      otherExcessPct,
+      over: targetRemain != null && targetRemain < 0,
+    };
+  }, [positions, totalAsset]);
+
+  // 슬리브별 현재 실제 보유 비중과 목표 주식 비중 대비 차이(%p) — 설정 줄과 보유 표가 같은 분할 비율을 쓴다.
+  const sleeveHeldByKey = useMemo(() => {
+    if (!positions || !totalAsset || totalAsset <= 0) return {};
+    const result: Record<string, { currentPct: number; targetStockPct: number; diffPct: number }> = {};
+    for (const [slotKey, summary] of Object.entries(positions.summary.slots)) {
+      let currentPct = 0;
+      for (const holding of positions.holdings) {
+        if (holding.is_sell_all || holding.is_fixed_asset) continue;
+        if (!(holding.sources ?? []).includes(slotKey)) continue;
+        const slotWeight = holding.slots?.[slotKey]?.weight ?? 0;
+        const factor =
+          holding.weight_pct > 0
+            ? slotWeight / holding.weight_pct
+            : 1 / Math.max(holding.sources.length, 1);
+        const pct =
+          holding.current_weight_pct ?? (holding.held_value != null ? (holding.held_value / totalAsset) * 100 : 0);
+        currentPct += pct * factor;
+      }
+      const targetStockPct = summary.alloc_pct - summary.cash_pct;
+      result[slotKey] = { currentPct, targetStockPct, diffPct: currentPct - targetStockPct };
+    }
+    return result;
+  }, [positions, totalAsset]);
 
   const positionRows = useMemo<PositionRow[]>(() => {
     if (!positions) return [];
@@ -734,7 +814,6 @@ export function StrategyMixClient() {
       Boolean(tradeUsage && holding.is_trade_strategy && (holding.sources ?? []).length === 0);
     const tradeRows: PositionRow[] = [];
     if (tradeUsage) {
-      const { cashTarget, remain, over } = tradeUsage;
       tradeRows.push(
         {
           ticker: "__trade_group__",
@@ -742,7 +821,7 @@ export function StrategyMixClient() {
           name: tradeLabel,
           is_group: true,
           is_trade_group: true,
-          trade_over_cash: over,
+          trade_over_cash: tradeUsage.over,
           sources: [],
           slots: {},
           weight_pct: 0,
@@ -753,13 +832,13 @@ export function StrategyMixClient() {
           held_value: tradeUsage.held,
           current_weight_pct: tradeUsage.pct ?? undefined,
           actual_weight_pct: null,
-          group_note:
-            remain == null
-              ? "계좌 평가액이 없어 비중을 계산할 수 없습니다"
-              : over
-                ? `⚠ 현금 몫 ${cashTarget.toFixed(1)}% 를 ${(-remain).toFixed(1)}%p 초과 — 사고팔기가 슬리브 몫을 쓰고 있습니다`
-                : `현금 몫 ${cashTarget.toFixed(1)}% · 남은 현금 ${remain.toFixed(1)}%` +
-                  (totalAsset == null ? "" : ` ${formatAmount((positions.capital_krw * remain) / 100)}`),
+          group_note: formatTradeCashDetail(tradeUsage, {
+            cashAmountText:
+              totalAsset == null || tradeUsage.actualCash == null
+                ? undefined
+                : formatAmount(tradeUsage.actualCash),
+            prefixCashTarget: true,
+          }),
         },
         // 종목 순서는 사고팔기 화면 순서(trade_tickers) 그대로.
         ...positions.holdings
@@ -1269,7 +1348,7 @@ export function StrategyMixClient() {
     meta?.strategy_options.find((option) => option.value === value)?.label ?? value;
 
   /** 슬리브 오른쪽의 읽기 전용 설정 — 그 전략 화면에 저장된 값을 그대로 보여준다. */
-  const settingsOf = (strategy: string, pool: string) => {
+  const settingsOf = (strategy: string, pool: string, slotKey: string) => {
     // 행은 `display: contents` 라 칸 수가 맞아야 한다 — 아직 안 고른 슬리브도 빈 칸을 채운다.
     // null 을 돌려주면 그 칸이 비어 다음 행이 통째로 밀린다.
     if (!strategy || !pool) return <span className="mixSleeveSettings" />;
@@ -1280,6 +1359,13 @@ export function StrategyMixClient() {
       return <span className="mixSleeveSettings mixSleeveSettingsError">저장된 설정 없음</span>;
     }
     const failed = items.some((item) => item.label.includes("오류"));
+    const held = sleeveHeldByKey[slotKey];
+    const diffText =
+      !held || Math.abs(held.diffPct) < 0.05
+        ? ""
+        : held.diffPct > 0
+          ? ` (+${held.diffPct.toFixed(1)}%p 초과)`
+          : ` (${held.diffPct.toFixed(1)}%p 미달)`;
     return (
       <span className={`mixSleeveSettings${failed ? " mixSleeveSettingsError" : ""}`}>
         {items.map((item) => (
@@ -1287,6 +1373,12 @@ export function StrategyMixClient() {
             {item.label} <b>{item.value}</b>
           </span>
         ))}
+        {held ? (
+          <span className="mixSleeveSettingItem">
+            현재 <b>{held.currentPct.toFixed(1)}%</b>
+            {diffText}
+          </span>
+        ) : null}
       </span>
     );
   };
@@ -1746,15 +1838,14 @@ export function StrategyMixClient() {
                         {/* 그 전략 화면에 저장된 설정 — 읽기 전용. 여기서 고치지 않는다.
                             합성은 각 전략의 저장 설정을 그대로 돌리므로, 무엇으로 도는지
                             이 화면에서 바로 보여야 한다. */}
-                        {settingsOf(strategy, pool)}
+                        {settingsOf(strategy, pool, sleeve.key)}
                       </div>
                     );
                   })}
                   {/* 사고팔기 — 슬리브 다음 기호로 맨 아래. 현금 몫 안에서 쓰는 금액(현재 보유 평가액)이라 입력이 아니라 표시만 한다.
                       사고팔기 매수는 계좌 예수금을 그대로 쓰므로 오늘 현금 목표를 넘으면 빨갛게 경고한다. */}
                   {tradeUsage && (() => {
-                    const { remain, over } = tradeUsage;
-                    const warn: React.CSSProperties = over ? { color: "var(--up-color, #d64545)", fontWeight: 700 } : {};
+                    const warn: React.CSSProperties = tradeUsage.over ? { color: "var(--up-color, #d64545)", fontWeight: 700 } : {};
                     return (
                       <div className="mixSleeveRow">
                         <span className="mixSleeveMark" style={warn}>
@@ -1794,9 +1885,7 @@ export function StrategyMixClient() {
                         </span>
                         <span />
                         <span className="mixSleeveSettings" style={{ ...hintStyle, ...warn }}>
-                          {over
-                            ? `⚠ 오늘 현금 목표 ${tradeUsage.cashTarget.toFixed(1)}% 를 넘어 슬리브 몫을 쓰고 있습니다`
-                            : `남은 현금 ${remain == null ? "-" : `${remain.toFixed(1)}%`} (오늘 현금 목표 ${tradeUsage.cashTarget.toFixed(1)}% 기준, 빈 슬롯 현금 포함·저장 후 반영)`}
+                          {formatTradeCashDetail(tradeUsage)}
                         </span>
                       </div>
                     );
