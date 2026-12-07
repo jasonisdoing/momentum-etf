@@ -142,7 +142,7 @@ class ManualOrdersTest(TestCase):
             "instrument_kind": "etf",
             "config": {"trigger_pct": 8, "mode": "manual"},
             "index": {"close": 100, "prev_close": 110, "name": "지수"},
-            "status": {"held_count": 0, "last_buy_price": None, "judge_time": "09:20"},
+            "status": {"held_count": 0, "last_buy_price": None, "first_entry_time": "09:20"},
             "manual_orders": [],
             "fill_events": [],
             "rounds": [
@@ -314,7 +314,7 @@ class ManualOrdersTest(TestCase):
             ledger.Lot(1, 10_000, "2026-11-27", ledger.SOURCE_HTS),
             ledger.Lot(1, 5_000, "2026-11-27", ledger.SOURCE_HTS),
         )
-        state = ledger.Ledger(2, lots, (), (), now.isoformat(), "kor", "2026-11-30", 7_500, ())
+        state = ledger.Ledger(2, lots, (), (), now.isoformat(), "kor", "2026-11-30", 7_500)
         setting = {
             "pool": "test",
             "ticker": "ETF",
@@ -327,8 +327,10 @@ class ManualOrdersTest(TestCase):
         with (
             patch.object(trade_service, "krw_rate", return_value=1),
             patch.object(trade_service, "_load_ticker_status", return_value={"close": 5_500, "name": "종목"}),
-            patch.object(trade_service, "_judge_open", return_value=(True, now)),
+            patch.object(trade_service, "_first_entry_at", return_value=(True, now)),
+            patch.object(trade_service, "datetime", wraps=datetime) as clock,
         ):
+            clock.now.return_value = now
             for mode, name, rebuy in (
                 ("auto", "종목", True),
                 ("sell_auto", "종목", False),
@@ -1706,104 +1708,107 @@ class ManualOrdersTest(TestCase):
         self.assertTrue(threads.reserve_signal_for_order("1", "two"))
         self.assertNotIn("signal_completed", root)
 
-    def test_korean_judge_windows_and_next_judge_time(self):
+    def test_korean_first_entry_windows_and_next_entry_time(self):
         cases = (
-            (9, 19, 59, None, "09:20"),
-            (9, 20, 0, 0, "09:20"),
-            (9, 29, 59, 0, "09:20"),
-            (9, 30, 0, None, "15:00"),
-            (14, 59, 59, None, "15:00"),
-            (15, 0, 0, 1, "15:00"),
-            (15, 9, 59, 1, "15:00"),
-            (15, 10, 0, None, "09:20"),
+            (9, 19, 59, False, "09:20"),
+            (9, 20, 0, True, "09:20"),
+            (9, 29, 59, True, "09:20"),
+            (9, 30, 0, False, "15:00"),
+            (14, 59, 59, False, "15:00"),
+            (15, 0, 0, True, "15:00"),
+            (15, 9, 59, True, "15:00"),
+            (15, 10, 0, False, "09:20"),
         )
-        empty = ledger.Ledger(0, (), (), (), "", "kor", "2026-11-30", 0, ())
-        for hour, minute, second, window, next_time in cases:
-            now = datetime(2026, 11, 30, hour, minute, second, tzinfo=trade_service.KST)
-            with self.subTest(now=now):
-                self.assertEqual(trade_service._current_window("kor", now), window)
-                self.assertEqual(f"{trade_service._next_judge_at('kor', empty, now):%H:%M}", next_time)
+        with patch("utils.market_session.is_instrument_trading_time", return_value=True):
+            for hour, minute, second, allowed, next_time in cases:
+                now = datetime(2026, 11, 30, hour, minute, second, tzinfo=trade_service.KST)
+                with self.subTest(now=now):
+                    opened, start = trade_service._first_entry_at("etf", "kor", now=now)
+                    self.assertEqual((opened, f"{start:%H:%M}"), (allowed, next_time))
 
-    def _judged(self, now: datetime, order_times: tuple[str, ...], *, held: bool) -> dict:
-        """판정 구간 규칙으로 만든 전략 현황 — 보유 1회차(매도가 도달) 또는 보유 없음(1호 대기)."""
-        setting = {
-            "pool": "test",
-            "ticker": "ETF",
-            "name": "종목",
-            "trigger_pct": 3,
-            "round_size": 100,
-            "rounds": 3,
-            "mode": "auto",
-            "exchange": None,
-        }
-        lots = (ledger.Lot(10, 100, "2026-11-27", ledger.SOURCE_HTS),) if held else ()
-        state = ledger.Ledger(
-            len(lots) * 10, lots, (), (), now.isoformat(), "kor", "2026-11-30", 100 if held else 0, order_times
-        )
-        with (
-            patch.object(trade_service, "datetime", wraps=datetime) as clock,
-            patch.object(trade_service, "krw_rate", return_value=1),
-            patch.object(trade_service, "_load_ticker_status", return_value={"close": 110, "name": "종목"}),
-            patch("utils.market_session.is_instrument_trading_time", return_value=True),
-        ):
-            clock.now.return_value = now
-            return trade_service._build_strategy_view(
-                "s1", setting, {"ETF": 110}, state, 10000000, kind="etf", country="kor"
-            )
-
-    def test_signals_only_in_unused_judge_windows(self):
-        at = lambda h, m: datetime(2026, 11, 30, h, m, tzinfo=trade_service.KST)  # noqa: E731
-        # 구간 밖에서는 매도가에 닿아도 신호가 없다.
-        self.assertFalse(self._judged(at(10, 0), (), held=True)["rounds"][0]["sell_reached"])
-        # 아침 구간 — 그날 주문이 없으면 신호, 구간 전 주문(증권사 앱 포함)이 있으면 이미 쓴 것이다.
-        self.assertTrue(self._judged(at(9, 25), (), held=True)["rounds"][0]["sell_reached"])
-        self.assertFalse(
-            self._judged(at(9, 25), ("2026-11-30T08:30:00+09:00",), held=True)["rounds"][0]["sell_reached"]
-        )
-        # 마감 전 구간 — 아침 구간이 끝나기 전 주문은 세지 않고, 끝난 뒤 주문이 있으면 이미 쓴 것이다.
-        self.assertTrue(self._judged(at(15, 5), ("2026-11-30T09:29:50+09:00",), held=True)["rounds"][0]["sell_reached"])
-        self.assertFalse(
-            self._judged(at(15, 5), ("2026-11-30T09:29:50+09:00", "2026-11-30T09:30:00+09:00"), held=True)["rounds"][0][
-                "sell_reached"
-            ]
-        )
-
-    def test_first_entry_waits_for_next_window_after_same_day_full_sale(self):
-        sold = ("2026-11-30T09:05:00+09:00",)
-        morning = self._judged(datetime(2026, 11, 30, 9, 25, tzinfo=trade_service.KST), sold, held=False)
-        self.assertFalse(morning["rounds"][0]["buy_reached"])
-        self.assertFalse(morning["status"]["judge_open"])
-        # 아침 구간을 이미 썼으니 다음 판정은 마감 전 구간이다.
-        self.assertEqual(morning["status"]["judge_time"], "15:00")
-        closing = self._judged(datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST), sold, held=False)
-        self.assertTrue(closing["rounds"][0]["buy_reached"])
-        self.assertTrue(closing["rounds"][0]["close_entry"])
-        self.assertEqual(closing["status"]["judge_at"], "2026-11-30T15:00:00+09:00")
-        # 마감 전 구간까지 쓰면 다음 판정은 다음 거래일 아침이다.
-        both = self._judged(
-            datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST),
-            (*sold, "2026-11-30T15:01:00+09:00"),
-            held=False,
-        )
-        self.assertFalse(both["status"]["judge_open"])
-        self.assertEqual(both["status"]["judge_at"], "2026-12-01T09:20:00+09:00")
-
-    def test_judge_schedule_skips_weekends_after_close_or_on_holiday(self):
-        empty = ledger.Ledger(0, (), (), (), "", "kor", "2026-11-27", 0, ())
+    def test_first_entry_schedule_skips_weekends_after_close_or_on_holiday(self):
         for now, expected in (
             (datetime(2026, 11, 27, 15, 10, tzinfo=trade_service.KST), datetime(2026, 11, 30, 9, 20)),
             (datetime(2026, 11, 28, 12, 0, tzinfo=trade_service.KST), datetime(2026, 11, 30, 9, 20)),
             (datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST), datetime(2026, 11, 30, 15, 0)),
         ):
             with self.subTest(now=now):
-                self.assertIsNone(trade_service._current_window("kor", now))
-                self.assertEqual(
-                    trade_service._next_judge_at("kor", empty, now), expected.replace(tzinfo=trade_service.KST)
-                )
+                opened, start = trade_service._first_entry_at("etf", "kor", now=now)
+                self.assertFalse(opened)
+                self.assertEqual(start, expected.replace(tzinfo=trade_service.KST))
+
+    def _signals(
+        self, now: datetime, *, prices: tuple[int, ...], close: int, today: str = "", market_date: str = "2026-11-30"
+    ) -> dict:
+        """보유 회차(``prices`` 체결가)와 오늘 체결(``today`` — B 매수·S 매도 순서)로 만든 전략 현황."""
+        setting = {
+            "pool": "test",
+            "ticker": "ETF",
+            "name": "종목",
+            "trigger_pct": 3,
+            "round_size": 100,
+            "rounds": 5,
+            "mode": "auto",
+            "exchange": None,
+        }
+        lots = tuple(ledger.Lot(10, price, "2026-11-27", ledger.SOURCE_HTS) for price in prices)
+        trades = tuple(
+            ledger.Trade("2026-11-30", side == "B", 10, 100, ledger.SOURCE_HTS, str(index))
+            for index, side in enumerate(today)
+        )
+        state = ledger.Ledger(len(lots) * 10, lots, trades, (), now.isoformat(), "kor", market_date, 100)
+        with (
+            patch.object(trade_service, "datetime", wraps=datetime) as clock,
+            patch.object(trade_service, "krw_rate", return_value=1),
+            patch.object(trade_service, "_load_ticker_status", return_value={"close": close, "name": "종목"}),
+            patch("utils.market_session.is_instrument_trading_time", return_value=True),
+        ):
+            clock.now.return_value = now
+            return trade_service._build_strategy_view(
+                "s1", setting, {"ETF": close}, state, 10000000, kind="etf", country="kor"
+            )
+
+    def test_price_signals_fire_outside_first_entry_windows(self):
+        midday = datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
+        # 구간 밖이어도 매도가·매수가에 닿으면 신호가 난다.
+        self.assertTrue(self._signals(midday, prices=(100,), close=110)["rounds"][0]["sell_reached"])
+        self.assertTrue(self._signals(midday, prices=(100,), close=90)["rounds"][1]["buy_reached"])
+        # 1호(보유 없음)만 구간에서 산다.
+        waiting = self._signals(midday, prices=(), close=100)
+        self.assertFalse(waiting["rounds"][0]["buy_reached"])
+        self.assertEqual(waiting["status"]["first_entry_time"], "15:00")
+        entry = self._signals(datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST), prices=(), close=100)
+        self.assertTrue(entry["rounds"][0]["buy_reached"])
+        self.assertTrue(entry["rounds"][0]["close_entry"])
+
+    def test_daily_net_fill_limit_blocks_one_direction_only(self):
+        midday = datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
+        # 오늘 매수 2번(순 +2) — 매수선에 닿아도 더 사지 않고, 매도는 낸다.
+        bought = self._signals(midday, prices=(100, 97), close=90, today="BB")
+        self.assertTrue(bought["status"]["day_buy_blocked"])
+        self.assertFalse(bought["rounds"][2]["buy_reached"])
+        self.assertTrue(self._signals(midday, prices=(100, 97), close=110, today="BB")["rounds"][1]["sell_reached"])
+        # 매수 2번 뒤 매도 1번(순 +1) — 매수가 다시 열린다.
+        self.assertTrue(self._signals(midday, prices=(100,), close=90, today="BBS")["rounds"][1]["buy_reached"])
+        # 오늘 매도 2번(순 −2) — 매도가에 닿아도 더 팔지 않는다. 매수 1번이 끼면(순 −2 → 매수1·매도3) 세 번째까지 판다.
+        sold = self._signals(midday, prices=(100,), close=110, today="SS")
+        self.assertTrue(sold["status"]["day_sell_blocked"])
+        self.assertFalse(sold["rounds"][0]["sell_reached"])
+        self.assertTrue(self._signals(midday, prices=(100,), close=110, today="BSS")["rounds"][0]["sell_reached"])
+        self.assertFalse(self._signals(midday, prices=(100,), close=110, today="BSSS")["rounds"][0]["sell_reached"])
+        # 1호도 매수 한 번이다 — 순 +2 면 구간 안이어도 사지 않는다.
+        window = datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST)
+        self.assertFalse(self._signals(window, prices=(), close=100, today="BBSSBB")["rounds"][0]["buy_reached"])
+
+    def test_stale_ledger_emits_no_signal(self):
+        midday = datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
+        stale = self._signals(midday, prices=(100,), close=110, market_date="2026-11-27")
+        self.assertFalse(stale["status"]["ledger_current"])
+        self.assertFalse(stale["rounds"][0]["sell_reached"])
 
     def test_manual_first_entry_allowed_when_automatic_entry_is_skipped(self):
         self.strategy["rounds"][0].update(buy_reached=False, close_entry=False)
-        self.strategy["status"]["judge_time"] = "15:00"
+        self.strategy["status"]["first_entry_time"] = "15:00"
         preview = notify.preview_manual_order(self.payload)
         self.assertEqual((preview["round"], preview["side"], preview["quantity"]), (1, "buy", 10))
         orders.place_limit_order.assert_not_called()
@@ -2010,7 +2015,6 @@ class ManualOrdersTest(TestCase):
                 country=country,
                 market_date="2026-12-02",
                 average_price=100.0,
-                order_times=(),
             )
             summary = trade_service._realized_summary(snapshot, market_date="2026-12-03")
             self.assertEqual(summary["today_buy_count"], 1, country)
@@ -2277,14 +2281,7 @@ class TradeLedgerRecoveryTest(TestCase):
         with (
             patch.object(ledger, "datetime", wraps=datetime) as clock,
             patch.object(ledger, "_consistent_snapshot", return_value=({"ETF": (113, 16000)}, [])),
-            patch.object(
-                orders,
-                "our_order_records",
-                return_value={
-                    ("20261113", "6"): {"round": 1, "slack": {"auto": True}, "created_at": "2026-11-13T09:20:00+09:00"},
-                    ("20261120", "8"): {"round": None, "created_at": "2026-11-20T09:20:00+09:00"},
-                },
-            ),
+            patch.object(orders, "order_sources", return_value=self.sources),
             patch.object(ledger, "_anchors", return_value=empty),
             patch.object(ledger, "_snapshots", return_value=empty),
             patch.object(ledger, "_replace_ledger_document") as write,
@@ -2877,7 +2874,6 @@ class TradeHistoryRoundPlacementTest(TestCase):
             country="us",
             market_date="2026-11-24",
             average_price=0,
-            order_times=(),
         )
         regular = list(lots)
         positions = trade_service.ladder.ladder_positions([lot.price for lot in regular], 10)
@@ -3126,7 +3122,6 @@ class HistoryCalendarTest(TestCase):
             country="kor",
             market_date="2026-12-01",
             average_price=0.0,
-            order_times=(),
         )
         view = {
             "pool": "kor_etf",

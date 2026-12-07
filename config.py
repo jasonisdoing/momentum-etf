@@ -766,6 +766,10 @@ MARKET_ADR_NEUTRAL = 100.0
 # 동전주·거래정지 종목의 잡음을 빼고 매일 같은 기준으로 비교하기 위해서다.
 MARKET_ADR_UNIVERSE_SIZE = 200
 
+# 사고팔기 하루 순 체결 한도 — 종목별 그날 (매수 체결 − 매도 체결) 건수가 ±이 값을 넘지 못한다.
+# 한쪽으로 하루에 이 회차 넘게 쏠리는 것만 막고, 사고 판 것은 서로 상쇄한다(매수 1번 뒤에는 매도 3번까지).
+TRADE_DAILY_NET_FILL_LIMIT = 2
+
 # 시장 캘린더(/market-calendar) 하단 요일별 평균 등락률의 기간(개월) 선택지와 기본값.
 WEEKDAY_STATS_MONTH_OPTIONS: tuple[int, ...] = (3, 6, 12, 24, 36, 60)
 WEEKDAY_STATS_DEFAULT_MONTHS = 3

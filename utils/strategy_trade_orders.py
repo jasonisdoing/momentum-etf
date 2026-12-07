@@ -1427,21 +1427,17 @@ def _fill_source(record: dict[str, Any]) -> str:
     return record.get("signal_origin", SOURCE_CONFIRMED)
 
 
-#: 원장이 우리 주문 기록에서 쓰는 필드 — 체결 출처(`_fill_source`)와 낸 시각(`created_at`).
-_ORIGIN_FIELDS = {"round": 1, "created_at": 1, "signal_origin": 1, "slack.auto": 1}
-
-
-def our_order_records(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
-    """우리가 증권사에 낸 주문의 (날짜 YYYYMMDD, 주문번호) → 기록(출처·낸 시각) — 회차 원장이 체결 출처와 주문 시각을 가릴 때 쓴다.
+def order_sources(account_id: str, today_rows: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    """우리가 증권사에 낸 주문의 (날짜 YYYYMMDD, 주문번호) → 체결 출처 — 회차 원장이 체결의 출처를 가릴 때 쓴다.
 
     증권사가 주문을 받은 뒤 우리 기록에 주문번호가 적히기 전(`submitting`)에 원장이 계산되면 우리 주문이 수동으로 잡힌다 —
     그 틈에는 오늘 증권사 주문(``today_rows``) 중 종목·구분·수량·가격이 같은 것을 그 기록의 주문으로 본다.
     """
     records = _orders().find(
         {"account_id": account_id, "order_no": {"$ne": None}},
-        {"order_no": 1, "country": 1, **_ORIGIN_FIELDS},
+        {"order_no": 1, "round": 1, "created_at": 1, "country": 1, "signal_origin": 1, "slack.auto": 1},
     )
-    ours = {(_order_date(record), str(int(record["order_no"]))): record for record in records}
+    sources = {(_order_date(record), str(int(record["order_no"]))): _fill_source(record) for record in records}
     today = _now()
     today_key = broker_order_date(account_country(account_id), today)
     submitting = _orders().find(
@@ -1451,14 +1447,14 @@ def our_order_records(account_id: str, today_rows: list[dict[str, Any]]) -> dict
             "status": "submitting",
             "created_at": {"$gte": f"{today:%Y-%m-%d}"},
         },
-        {"ticker": 1, "side": 1, "quantity": 1, "price": 1, **_ORIGIN_FIELDS},
+        {"ticker": 1, "side": 1, "quantity": 1, "price": 1, "round": 1, "signal_origin": 1, "slack.auto": 1},
     )
     for record in submitting:
         match = next(
             (
                 row
                 for row in today_rows
-                if (today_key, row["order_no"]) not in ours
+                if (today_key, row["order_no"]) not in sources
                 and row["ticker"] == record["ticker"]
                 and is_buy(row) == (record["side"] == "buy")
                 and row["quantity"] == record["quantity"]
@@ -1467,5 +1463,5 @@ def our_order_records(account_id: str, today_rows: list[dict[str, Any]]) -> dict
             None,
         )
         if match is not None:
-            ours[(today_key, match["order_no"])] = record
-    return ours
+            sources[(today_key, match["order_no"])] = _fill_source(record)
+    return sources

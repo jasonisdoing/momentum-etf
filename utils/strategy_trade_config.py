@@ -24,12 +24,12 @@ def is_eligible_pool(pool_config: dict[str, Any], countries: tuple[str, ...]) ->
     ).strip().lower() in {"stock", "etf"}
 
 
-#: 미장 판정 시각 — 본장 개장 뒤·마감 전 이 시간(분).
-US_JUDGE_OFFSET_MINUTES = 20
+#: 미장 1호 매수 시각 — 본장 개장 뒤·마감 전 이 시간(분).
+US_FIRST_ENTRY_OFFSET_MINUTES = 20
 
 
-def _judge_windows(country: str) -> tuple[tuple[time, time], ...]:
-    """판정 구간(현지 시각, 아침·마감 전) — 국장은 오전·오후 각 10분, 미장은 본장 개장·마감 기준.
+def _first_entry_windows(country: str) -> tuple[tuple[time, time], ...]:
+    """1호 매수 구간(현지 시각, 아침·마감 전) — 국장은 오전·오후 각 10분, 미장은 본장 개장·마감 기준.
 
     미장 본장은 서머타임에 따라 한국시간이 바뀌어 현지 시각으로 두고, 화면·슬랙에는 한국시간으로 바꿔 보인다
     (미장은 한국시간 겨울 23:50·05:40, 서머타임 22:50·04:40). 그 시각에 실제로 거래 중인지는
@@ -40,7 +40,7 @@ def _judge_windows(country: str) -> tuple[tuple[time, time], ...]:
     if country == "kor":
         return ((time(9, 20), time(9, 30)), (time(15, 0), time(15, 10)))
     day = datetime(2000, 1, 1)
-    offset = timedelta(minutes=US_JUDGE_OFFSET_MINUTES)
+    offset = timedelta(minutes=US_FIRST_ENTRY_OFFSET_MINUTES)
     session_open = datetime.combine(day, MARKET_SCHEDULES[country]["open"])
     session_close = datetime.combine(day, MARKET_SCHEDULES[country]["close"])
     return (
@@ -49,11 +49,10 @@ def _judge_windows(country: str) -> tuple[tuple[time, time], ...]:
     )
 
 
-#: 판정 구간(그 시장 현지 시각, (아침, 마감 전)) — 매수·매도 신호는 이 구간에서만, 구간마다 한 번 판정한다.
-#: 아침 구간은 그날 주문(증권사 앱 주문 포함)이 하나라도 있으면, 마감 전 구간은 아침 구간이 끝난 뒤 주문이 있으면
-#: 이미 쓴 것으로 보고 건너뛴다. 보유가 없으면 이 구간에 가격과 상관없이 현재가로 1호를 산다.
-JUDGE_WINDOWS: dict[str, tuple[tuple[time, time], ...]] = {
-    country: _judge_windows(country) for country in TRADE_COUNTRIES
+#: 1호 매수 구간(그 시장 현지 시각, (아침, 마감 전)) — 보유가 없으면 이 구간에서만 가격과 상관없이 현재가로 1호를 산다.
+#: 2호 이상 매수와 매도는 구간과 무관하게 거래 시간 중 가격이 선에 닿으면 신호를 낸다.
+FIRST_ENTRY_WINDOWS: dict[str, tuple[tuple[time, time], ...]] = {
+    country: _first_entry_windows(country) for country in TRADE_COUNTRIES
 }
 
 # 화면에서 편집하는 파라미터 키 — DB 문서에 이 키로 저장된다.

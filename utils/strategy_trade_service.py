@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import METRIC_WINDOW_MONTHS
+from config import METRIC_WINDOW_MONTHS, TRADE_DAILY_NET_FILL_LIMIT
 from core.strategy.trade import rules as ladder
 from services.broker_trade_service import resolve_us_exchange
 from utils.logger import get_app_logger
@@ -17,7 +17,7 @@ from utils.portfolio_io import return_pct_from_avg_price
 from utils.strategy_trade_config import (
     DEFAULT_ROUND_SIZE,
     EDITABLE_CONFIG_KEYS,
-    JUDGE_WINDOWS,
+    FIRST_ENTRY_WINDOWS,
     PCT_MAX,
     PCT_MIN,
     ROUNDS_MAX,
@@ -595,60 +595,22 @@ def _load_ticker_status(
     }
 
 
-def _current_window(country: ladder.Country, now_local: datetime) -> int | None:
-    """지금 들어 있는 판정 구간 번호(0 아침·1 마감 전) — 거래일이 아니거나 구간 밖이면 None."""
-    from utils.market_session import _is_trading_day
+def _first_entry_at(kind: ladder.InstrumentKind, country: ladder.Country, *, now: datetime) -> tuple[bool, datetime]:
+    """지금 1호 매수 구간 안이고 거래 중인지와, 다음(진행 중이면 지금) 1호 매수 구간의 시작 시각(KST)."""
+    from utils.market_session import _is_trading_day, _next_trading_day, is_instrument_trading_time
 
-    if not _is_trading_day(country, now_local.date()):
-        return None
-    return next(
-        (idx for idx, (start, end) in enumerate(JUDGE_WINDOWS[country]) if start <= now_local.time() < end), None
-    )
-
-
-def _window_used(country: ladder.Country, window: int, ledger: Ledger, zone: Any) -> bool:
-    """그 구간을 이미 썼는지 — 아침은 그날 주문(증권사 앱 주문 포함)이 하나라도 있으면, 마감 전은 아침 구간이 끝난 뒤
-    주문이 있으면 쓴 것이다(하루 신호 최대 2번)."""
-    order_times = ledger.order_times
-    if window == 0:
-        return bool(order_times)
-    morning_end = datetime.combine(ledger.as_of, JUDGE_WINDOWS[country][0][1], tzinfo=zone)
-    return any(datetime.fromisoformat(at) >= morning_end for at in order_times)
-
-
-def _next_judge_at(country: ladder.Country, ledger: Ledger, now_local: datetime) -> datetime:
-    """다음에 쓸 수 있는 판정 구간의 시작 시각(KST, 진행 중이면 그 구간) — 이미 쓴 구간은 건너뛴다."""
-    from utils.market_session import _is_trading_day, _next_trading_day
-
-    today_local = now_local.date()
-    windows = JUDGE_WINDOWS[country]
-    if _is_trading_day(country, today_local):
-        for idx, (start, end) in enumerate(windows):
-            if now_local.time() < end and not _window_used(country, idx, ledger, now_local.tzinfo):
-                return datetime.combine(today_local, start, tzinfo=now_local.tzinfo).astimezone(KST)
-    day = _next_trading_day(country, today_local)
-    return datetime.combine(day, windows[0][0], tzinfo=now_local.tzinfo).astimezone(KST)
-
-
-def _judge_open(
-    kind: ladder.InstrumentKind, country: ladder.Country, ledger: Ledger, *, now: datetime
-) -> tuple[bool, datetime | None]:
-    """지금 이 종목에 신호를 낼 수 있는지(판정 구간 안·거래 중·그 구간 미사용)와 다음에 쓸 수 있는 판정 시각(KST).
-
-    원장이 오늘 세션 것이 아니면 오늘 주문을 몰라 판정하지 않고 다음 판정 시각도 None 이다.
-    """
-    from utils.market_session import is_instrument_trading_time
-
-    if ledger.as_of != session_trade_date(country, now):
-        return False, None
     now_local = _market_now(country, now)
-    window = _current_window(country, now_local)
-    allowed = (
-        window is not None
-        and is_instrument_trading_time(country, kind, now=now_local)
-        and not _window_used(country, window, ledger, now_local.tzinfo)
-    )
-    return allowed, _next_judge_at(country, ledger, now_local)
+    today_local = now_local.date()
+    windows = FIRST_ENTRY_WINDOWS[country]
+    trading_day = _is_trading_day(country, today_local)
+    in_window = trading_day and any(start <= now_local.time() < end for start, end in windows)
+    allowed = in_window and is_instrument_trading_time(country, kind, now=now_local)
+    upcoming = next((start for start, end in windows if now_local.time() < end), None)
+    if trading_day and upcoming is not None:
+        day, start_time = today_local, upcoming
+    else:
+        day, start_time = _next_trading_day(country, today_local), windows[0][0]
+    return allowed, datetime.combine(day, start_time, tzinfo=now_local.tzinfo).astimezone(KST)
 
 
 def _market_now(country: ladder.Country, now: datetime | None) -> datetime:
@@ -958,9 +920,20 @@ def _build_strategy_view(
     # 정정을 합친 원주문별 매수 로트가 한 회차다. 설정 회차 수를 넘긴 수동 체결도 모두 표시한다.
     held_rounds = len(regular_lots)
     last_fill = regular_lots[-1].price if regular_lots else None
-    # 신호는 판정 구간(아침·마감 전)에서만, 구간마다 한 번 낸다 — 매수·매도·1호 모두 같다.
-    signal_open, judge_at = _judge_open(kind, country, ledger, now=datetime.now(KST))
-    close_entry = buy_allowed and held_rounds == 0 and signal_open
+    now = datetime.now(KST)
+    market_date = session_trade_date(country, now)
+    # 원장이 오늘 세션 것이 아니면 오늘 체결을 몰라 하루 한도를 셀 수 없다 — 신호를 내지 않는다.
+    ledger_current = ledger.as_of == market_date
+    realized = _realized_summary(ledger, market_date=market_date.isoformat())
+    # 하루 순 체결(매수 − 매도)이 ±한도 안에 있어야 그 방향 신호를 낸다. 사고 판 것은 서로 상쇄한다.
+    day_net = realized["today_buy_count"] - realized["today_sell_count"]
+    day_buy_blocked = day_net >= TRADE_DAILY_NET_FILL_LIMIT
+    day_sell_blocked = day_net <= -TRADE_DAILY_NET_FILL_LIMIT
+    buy_open = ledger_current and not day_buy_blocked
+    sell_open = ledger_current and not day_sell_blocked
+    # 1호(보유 없음)만 정해진 구간에서 산다. 2호 이상 매수와 매도는 가격이 선에 닿으면 낸다.
+    entry_allowed, first_entry_at = _first_entry_at(kind, country, now=now)
+    close_entry = buy_allowed and held_rounds == 0 and entry_allowed and buy_open
 
     # 팔 수 있는 회차는 맨 뒤(가장 깊은) 보유 회차 하나뿐이고, 신호는 한 번에 하나라
     # 그 매도가 닿아 있으면 매수는 매도가 체결될 때까지 미룬다.
@@ -1025,7 +998,7 @@ def _build_strategy_view(
                     "sell_limit": sell_limit,
                     "sell_index": sell_limit,
                     # 팔 수 있는 건 마지막 보유 회차뿐이다(앞 회차는 체결가가 더 높아 먼저 닿지도 않는다).
-                    "sell_reached": bool(round_no == held_rounds and sell_pending and signal_open),
+                    "sell_reached": bool(round_no == held_rounds and sell_pending and sell_open),
                     "rebuy_after_sell": rebuy_after_sell,
                     "buy_reached": False,
                     "close_entry": False,
@@ -1075,7 +1048,7 @@ def _build_strategy_view(
                 "rebuy_after_sell": False,
                 "buy_reached": bool(
                     buy_allowed
-                    and signal_open
+                    and buy_open
                     and is_next
                     and not sell_pending
                     and not cash_short
@@ -1143,11 +1116,17 @@ def _build_strategy_view(
             "held_count": held_rounds,
             # 회차 수 0(대기) 전략은 1호도 사지 않는다.
             "waiting_first_entry": buy_allowed and held_rounds == 0 and max_rounds > 0,
-            # 다음에 쓸 수 있는 판정 시각(한국시간, 진행 중이면 그 구간·이미 쓴 구간은 건너뜀)과 지금 신호를 낼 수
-            # 있는지. 원장이 오늘 것이 아니면 시각을 모른다(None).
-            "judge_time": f"{judge_at:%H:%M}" if judge_at is not None else None,
-            "judge_at": judge_at.isoformat() if judge_at is not None else None,
-            "judge_open": signal_open,
+            # 보유가 없을 때 다음(진행 중이면 지금) 1호 매수 구간의 시작 시각(한국시간)과 지금 그 구간 안인지.
+            "first_entry_time": f"{first_entry_at:%H:%M}",
+            "first_entry_at": first_entry_at.isoformat(),
+            "first_entry_open": entry_allowed,
+            # 하루 순 체결(매수 − 매도)과 한도 — 한도에 닿은 방향은 오늘 신호를 내지 않는다.
+            "day_net_fills": day_net,
+            "day_net_fill_limit": TRADE_DAILY_NET_FILL_LIMIT,
+            "day_buy_blocked": day_buy_blocked,
+            "day_sell_blocked": day_sell_blocked,
+            # 원장이 오늘 세션 것인지 — 아니면 오늘 체결을 몰라 신호를 내지 않는다.
+            "ledger_current": ledger_current,
             "next_round": (held_rounds + 1) if buy_allowed and held_rounds < max_rounds else None,
             "next_ticker": ticker if buy_allowed and held_rounds < max_rounds else None,
             "next_name": name if buy_allowed and held_rounds < max_rounds else None,
@@ -1161,7 +1140,7 @@ def _build_strategy_view(
             # 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률 — 회차 체결가 기준 손익과 다를 수 있어 참고로 보여 준다.
             "average_price": ledger.average_price if quantity > 0 else None,
             "average_profit_pct": return_pct_from_avg_price(close, ledger.average_price) if quantity > 0 else None,
-            **_realized_summary(ledger, market_date=session_trade_date(country, datetime.now(KST)).isoformat()),
+            **realized,
             # 다음 회차를 살 현금이 없어 매수를 멈췄는지(한도 소진).
             "cash_short": bool(buy_allowed and next_row is not None and next_row["cash_short"]),
             "budget_short": bool(buy_allowed and next_row is not None and next_row["budget_short"]),

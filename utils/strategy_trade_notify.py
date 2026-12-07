@@ -294,11 +294,6 @@ def _confirm_line(pending: dict[str, Any], index: dict[str, Any] | None, country
     return build_confirm_line(f"{pending['round']}호 {pending['name']}", pending["action"], detail)
 
 
-def _judge_label(status: dict[str, Any]) -> str:
-    """다음 판정 시각(한국시간) — 원장이 오늘 것이 아니면 시각을 모른다고 적는다."""
-    return status["judge_time"] if status["judge_time"] is not None else "원장 갱신 뒤 판정"
-
-
 def collect_triggers(strategy_view: dict[str, Any]) -> list[dict[str, Any]]:
     """전략 하나에서 지정가에 닿은 회차를 모은다. 없으면 빈 리스트."""
     sid = strategy_view["strategy_id"]
@@ -530,10 +525,12 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
         parts.append(f"⏸ {status['next_round']}호 회차 금액으로 1주 매수 불가")
     elif status["cash_short"]:
         parts.append(f"⏸ {status['next_round']}호 한도 소진 — 현금 부족")
+    elif status["day_buy_blocked"]:
+        parts.append(f"⏸ 오늘 매수 한도(순 {status['day_net_fill_limit']}회) 도달")
     elif next_row is not None and next_row["close_entry"]:
-        parts.append(f"📉 *{status['next_round']}호 {status['judge_time']} 매수!*")
+        parts.append(f"📉 *{status['next_round']}호 {status['first_entry_time']} 매수!*")
     elif status["waiting_first_entry"]:
-        parts.append(f"⏳ 1호 {_judge_label(status)} 매수 예정")
+        parts.append(f"⏳ 1호 {status['first_entry_time']} 매수 예정")
     elif drop >= 0 and status["sell_pending"]:
         parts.append(f"📉 {status['next_round']}호 매수가 도달 — {status['next_sell_round']}호 매도 체결 뒤 매수")
     elif drop >= 0:
@@ -542,7 +539,9 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
         parts.append(f"📉 {abs(drop):.2f}% 내리면 {status['next_round']}호 매수")
     rise = status.get("next_sell_rise_pct")
     if rise is not None:
-        if rise <= 0:
+        if status["day_sell_blocked"]:
+            parts.append(f"⏸ 오늘 매도 한도(순 {status['day_net_fill_limit']}회) 도달")
+        elif rise <= 0:
             parts.append(f"📈 *{status['next_sell_round']}호 매도가 도달!*")
         else:
             parts.append(f"📈 {rise:.2f}% 오르면 {status['next_sell_round']}호 매도")
@@ -561,9 +560,9 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
     # 회차별 줄 — 종목 가격이 아니라 **지수 환산값**으로 적는다. ETF 단가는 종목마다
     # 달라 서로 비교가 안 되고, 판단은 결국 지수가 어디까지 왔느냐로 하기 때문이다.
     def plan_text(row: dict[str, Any]) -> str:
-        """매수 예정 — 보유가 없으면 회차 가격이 없어 다음 판정 시각(한국시간)을 적는다."""
+        """매수 예정 — 보유가 없으면 회차 가격이 없어 다음 1호 매수 시각(한국시간)을 적는다."""
         if row["buy_index"] is None:
-            return f"{_judge_label(status)} 매수 예정"
+            return f"{status['first_entry_time']} 매수 예정"
         return f"매수 예정 {_level(row['buy_index'], country)}"
 
     for row in strategy_view["rounds"]:
@@ -589,7 +588,7 @@ def build_message(strategy_view: dict[str, Any], triggers: list[dict[str, Any]])
         elif row["is_next"]:
             if row["buy_reached"]:
                 reach = (
-                    f"{status['judge_time']} 매수 · 현재가 {_level(row['close'], country)}"
+                    f"{status['first_entry_time']} 매수 · 현재가 {_level(row['close'], country)}"
                     if row["close_entry"]
                     else f"{_level(row['buy_index'], country)} 도달"
                 )

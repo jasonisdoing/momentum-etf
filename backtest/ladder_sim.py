@@ -7,7 +7,7 @@
 - 1분마다 그 분의 종가를 현재가로 본다. 매수선·매도선에 닿으면 `FILL_DELAY_MINUTES` 뒤 분의 종가로 체결한다
   (0 이면 닿은 그 분 — 자동 주문 기준).
 - 신호는 한 번에 하나 — 팔 회차(가장 깊은 보유)가 닿아 있으면 매도가 먼저다.
-- 보유가 없으면 1호 매수 구간(`JUDGE_WINDOWS`)의 첫 분에 산다. 전량 매도한 세션에는 다시 사지 않는다.
+- 보유가 없으면 1호 매수 구간(`FIRST_ENTRY_WINDOWS`)의 첫 분에 산다. 전량 매도한 세션에는 다시 사지 않는다.
 - 간격은 안이 정하고 모든 종목에 같은 규칙을 쓴다. 회차 금액·회차 수는 지금 저장된 사고팔기 설정을 쓴다.
 - 성과는 구간 손익(실현 + 구간 끝 평가)을 최대 투입금(회차 금액 × 회차 수) 대비 %로 본다.
 """
@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from core.strategy.momentum.signals import daily_volatility_pct  # noqa: E402
 from core.strategy.trade.rules import round_to_tick  # noqa: E402
 from utils.cache_utils import load_cached_frames_bulk_from_all_ticker_types  # noqa: E402
-from utils.strategy_trade_config import JUDGE_WINDOWS, ROUND_SIZE_UNIT_KRW, TRADE_COUNTRIES  # noqa: E402
+from utils.strategy_trade_config import FIRST_ENTRY_WINDOWS, ROUND_SIZE_UNIT_KRW, TRADE_COUNTRIES  # noqa: E402
 from utils.strategy_trade_market import krw_rate, session_trade_date  # noqa: E402
 from utils.strategy_trade_service import _eligible_pool_kinds, _pool_countries, load_settings  # noqa: E402
 
@@ -201,7 +201,7 @@ def load_ticker(ticker: str, country: str) -> dict[str, list]:
         raise RuntimeError(f"{ticker} 분봉 파일이 없습니다 — backtest/fetch_minutes.py 를 먼저 실행하세요.")
     bars = [bar for path in files for bar in json.loads(path.read_text())]
     stamps = pd.to_datetime([bar[0] for bar in bars], unit="ms", utc=True).tz_convert(ZONES[country])
-    windows = JUDGE_WINDOWS[country]
+    windows = FIRST_ENTRY_WINDOWS[country]
     return {
         "ms": [bar[0] for bar in bars],
         "open": [bar[1] for bar in bars],

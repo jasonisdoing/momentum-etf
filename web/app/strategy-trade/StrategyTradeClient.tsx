@@ -65,10 +65,17 @@ type IndexStatus = {
 type Status = {
   held_count: number;
   waiting_first_entry: boolean;
-  // 다음 판정 시각(한국시간 "HH:MM", 구간 진행 중이면 그 구간)과 지금 신호를 낼 수 있는지.
-  judge_time: string | null;
-  judge_at: string | null;
-  judge_open: boolean;
+  // 보유가 없을 때 다음 1호 매수 구간 시작 시각(한국시간 "HH:MM", 진행 중이면 그 구간)과 지금 그 구간 안인지.
+  first_entry_time: string;
+  first_entry_at: string;
+  first_entry_open: boolean;
+  // 하루 순 체결(매수 − 매도)과 한도 — 한도에 닿은 방향은 오늘 신호가 나가지 않는다.
+  day_net_fills: number;
+  day_net_fill_limit: number;
+  day_buy_blocked: boolean;
+  day_sell_blocked: boolean;
+  // 원장이 오늘 세션 것인지 — 아니면 오늘 체결을 몰라 신호가 나가지 않는다.
+  ledger_current: boolean;
   held_quantity: number;
   // 증권사 계좌 평균단가(이동평균)와 현재가 대비 수익률(%) — 보유가 없으면 null.
   average_price: number | null;
@@ -694,13 +701,8 @@ type TradeListRow = DraftRow & {
   tradeSignal?: TradeSignal;
 } & Partial<HoldingsRow>;
 
-/** '신호' 칸 — 다음 판정에 나갈 신호(닿았으면 시각·회차, 아니면 가까운 쪽까지 남은 %). */
+/** '신호' 칸 — 선에 닿았으면 회차, 아니면 가까운 쪽까지 남은 %. 1호는 다음 매수 구간 시각을 적는다. */
 type TradeSignal = { text: string; side: "buy" | "sell"; reached: boolean; tooltip: string; sortKey: number };
-
-function judgeWhen(status: Status): string | null {
-  if (status.judge_open) return "지금";
-  return status.judge_time;
-}
 
 // 남은 폭은 소수 1자리로 올림한다 — 반올림하면 아직 닿지 않았는데 0.0% 로 보인다. 백엔드 값은 소수 2자리.
 function remainingPctText(pct: number): string {
@@ -709,15 +711,15 @@ function remainingPctText(pct: number): string {
 
 function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   if (!status) return undefined;
-  const when = judgeWhen(status);
-  const whenTooltip = status.judge_at ? `다음 판정 ${formatKstDateTime(status.judge_at)}` : "원장 갱신 뒤 판정";
-  const reachedNote = " · 그 시각 가격이 선을 벗어나 있으면 신호가 나가지 않습니다";
+  const limitNote = (side: "매수" | "매도") => `오늘 ${side} 한도(순 ${status.day_net_fill_limit}회) 도달 — 오늘은 신호가 나가지 않습니다`;
+  const staleNote = "체결 이력이 오늘 것이 아니라 신호가 나가지 않습니다 — 원장 갱신 뒤 판정";
   if (status.waiting_first_entry) {
+    const blocked = !status.ledger_current ? staleNote : status.day_buy_blocked ? limitNote("매수") : null;
     return {
-      text: when ? `${when} 1호 매수` : "원장 갱신 대기",
+      text: blocked ? "1호 매수 보류" : `${status.first_entry_open ? "지금" : status.first_entry_time} 1호 매수`,
       side: "buy",
-      reached: true,
-      tooltip: `보유가 없어 다음 판정에 현재가로 1호를 삽니다 · ${whenTooltip}`,
+      reached: !blocked,
+      tooltip: blocked ?? `보유가 없어 다음 1호 매수 구간에 현재가로 삽니다 · ${formatKstDateTime(status.first_entry_at)}`,
       sortKey: -1,
     };
   }
@@ -728,20 +730,22 @@ function buildTradeSignal(status: Status | undefined): TradeSignal | undefined {
   const both = [buyText, sellText].filter(Boolean).join(" / ");
   // 신호는 한 번에 하나라 매도가 닿아 있으면 매도가 먼저다.
   if (sellPct != null && sellPct <= 0 && status.next_sell_round != null) {
+    const blocked = !status.ledger_current ? staleNote : status.day_sell_blocked ? limitNote("매도") : null;
     return {
-      text: when ? `${when} ${status.next_sell_round}호 매도` : "원장 갱신 대기",
+      text: `${status.next_sell_round}호 매도${blocked ? " 보류" : " 도달"}`,
       side: "sell",
-      reached: true,
-      tooltip: `${whenTooltip}${reachedNote}`,
+      reached: !blocked,
+      tooltip: blocked ?? "매도가에 닿았습니다",
       sortKey: -2,
     };
   }
   if (buyPct != null && buyPct >= 0 && status.next_round != null) {
+    const blocked = !status.ledger_current ? staleNote : status.day_buy_blocked ? limitNote("매수") : null;
     return {
-      text: when ? `${when} ${status.next_round}호 매수` : "원장 갱신 대기",
+      text: `${status.next_round}호 매수${blocked ? " 보류" : " 도달"}`,
       side: "buy",
-      reached: true,
-      tooltip: `${whenTooltip}${reachedNote}${sellText ? ` / ${sellText}` : ""}`,
+      reached: !blocked,
+      tooltip: `${blocked ?? "매수가에 닿았습니다"}${sellText ? ` / ${sellText}` : ""}`,
       sortKey: -1,
     };
   }
@@ -1281,7 +1285,7 @@ function AccountSettingsCard({
             {
               colId: "tradeSignal",
               headerName: "신호",
-              headerTooltip: "다음 판정(아침·마감 전, 구간마다 한 번)에 나갈 신호 — 선에 닿았으면 판정 시각과 회차, 아니면 가까운 쪽까지 남은 %",
+              headerTooltip: "선에 닿았으면 회차, 아니면 가까운 쪽까지 남은 % — 1호는 다음 매수 구간(아침·마감 전) 시각, 하루 순 체결 한도에 닿은 방향은 보류",
               width: 180,
               minWidth: 160,
               cellStyle: { display: "flex", alignItems: "center" },
@@ -2124,7 +2128,7 @@ function StrategySection({
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>{canSell ? "매수 정지" : "정지"}</span>
         ) : status.waiting_first_entry ? (
           <span style={{ fontWeight: 700 }}>
-            1호 진입 대기 — {status.judge_time ?? "원장 갱신 뒤"} 매수 예정
+            1호 진입 대기 — {status.first_entry_time} 매수 예정
           </span>
         ) : status.next_round == null ? (
           <span style={{ fontWeight: 700, color: "var(--text-muted)" }}>회차 소진 — 매도 대기</span>
@@ -2134,7 +2138,12 @@ function StrategySection({
         ) : status.cash_short ? (
           <span style={actionBadgeStyle("var(--text-muted)")}>⏸ {status.next_round}호 한도 소진 — 현금 부족</span>
         ) : nextRow?.close_entry ? (
-          <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.judge_time} 매수!</span>
+          <span style={actionBadgeStyle(BUY_BADGE_COLOR)}>📉 {status.next_round}호 {status.first_entry_time} 매수!</span>
+        ) : null}
+        {status.day_buy_blocked || status.day_sell_blocked ? (
+          <span style={actionBadgeStyle("var(--text-muted)")}>
+            ⏸ 오늘 {status.day_buy_blocked ? "매수" : "매도"} 한도(순 {status.day_net_fill_limit}회) 도달
+          </span>
         ) : null}
         <HistorySummary summary={view.history_summary} krwRate={krwRate} />
       </TradeMetricsLine>
@@ -2287,7 +2296,7 @@ function StrategySection({
                         <span style={{ color: BUY_BADGE_COLOR, fontWeight: 700 }}>
                           {row.buy_limit != null
                             ? `다음 매수 ${formatPrice(row.buy_limit, currency)}`
-                            : `${status.judge_time ?? "원장 갱신 뒤"} 매수 예정`}
+                            : `${status.first_entry_time} 매수 예정`}
                           {row.cash_short ? (
                             <span style={{ marginLeft: 6, color: "var(--text-muted)", fontWeight: 400 }}>한도 소진</span>
                           ) : null}
