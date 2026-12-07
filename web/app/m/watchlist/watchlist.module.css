@@ -87,6 +87,8 @@
 .stockIdentity { display: flex; align-items: baseline; gap: 3px; min-width: 0; padding: 0; border: 0; text-align: left; background: transparent; color: var(--ink); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stockIdentity { min-height: 44px; cursor: pointer; }
 .stockIdentity strong { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); font-weight: 700; }
+.tickerWithMemo { flex-shrink: 0; }
+.stockMemo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text-muted); }
 .price, .change { text-align: right; font-size: var(--fs-base); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .futuresChange { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; column-gap: 4px; }
 .futuresChange small { color: var(--text-muted); font-size: var(--fs-sm); }

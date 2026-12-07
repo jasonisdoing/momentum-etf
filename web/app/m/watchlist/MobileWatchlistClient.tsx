@@ -238,7 +238,8 @@ export function MobileWatchlistClient() {
         : country === "au"
           ? stock.symbol.replace(/^ASX:/, "")
           : stock.symbol;
-    const title = reference ? `${reference.name} (${stock.symbol})` : stockName ? `${stockName} (${stock.symbol})` : stock.symbol;
+    const auMemo = country === "au" && !reference ? stockNames.names[stock.symbol]?.trim() : undefined;
+    const title = auMemo ? `${label} (${auMemo})` : reference ? `${reference.name} (${stock.symbol})` : stockName ? `${stockName} (${stock.symbol})` : stock.symbol;
     const quote = quotes[stock.symbol];
     const change = reference ? quote?.change_pct : quote?.regular_change_pct;
     const hasFutures = isFixedList && quote?.extended_source === "futures";
@@ -251,7 +252,11 @@ export function MobileWatchlistClient() {
       <strong className={cardTitleOnly ? styles.cardNameTitle : styles.cardTicker}>{label}</strong>
       {!cardTitleOnly ? <small className={styles.cardName}>{stockName ?? "—"}</small> : null}
       {quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}
-    </span> : <><strong>{label}</strong>{quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}</>;
+    </span> : <>
+      <strong className={auMemo ? styles.tickerWithMemo : undefined}>{label}</strong>
+      {auMemo ? <small className={styles.stockMemo}>({auMemo})</small> : null}
+      {quote?.delay_label ? <small className={styles.delayLabel}>({quote.delay_label})</small> : null}
+    </>;
     return (
     <div key={stock.id} data-watch-symbol={stock.symbol} className={viewMode === "cards" ? styles.stockCard : styles.stockRow} style={viewMode === "cards" ? { "--card-color": signColor(change) } as CSSProperties : undefined}>
       {editingList ? <button type="button" className={styles.stockIdentity} aria-label={`${label} 수정`} title={title} onClick={() => {
