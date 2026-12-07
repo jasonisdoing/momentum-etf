@@ -1,3 +1,5 @@
+import type { AuPriceHistory } from "./au-quote-history";
+
 export type WatchQuote = {
   price: number | null; change_pct: number | null;
   regular_change_pct?: number | null; extended_change_pct?: number | null; regular_change_pending?: boolean;
@@ -5,7 +7,7 @@ export type WatchQuote = {
   extended_source?: "futures";
   delay_label?: string | null; refresh_ok: boolean;
 };
-export type SavedWatchQuote = WatchQuote & { lastSuccessAt: number | null };
+export type SavedWatchQuote = WatchQuote & { lastSuccessAt: number | null; auPriceHistory?: AuPriceHistory };
 export type SavedQuotes = Record<string, SavedWatchQuote>;
 const cacheKey = (country: string) => `momentum-etf:miniapp:quotes:v1:${country}`;
 
@@ -20,6 +22,13 @@ export function loadQuoteCache(country: string): SavedQuotes {
       || typeof entry.refresh_ok !== "boolean" || (entry.lastSuccessAt !== null && (typeof entry.lastSuccessAt !== "number" || !Number.isFinite(entry.lastSuccessAt)))) {
       throw new Error("저장 시세 형식 오류");
     }
+    const history = entry.auPriceHistory;
+    if (history !== undefined && (!history || typeof history.day !== "string" || !Array.isArray(history.points)
+      || history.points.some((point: unknown) => !point || typeof point !== "object"
+        || !("at" in point) || typeof point.at !== "number" || !Number.isFinite(point.at)
+        || !("price" in point) || typeof point.price !== "number" || !Number.isFinite(point.price) || point.price <= 0))) {
+      throw new Error("저장 시세의 비교 기록 형식 오류");
+    }
   }
   return entries as SavedQuotes;
 }
@@ -31,7 +40,7 @@ export function saveQuoteCache(country: string, entries: SavedQuotes): void {
 /** 값이 같아도 정상 응답이면 갱신 성공이다. 서버의 이전 캐시 재사용은 성공 시각을 바꾸지 않는다. */
 export function mergeWatchQuote(previous: SavedWatchQuote | undefined, quote: WatchQuote, now: number): SavedWatchQuote {
   if (!quote.refresh_ok && previous) return { ...previous, refresh_ok: false };
-  return { ...quote, lastSuccessAt: quote.refresh_ok ? now : null };
+  return { ...quote, lastSuccessAt: quote.refresh_ok ? now : null, auPriceHistory: previous?.auPriceHistory };
 }
 
 export function isQuoteStale(quote: SavedWatchQuote | undefined, now: number, staleSeconds: number): boolean {

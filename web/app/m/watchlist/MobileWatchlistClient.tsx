@@ -94,7 +94,10 @@ export function MobileWatchlistClient() {
   const symbols = selected ? [...new Set(allListStocks.map((stock) => stock.symbol))].sort().join(",") : "";
   const { priority, visibleKey } = useVisibleWatchlistSymbols(watchlistRef, JSON.stringify([country, symbols, viewMode]));
   const requestHourChange = viewMode === "list" && countryOption?.charts_supported === true;
-  const { quotes, showExtended, showHourChange, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey, isFixedList, requestHourChange);
+  const { quotes, showExtended, showHourChange, auChange, staleSymbols, error: quoteError } = useWatchlistQuotes(country, symbols, refreshSeconds, staleSeconds, countryOption?.show_extended ?? null, priority, visibleKey, isFixedList, requestHourChange);
+  const showAuChange = viewMode === "list" && auChange !== null;
+  const auChangeLabel = auChange?.hours == null ? "최근 변동%" : `${auChange.hours}시간%`;
+  const extraChangeLabel = showExtended ? "확장%" : showHourChange ? "1시간%" : showAuChange ? auChangeLabel : null;
   const nameSymbols = isFixedList ? "" : allListStocks.filter((stock) => !referenceOptions.some((item) => item.symbol === stock.symbol)).map((stock) => stock.symbol).sort().join(",");
   const stockNames = useWatchlistNames(country, nameSymbols);
   useEffect(() => {
@@ -241,6 +244,7 @@ export function MobileWatchlistClient() {
     const hasFutures = isFixedList && quote?.extended_source === "futures";
     const extended = hasFutures && staleSymbols.has(stock.symbol) ? null : quote?.extended_change_pct;
     const hourChange = quote?.refresh_ok && !staleSymbols.has(stock.symbol) ? quote.hour_change_pct : null;
+    const recentChange = showAuChange ? auChange?.changes.get(stock.symbol) : hourChange;
     const refreshDelay = staleSymbols.has(stock.symbol) ? <span className={styles.refreshDelay} role="img" aria-label="시세 갱신 지연" title={`${staleSeconds}초 넘게 시세를 갱신하지 못했습니다.`}>❌</span> : null;
     const cardTitleOnly = reference !== undefined || country === "kor";
     const identity = viewMode === "cards" ? <span className={styles.cardHeading}>
@@ -266,8 +270,8 @@ export function MobileWatchlistClient() {
           <small>선물</small><span>{formatSignedPct(extended)}</span>
         </span> : reference ? "" : <>{viewMode === "cards" ? <small className={styles.cardValueLabel}>확장</small> : null}{formatSignedPct(extended)}{refreshDelay}</>}
       </span> : null}
-      {showHourChange ? <span className={styles.change} style={pctColorStyle(hourChange)}>
-        {hourChange == null ? "—" : formatSignedPct(hourChange)}
+      {showHourChange || showAuChange ? <span className={styles.change} style={pctColorStyle(recentChange)}>
+        {recentChange == null ? "—" : formatSignedPct(recentChange)}
       </span> : null}
       {viewMode === "cards" && supportsChart(stock) ? <WatchlistCardChart chart={cardData.charts[stock.symbol]} error={cardData.errors[stock.symbol]} label={label} /> : null}
       {editingList ? <OrderControls label={label} index={index} count={stocks.length}
@@ -289,7 +293,7 @@ export function MobileWatchlistClient() {
     {themeError ? <p role="status" className={styles.notice}>{themeError}</p> : null}
     {quoteError ? <p role="status" className={styles.notice}>{quoteError}</p> : null}
     <fieldset hidden={!ready} disabled={saving || !ready} className={styles.editor}>
-    <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editingList ? styles.editing : ""} ${showExtended || showHourChange ? styles.hasExtraQuoteColumn : ""}`}>
+    <div ref={watchlistRef} className={`${styles.watchlist} ${viewMode === "list" ? styles.listMode : ""} ${country === "kor" ? styles.korean : ""} ${editingList ? styles.editing : ""} ${extraChangeLabel ? styles.hasExtraQuoteColumn : ""}`}>
       <div className={styles.toolbar}>
         <nav className={styles.listSelector} aria-label="관심목록 선택">
           {lists.map((list) => <button key={list.id} type="button" aria-pressed={list.id === selectedId} className={styles.listChip}
@@ -326,7 +330,7 @@ export function MobileWatchlistClient() {
           <span className={styles.count}>{stockCount}종목</span>
         </div> : null}
         {isFixedList && marketCap.loading && marketCap.stocks.length === 0 ? <p className={styles.notice}>시총 상위 종목을 불러오는 중…</p> : null}
-        {viewMode === "list" ? <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{showExtended ? <span>확장%</span> : showHourChange ? <span>1시간%</span> : null}{editingList ? <span>순서·삭제</span> : null}</div> : null}
+        {viewMode === "list" ? <div className={styles.columnHeader}><span>{country === "kor" ? "종목" : "티커"}</span><span>현재가</span><span>{showExtended ? "정규장%" : "변동%"}</span>{extraChangeLabel ? <span>{extraChangeLabel}</span> : null}{editingList ? <span>순서·삭제</span> : null}</div> : null}
         {editingList ? <div className={styles.groupHeader}>
           <button type="button" className={styles.renameButton} onClick={() => { setFormError(null); setNameDraft({ kind: "list", id: selected.id, name: selected.name, country: selected.country }); }}><IconPencil size={15} /> {selected.name}</button>
           <OrderControls label={selected.name} index={lists.findIndex((list) => list.id === selected.id)} count={lists.length} onMove={(direction) => changeLists((current) => moveItem(current, current.findIndex((list) => list.id === selected.id), direction))} onDelete={removeList} />
