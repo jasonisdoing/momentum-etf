@@ -1177,13 +1177,15 @@ def refresh_all_ledgers() -> dict[str, str]:
     실패한 것은 (``계좌ID:티커`` → 이유)다. 계좌 하나의 연동 오류가 다른 계좌를 막지 않는다.
     """
     from services.broker_api_service import BrokerApiError
+    from services.meritz_api_service import defer_token_refresh
 
     started_at = datetime.now(KST).isoformat()
     strategies = load_settings()["strategies"]
     failed: dict[str, str] = {}
     for account_id, tickers in _tickers_by_account(strategies).items():
         try:
-            ledgers = refresh_ledgers(account_id, tickers)
+            with defer_token_refresh():
+                ledgers = refresh_ledgers(account_id, tickers)
         except BrokerApiError as error:
             failed.update({f"{account_id}:{ticker}": str(error) for ticker in tickers})
             continue
@@ -1230,14 +1232,18 @@ def _account_ledgers(
     """
     from services.broker_api_service import BrokerApiError
     from services.broker_trade_service import require_trade_account
-    from services.meritz_api_service import MeritzTokenExpiredError
+    from services.meritz_api_service import MeritzTokenExpiredError, defer_token_refresh
 
     load = refresh_ledgers if fresh else read_ledgers
     ledgers: dict[str, dict[str, Ledger | LedgerError] | str] = {}
     for account_id, tickers in tickers_by_account.items():
         try:
             require_trade_account(account_id)
-            ledgers[account_id] = load(account_id, tickers)
+            if fresh:
+                with defer_token_refresh():
+                    ledgers[account_id] = load(account_id, tickers)
+            else:
+                ledgers[account_id] = load(account_id, tickers)
         except BrokerApiError as error:
             if fresh and isinstance(error, MeritzTokenExpiredError):
                 raise

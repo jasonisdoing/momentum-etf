@@ -2713,6 +2713,9 @@ class MeritzTokenRefreshTest(TestCase):
             self.assertEqual(saved["issued_at"], self.now - 43150)
             self.assertEqual(saved["exp"], expiry)
             clock[0] += 20
+            self.assertEqual(meritz._access_token("a1"), token)
+            self.assertEqual(self.post.call_count, 1)
+            clock[0] += 20
             with self.assertRaises(meritz.MeritzTokenRefreshPendingError) as pending:
                 meritz._access_token("a1")
             self.assertEqual(pending.exception.retry_at, expiry + 1)
@@ -2726,11 +2729,65 @@ class MeritzTokenRefreshTest(TestCase):
         token = self.jwt(self.now + 5)
         self.put(token, self.now + 5, self.now - 43195)
         self.config.update_one({"_id": "meritz_token:a1"}, {"$set": {"refresh_not_before": self.now + 6}})
-        with patch.object(meritz, "_send_request") as send:
+        with (
+            patch.object(meritz.time, "time", return_value=self.now),
+            patch.object(meritz.time, "sleep") as sleep,
+            patch.object(meritz, "_send_request") as send,
+            meritz.defer_token_refresh(),
+        ):
             with self.assertRaises(meritz.MeritzTokenRefreshPendingError):
                 meritz._request("a1", "POST", meritz.ORDER_PATH["buy"], success=meritz._ORDER_CODES, body={})
+        sleep.assert_not_called()
         send.assert_not_called()
         self.post.assert_not_called()
+
+        self.config.update_one({"_id": "meritz_token:a1"}, {"$set": {"refresh_not_before": self.now + 20}})
+        with (
+            patch.object(meritz.time, "time", return_value=self.now),
+            patch.object(meritz.time, "sleep") as sleep,
+            patch.object(meritz, "_send_request") as send,
+        ):
+            with self.assertRaises(meritz.MeritzTokenRefreshPendingError):
+                meritz._request("a1", "POST", meritz.ORDER_PATH["buy"], success=meritz._ORDER_CODES, body={})
+        sleep.assert_not_called()
+        send.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_request_waits_briefly_at_expiry_boundary_and_succeeds(self):
+        clock = [self.now]
+        expiry = self.now + 5
+        self.put(self.jwt(expiry), expiry, self.now - 43195)
+        self.config.update_one({"_id": "meritz_token:a1"}, {"$set": {"refresh_not_before": expiry + 1}})
+        order_response = Mock(status_code=200)
+        order_response.json.return_value = {"rsp_cd": "0001"}
+        sleeps: list[float] = []
+
+        def advance(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+            self.response.json.return_value["access_token"] = self.jwt(clock[0] + 43200)
+
+        with (
+            patch.object(meritz.time, "time", side_effect=lambda: clock[0]),
+            patch.object(meritz.time, "sleep", side_effect=advance),
+            patch.object(meritz, "_mac_address", return_value="AABBCCDDEEFF"),
+            patch.object(meritz, "_send_request", return_value=order_response) as send,
+        ):
+            result = meritz._request("a1", "POST", meritz.ORDER_PATH["buy"], success=meritz._ORDER_CODES, body={})
+        self.assertEqual(result["rsp_cd"], "0001")
+        self.assertEqual(len(sleeps), 1)
+        self.assertAlmostEqual(sleeps[0], 6.1)
+        self.post.assert_called_once()
+        send.assert_called_once()
+
+    def test_pending_refresh_error_message_includes_remaining_seconds_and_kst_time(self):
+        retry_at = self.now + 11.2
+        retry_label = datetime.fromtimestamp(retry_at, meritz._KST).strftime("%H:%M:%S")
+        with patch.object(meritz.time, "time", return_value=self.now):
+            future = meritz.MeritzTokenRefreshPendingError(retry_at)
+            expired = meritz.MeritzTokenRefreshPendingError(self.now)
+        self.assertEqual(str(future), f"인증 갱신 중 — 약 12초 후({retry_label}) 다시 시도하세요.")
+        self.assertEqual(str(expired), "인증 갱신 중 — 잠시 후 다시 시도하세요.")
 
     def test_other_workers_new_token_is_reused_during_refresh_cooldown(self):
         self.put("new-private-token", self.now + 1000, self.now)
@@ -3000,6 +3057,7 @@ class TokenRefreshBatchRecoveryTest(TestCase):
         accounts = [{"account_id": key, "broker_api": {"provider": "MERITZ"}} for key in due_times]
 
         def attempt(account_id):
+            self.assertTrue(meritz._defer_token_refresh.get())
             calls.append((account_id, clock[0]))
             if account_id not in attempted or not recover:
                 attempted.add(account_id)

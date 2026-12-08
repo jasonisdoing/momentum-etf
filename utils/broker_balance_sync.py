@@ -212,7 +212,7 @@ def _retry_lines(history: dict[str, list[str]], account_id: str) -> str:
 def sync_all() -> dict[str, Any]:
     """메리츠 계좌를 동기화하고, 인증 갱신은 계좌별 가능 시각 이후 제한적으로 다시 조회한다."""
     from services.broker_api_service import MERITZ_PROVIDER
-    from services.meritz_api_service import MeritzTokenExpiredError, MeritzTokenRefreshPendingError
+    from services.meritz_api_service import MeritzTokenExpiredError, MeritzTokenRefreshPendingError, defer_token_refresh
     from utils.account_settings_store import load_live_account_docs
 
     accounts = [
@@ -232,7 +232,8 @@ def sync_all() -> dict[str, Any]:
             results[account_id] = {"account_id": account_id, "ok": True, "skipped": True}
             return False
         try:
-            results[account_id] = _sync_account(account_id)
+            with defer_token_refresh():
+                results[account_id] = _sync_account(account_id)
         except Exception as exc:  # noqa: BLE001 — 계좌별로 실패를 격리한다.
             message = str(exc)
             if isinstance(exc, MeritzTokenExpiredError):

@@ -1158,13 +1158,14 @@ def refreshed_order(account_id: str, order_id: str) -> dict[str, Any]:
 
 def refresh_slack_order_accounts() -> dict[str, Exception]:
     """계좌별로 조회 실패를 격리한다. 실패한 계좌는 기존 주문 상태로 다음 조회를 기다린다."""
-    from services.meritz_api_service import MeritzTokenExpiredError
+    from services.meritz_api_service import MeritzTokenExpiredError, defer_token_refresh
 
     accounts = _orders().distinct("account_id", {"slack": {"$ne": None}, "status": {"$in": list(ACTIVE_STATUSES)}})
     failures: dict[str, Exception] = {}
     for account_id in accounts:
         try:
-            refresh_account_orders(account_id)
+            with defer_token_refresh():
+                refresh_account_orders(account_id)
         except Exception as exc:
             failures[account_id] = exc
             if isinstance(exc, MeritzTokenExpiredError):

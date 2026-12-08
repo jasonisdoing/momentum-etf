@@ -22,8 +22,10 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime
-from math import isfinite
+from math import ceil, isfinite
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -57,6 +59,17 @@ _TOKEN_EXPIRED_CODE = "EGW00123"
 _TOKEN_ERROR_CODES = frozenset({"EGW00121", _TOKEN_EXPIRED_CODE})
 
 
+_KST = ZoneInfo("Asia/Seoul")
+
+
+def _pending_refresh_message(retry_at: float) -> str:
+    remaining = ceil(retry_at - time.time())
+    if remaining > 0:
+        retry_label = datetime.fromtimestamp(retry_at, _KST).strftime("%H:%M:%S")
+        return f"인증 갱신 중 — 약 {remaining}초 후({retry_label}) 다시 시도하세요."
+    return "인증 갱신 중 — 잠시 후 다시 시도하세요."
+
+
 class MeritzTokenExpiredError(BrokerApiError):
     """조회 토큰을 다시 발급한 뒤에도 메리츠가 만료로 거부했다."""
 
@@ -65,7 +78,7 @@ class MeritzTokenRefreshPendingError(MeritzTokenExpiredError):
     """만료 경계에서 새 토큰을 기다린다. 배치만 지정 시각 이후 재시도한다."""
 
     def __init__(self, retry_at: float):
-        super().__init__("인증 갱신 중 — 잠시 후 다시 시도하세요.")
+        super().__init__(_pending_refresh_message(retry_at))
         self.retry_at = retry_at
 
 
@@ -96,11 +109,14 @@ _REQUEST_TIMEOUT_SECONDS = 10
 # 일시적 조회 통신 오류만 재시도한다. 기존 최소 호출 간격은 별도로 유지한다.
 _INQUIRY_RETRY_DELAYS = (0.5, 1.0)
 _MAX_PAGES = 20
-# 사전 갱신 시점과 요청 한 번을 끝낼 최소 수명을 분리한다.
+# 사전 갱신 시점과 단일 요청을 마칠 최소 수명을 분리한다.
 _TOKEN_REFRESH_MARGIN_SECONDS = 60
-_TOKEN_USE_MARGIN_SECONDS = (_REQUEST_TIMEOUT_SECONDS + _MIN_INTERVAL_SECONDS) * (len(_INQUIRY_RETRY_DELAYS) + 1) + sum(
-    _INQUIRY_RETRY_DELAYS
-)
+_TOKEN_USE_MARGIN_SECONDS = _REQUEST_TIMEOUT_SECONDS + _MIN_INTERVAL_SECONDS + 1.0
+# 만료 직전 짧은 구간에서는 즉시 실패 대신 새 토큰 발급 가능 시각까지 한 번만 기다린다.
+_TOKEN_REFRESH_WAIT_MAX_SECONDS = 15.0
+_TOKEN_REFRESH_WAIT_CUSHION_SECONDS = 0.1
+# 다계좌 순회 배치는 계좌별로 대기 없이 넘겨 다른 계좌를 먼저 처리한다.
+_defer_token_refresh: ContextVar[bool] = ContextVar("meritz_defer_token_refresh", default=False)
 # 갱신 직후의 만료 응답은 GET만 잠깐 기다린다. 토큰 발급과 주문을 반복하지 않는다.
 _TOKEN_RETRY_DELAYS = (1.0, 2.0)
 _TOKEN_REISSUE_COOLDOWN_SECONDS = 5
@@ -293,6 +309,39 @@ def _access_token(account_id: str) -> str:
     return _issue_token(account_id, None)
 
 
+@contextmanager
+def defer_token_refresh():
+    """만료 경계 대기를 건너뛰고 즉시 MeritzTokenRefreshPendingError 를 발생시키는 배치용 컨텍스트."""
+    token = _defer_token_refresh.set(True)
+    try:
+        yield
+    finally:
+        _defer_token_refresh.reset(token)
+
+
+def _acquire_token_for_request(account_id: str, rejected_token: str | None, context: str) -> str:
+    """요청용 토큰을 확보한다 — 배치 컨텍스트가 아니고 만료 경계가 짧으면 잠깐 기다린 뒤 다시 받는다."""
+
+    def fetch() -> str:
+        return _access_token(account_id) if rejected_token is None else _issue_token(account_id, rejected_token)
+
+    try:
+        return fetch()
+    except MeritzTokenRefreshPendingError as exc:
+        wait_seconds = exc.retry_at - time.time()
+        if _defer_token_refresh.get() or wait_seconds > _TOKEN_REFRESH_WAIT_MAX_SECONDS:
+            raise
+        if wait_seconds > 0:
+            sleep_seconds = wait_seconds + _TOKEN_REFRESH_WAIT_CUSHION_SECONDS
+            logger.info(
+                "[MERITZ] %s stage=authentication outcome=waiting wait_seconds=%.1f",
+                context,
+                sleep_seconds,
+            )
+            time.sleep(sleep_seconds)
+        return fetch()
+
+
 # ── 호출 ─────────────────────────────────────────────────────────────────
 
 
@@ -374,7 +423,7 @@ def _request(
     started = time.monotonic()
     context = f"request_id={request_id} account={account_id} method={method} path={path}"
     try:
-        token = _access_token(account_id)
+        token = _acquire_token_for_request(account_id, None, context)
         mac = _mac_address()
     except MeritzTokenRefreshPendingError:
         logger.info("[MERITZ] %s stage=authentication outcome=pending", context)
@@ -438,7 +487,7 @@ def _request(
             rejected_tokens.add(token)
             logger.warning("[MERITZ] %s stage=authentication attempt=%s outcome=refreshing", context, attempt)
             try:
-                token = _issue_token(account_id, token)
+                token = _acquire_token_for_request(account_id, token, context)
             except MeritzTokenRefreshPendingError:
                 logger.info("[MERITZ] %s stage=authentication outcome=pending", context)
                 raise
