@@ -17,6 +17,29 @@ def _ensure_python_exists() -> None:
         raise FileNotFoundError("프로젝트 가상환경 Python을 찾을 수 없습니다: .venv/bin/python")
 
 
+def _kill_port(port: int, name: str) -> None:
+    """해당 포트를 점유 중인 프로세스를 종료시킨다."""
+    try:
+        result = subprocess.run(
+            ["lsof", "-ti", f":{port}"],
+            capture_output=True,
+            text=True,
+        )
+        pids = result.stdout.strip().splitlines()
+        for pid_str in pids:
+            pid = int(pid_str.strip())
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        if pids:
+            print(f"{name} 포트 {port}의 기존 프로세스를 종료합니다 (PID: {', '.join(pids)})")
+            time.sleep(0.5)
+    except FileNotFoundError:
+        # lsof가 없는 환경 — 무시하고 진행
+        pass
+
+
 def _start_fastapi() -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     # 로컬 fastapi 인스턴스는 자기가 LOCAL 임을 알아야 한다.
@@ -80,6 +103,10 @@ def _terminate_process(process: subprocess.Popen[bytes] | None, name: str) -> No
 
 def main() -> int:
     _ensure_python_exists()
+
+    # 시작 전에 기존에 떠있는 서버 프로세스를 정리한다.
+    _kill_port(8000, "FastAPI")
+    _kill_port(3000, "Next dev")
 
     fastapi_process: subprocess.Popen[bytes] | None = None
     next_process: subprocess.Popen[bytes] | None = None
