@@ -390,8 +390,45 @@ class ManualOrdersTest(TestCase):
         self.assertTrue(self.messages.find_one({"thread_ts": "1"})["withdrawal_done"])
         self.assertIn("회수", update.call_args.args[0])
 
+    def test_nxt_unavailable_holds_signal_until_krx_aftermarket(self):
+        self.strategy["instrument_kind"] = "stock"
+        at_nxt = datetime(2026, 12, 11, 15, 45, tzinfo=notify.KST)
+        at_krx = at_nxt.replace(hour=16, minute=0)
+        with (
+            patch.object(notify, "datetime", wraps=datetime) as clock,
+            patch.object(
+                slack, "resolve_signal_order", side_effect=orders.BrokerApiError("NXT 매수 1호가 없음")
+            ) as resolve,
+        ):
+            clock.now.return_value = at_nxt
+            for _ in range(2):
+                result = notify.notify_strategy_trade()
+                self.assertFalse(result["sent"])
+                self.assertIn("신호 1건 보류", result["reason"])
+                self.assertEqual(self.sent, {})
+            self.sender.assert_not_called()
+            self.assertEqual(resolve.call_count, 2)
+
+            clock.now.return_value = at_krx
+            self.assertTrue(notify.notify_strategy_trade()["sent"])
+            self.sender.assert_called_once()
+            self.assertEqual(resolve.call_count, 2)
+
+    def test_nxt_available_uses_prepared_order_in_signal(self):
+        self.strategy["instrument_kind"] = "stock"
+        at_nxt = datetime(2026, 12, 11, 15, 45, tzinfo=notify.KST)
+        order = {"venue": "NXT", "price": 100}
+        with (
+            patch.object(notify, "datetime", wraps=datetime) as clock,
+            patch.object(slack, "resolve_signal_order", return_value=order) as resolve,
+        ):
+            clock.now.return_value = at_nxt
+            self.assertTrue(notify.notify_strategy_trade()["sent"])
+        resolve.assert_called_once()
+        self.assertEqual(slack.send_signal_order_messages.call_args.kwargs["prepared_orders"], {(1, "buy"): order})
+
     def test_partial_order_message_failure_preserves_reply_and_signal(self):
-        def send_then_fail(*args):
+        def send_then_fail(*args, **kwargs):
             self.messages.insert_one({"thread_ts": "1", "ts": "2", "channel": "test"})
             raise ValueError("다음 주문 메시지 실패")
 

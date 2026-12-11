@@ -314,6 +314,17 @@ def _update_message(target: dict[str, Any], blocks: list[dict[str, Any]]) -> Non
     )
 
 
+def resolve_signal_order(
+    account_id: str, pool: str, strategy_id: str, side: str, round_no: int | None, *, rebuy: bool
+) -> dict[str, Any]:
+    """신호 메시지에 쓸 주문 내용과 거래소 호가를 확인한다."""
+    if rebuy:
+        if side != "sell" or round_no is None:
+            raise BrokerApiError("매도 후 재매수는 회차 매도 신호에만 보냅니다.")
+        return resolve_swap(account_id, pool, strategy_id, round_no, fresh=False)
+    return resolve_order(account_id, pool, strategy_id, side, round_no, fresh=False)
+
+
 def send_order_message(
     account_id: str,
     pool: str,
@@ -324,18 +335,18 @@ def send_order_message(
     *,
     rebuy: bool,
     auto: bool,
+    prepared: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """주문 메시지를 슬랙으로 보낸다(thread_ts 가 있으면 그 스레드에) — 주문은 슬랙에서 버튼과 모달 확인을 거쳐야 나간다.
 
     ``rebuy`` 는 매도 후 재매수 한 짝의 메시지다(회차 매도 신호 중 팔자마자 다시 사게 되는 경우).
     보낸 메시지의 ``{"ts", "request"}`` 를 돌려준다(신호 스레드 기록이 버튼을 다시 그릴 때 쓴다).
     """
-    if rebuy:
-        if side != "sell" or round_no is None:
-            raise BrokerApiError("매도 후 재매수는 회차 매도 신호에만 보냅니다.")
-        order = resolve_swap(account_id, pool, strategy_id, round_no, fresh=False)
-    else:
-        order = resolve_order(account_id, pool, strategy_id, side, round_no, fresh=False)
+    order = (
+        prepared
+        if prepared is not None
+        else resolve_signal_order(account_id, pool, strategy_id, side, round_no, rebuy=rebuy)
+    )
     return _send_order_request(account_id, pool, strategy_id, side, round_no, thread_ts, rebuy, order, auto=auto)
 
 
@@ -1318,6 +1329,7 @@ def send_signal_order_messages(
     signal_ts: str,
     *,
     amount_approval: dict[str, Any] | None = None,
+    prepared_orders: dict[tuple[int, str], dict[str, Any]] | None = None,
 ) -> int:
     """신호가 난 회차마다 주문 메시지(버튼)를 신호 메시지의 스레드로 보내고 그 스레드를 추적 대상으로 기록한다 — 보낸 건수.
 
@@ -1367,6 +1379,7 @@ def send_signal_order_messages(
                 signal_ts,
                 rebuy=trigger["rebuy"],
                 auto=is_auto_trigger(strategy_view, trigger),
+                prepared=prepared_orders.get((trigger["round"], trigger["action"])) if prepared_orders else None,
             )
             messages.append(message)
             if message["request"]["auto"]:

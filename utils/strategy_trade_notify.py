@@ -14,9 +14,9 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import INSTRUMENT_TRADING_WINDOWS
+from config import INSTRUMENT_TRADING_WINDOWS, MARKET_SCHEDULES
 from utils.logger import get_app_logger
-from utils.market_session import is_instrument_trading_time
+from utils.market_session import VENUE_NXT, is_instrument_trading_time, is_krx_order_time
 from utils.order_confirm import build_confirm_line, pop_filled
 from utils.strategy_trade_config import TRADE_MODE_DISABLED, trade_allowed_sides
 from utils.strategy_trade_market import format_level, format_money
@@ -629,14 +629,17 @@ def send_test(account_id: str) -> dict[str, Any]:
 
 
 def _send_order_messages(
-    strategy_view: dict[str, Any], triggers: list[dict[str, Any]], signal_ts: str
+    strategy_view: dict[str, Any],
+    triggers: list[dict[str, Any]],
+    signal_ts: str,
+    prepared_orders: dict[tuple[int, str], dict[str, Any]],
 ) -> tuple[bool, bool]:
     """회차별 주문 메시지를 발송하고 (실패, 신호 회수) 여부를 돌려준다."""
     from utils.slack_mock_orders import send_signal_order_messages
     from utils.strategy_trade_threads import withdraw_signal
 
     try:
-        if send_signal_order_messages(strategy_view, triggers, signal_ts):
+        if send_signal_order_messages(strategy_view, triggers, signal_ts, prepared_orders=prepared_orders):
             return False, False
         detail = "주문 메시지를 만들 수 있는 회차가 없습니다."
     except Exception:
@@ -647,6 +650,49 @@ def _send_order_messages(
     except (RuntimeError, ValueError):
         logger.exception("사고팔기 주문 메시지 실패 후 신호 회수 실패: %s", signal_ts)
         return True, False
+
+
+def _prepare_nxt_signals(
+    strategy: dict[str, Any], triggers: list[dict[str, Any]], now: datetime
+) -> tuple[list[dict[str, Any]], dict[tuple[int, str], dict[str, Any]]]:
+    """NXT 주문 구간에는 해당 종목의 주문 호가가 확인된 신호만 발송한다."""
+    from services.broker_api_service import BrokerApiError
+    from utils.slack_mock_orders import resolve_signal_order
+
+    kind = strategy["instrument_kind"]
+    if (
+        not triggers
+        or strategy["country"] != "kor"
+        or kind != "stock"
+        or now.time() < MARKET_SCHEDULES["kor"]["close"]
+        or is_krx_order_time(kind, now=now)
+    ):
+        return triggers, {}
+    ready = []
+    prepared = {}
+    for trigger in triggers:
+        round_no, side = trigger["round"], trigger["action"]
+        try:
+            order = resolve_signal_order(
+                strategy["account_id"],
+                strategy["pool"],
+                strategy["strategy_id"],
+                side,
+                round_no,
+                rebuy=trigger["rebuy"],
+            )
+        except BrokerApiError as exc:
+            logger.info("사고팔기 NXT 신호 보류 — %s %s호 %s: %s", trigger["ticker"], round_no, side, exc)
+            continue
+        except Exception:
+            logger.exception("사고팔기 NXT 주문 확인 오류 — %s %s호 %s", trigger["ticker"], round_no, side)
+            continue
+        if order["venue"] != VENUE_NXT or is_krx_order_time(kind, now=datetime.now(KST)):
+            # 호가 확인 도중 거래소가 바뀌면 다음 배치의 새 시세와 조건으로 다시 판단한다.
+            continue
+        ready.append(trigger)
+        prepared[(round_no, side)] = order
+    return ready, prepared
 
 
 def _log_entry(trigger: dict[str, Any], held_counts: dict[str, int], stamp: str, signal_ts: str) -> dict[str, Any]:
@@ -1017,7 +1063,7 @@ def _notify_prepared_view(
     )
     dropped = _drop_closed_session_signals(sent_log, {strategy["strategy_id"] for strategy in open_strategies})
 
-    sent_count = failed_count = order_failed = 0
+    sent_count = failed_count = order_failed = nxt_skipped = 0
     fresh_all: list[dict[str, Any]] = []
     stamp = now.isoformat()
     for strategy_view in open_strategies:
@@ -1041,6 +1087,9 @@ def _notify_prepared_view(
             else:
                 failed_count += 1
                 sent_log.update({_trigger_key(pending): pending for pending in own_confirmed})
+        candidates = len(fresh)
+        fresh, prepared = _prepare_nxt_signals(strategy_view, fresh, now)
+        nxt_skipped += candidates - len(fresh)
         if fresh:
             for trigger in fresh:
                 sent_log[_trigger_key(trigger)] = _log_entry(trigger, held_counts, stamp, "")
@@ -1055,7 +1104,7 @@ def _notify_prepared_view(
             for entry in entries:
                 sent_log[_trigger_key(entry)] = entry
             _save_sent_log(sent_log)
-            failed_orders, withdrawn = _send_order_messages(strategy_view, fresh, signal_ts)
+            failed_orders, withdrawn = _send_order_messages(strategy_view, fresh, signal_ts, prepared)
             order_failed += failed_orders
             if withdrawn:
                 for entry in entries:
@@ -1065,6 +1114,9 @@ def _notify_prepared_view(
         _keep_latest_buy(sent_log, sid)
 
     if not sent_count and not failed_count:
+        if nxt_skipped:
+            _save_sent_log(sent_log)
+            return {"sent": False, "reason": f"NXT 주문 확인 불가로 신호 {nxt_skipped}건 보류", "triggers": []}
         if not triggers and not confirmed and not dropped:
             # 확인할 체결도 신호도 없다 — 2분마다 도는 배치라 여기서 DB 를 건드리면 무의미한 쓰기만 쌓인다.
             return {"sent": False, "reason": "매수·매도 신호가 없습니다.", "triggers": []}
@@ -1082,6 +1134,8 @@ def _notify_prepared_view(
         parts.append(f"슬랙 전송 실패 {failed_count}건")
     if order_failed:
         parts.append(f"주문 메시지 실패 {order_failed}건")
+    if nxt_skipped:
+        parts.append(f"NXT 주문 확인 불가로 신호 {nxt_skipped}건 보류")
     return {"sent": sent_count > 0, "reason": " · ".join(parts), "triggers": fresh_all}
 
 
