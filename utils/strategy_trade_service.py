@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from math import ceil
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,7 @@ from utils.strategy_trade_config import (
     FIRST_ENTRY_WINDOWS,
     PCT_MAX,
     PCT_MIN,
+    ROUND_SIZE_UNIT_KRW,
     ROUNDS_MAX,
     ROUNDS_MIN,
     TRADE_COUNTRIES,
@@ -1017,13 +1019,12 @@ def _build_strategy_view(
         )
         # 1호(보유 없음)는 가격 기준 없이 정해진 구간에서 현재가로 산다 — 전일 종가와 비교하지 않는다.
         market_entry = is_next and close_entry
+        price_reached = buy_limit is not None and 0 < close <= buy_limit
         # 보유가 없으면 현재가로 산다고 보고 수량을 낸다. 보유가 있으면 신호에 도달했을 때 실제 시세로,
         # 대기 중에는 목표 지정가로 예상한다.
-        if buy_limit is None:
-            buy_price = close
-        else:
-            buy_price = min(close, buy_limit) if is_next and 0 < close <= buy_limit else buy_limit
-        buy_quantity = round_buy_quantity(round_amount_manwon(round_size, round_no), buy_price, rate)
+        buy_price = close if buy_limit is None or (is_next and price_reached) else buy_limit
+        budget_manwon = round_amount_manwon(round_size, round_no)
+        buy_quantity = round_buy_quantity(budget_manwon, buy_price, rate)
         budget_short = buy_allowed and is_next and buy_quantity == 0
         cash_short = buy_allowed and is_next and buy_quantity * buy_price > cash
         rows.append(
@@ -1054,13 +1055,25 @@ def _build_strategy_view(
                     and not cash_short
                     and not budget_short
                     and close > 0
-                    and (close_entry if last_fill is None else close <= buy_limit)
+                    and (market_entry or price_reached)
                 ),
                 # 정해진 구간에 사는 1호 — 지정가 대신 현재가로 산다.
                 "close_entry": bool(market_entry and not cash_short and not budget_short),
                 # 다음 회차를 살 현금이 없다 — 한도 소진, 이 회차는 사지 않는다.
                 "cash_short": cash_short,
                 "budget_short": budget_short,
+                "round_budget_hold": (
+                    {
+                        "side": "buy",
+                        "kind": "round_budget_hold",
+                        "reason": (
+                            f"회차 금액 {budget_manwon * ROUND_SIZE_UNIT_KRW:,}원 · "
+                            f"1주 필요 금액 {ceil(buy_price * rate):,}원"
+                        ),
+                    }
+                    if budget_short and (market_entry or price_reached)
+                    else None
+                ),
                 "is_next": is_next,
             }
         )
@@ -1083,7 +1096,7 @@ def _build_strategy_view(
         and next_row["buy_limit"] is not None
         and close > 0
     ):
-        next_buy_drop_pct = round((next_row["buy_limit"] / close - 1.0) * 100.0, 2)
+        next_buy_drop_pct = (next_row["buy_limit"] - close) / close * 100.0
 
     # 가장 가까운 매도 = 마지막(가장 싼) 회차 — 체결가가 가장 낮아 목표도 가장 먼저 닿는다.
     next_sell_round = None

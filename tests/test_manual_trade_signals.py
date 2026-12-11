@@ -1879,6 +1879,23 @@ class ManualOrdersTest(TestCase):
         window = datetime(2026, 11, 30, 15, 5, tzinfo=trade_service.KST)
         self.assertFalse(self._signals(window, prices=(), close=100, today="BBSSBB")["rounds"][0]["buy_reached"])
 
+    def test_price_reached_with_zero_shares_reports_round_budget_hold(self):
+        midday = datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
+        pending = self._signals(midday, prices=(1200000,), close=1164001)
+        self.assertLess(pending["status"]["next_buy_drop_pct"], 0)
+        self.assertIsNone(pending["rounds"][1]["round_budget_hold"])
+
+        blocked = self._signals(midday, prices=(1200000,), close=1100000)
+        self.assertGreater(blocked["status"]["next_buy_drop_pct"], 0)
+        self.assertEqual(
+            blocked["rounds"][1]["round_budget_hold"]["reason"], "회차 금액 1,000,000원 · 1주 필요 금액 1,100,000원"
+        )
+        self.assertEqual(notify.collect_triggers({**blocked, "account_id": "m_1"}), [])
+
+        affordable = self._signals(midday, prices=(1200000,), close=1000000)
+        self.assertIsNone(affordable["rounds"][1]["round_budget_hold"])
+        self.assertEqual(notify.collect_triggers({**affordable, "account_id": "m_1"})[0]["quantity"], 1)
+
     def test_stale_ledger_emits_no_signal(self):
         midday = datetime(2026, 11, 30, 10, 0, tzinfo=trade_service.KST)
         stale = self._signals(midday, prices=(100,), close=110, market_date="2026-11-27")
