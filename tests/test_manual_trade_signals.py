@@ -223,17 +223,20 @@ class ManualOrdersTest(TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def _record_failure(self, strategy_id, round_no, side, reason):
+    def _record_failure(self, strategy_id, round_no, side, reason, *, amount_limit_hold_krw=None):
         self.failures[notify._failure_key(strategy_id, round_no, side)] = {
             "strategy_id": strategy_id,
             "round": round_no,
             "side": side,
             "reason": str(reason).strip(),
             "at": datetime.now(notify.KST).isoformat(),
+            **({"amount_limit_hold_krw": amount_limit_hold_krw} if amount_limit_hold_krw is not None else {}),
         }
 
-    def _clear_failure(self, strategy_id, round_no, side):
-        self.failures.pop(notify._failure_key(strategy_id, round_no, side), None)
+    def _clear_failure(self, strategy_id, round_no, side, *, hold_only=False):
+        key = notify._failure_key(strategy_id, round_no, side)
+        if not hold_only or self.failures.get(key, {}).get("amount_limit_hold_krw") is not None:
+            self.failures.pop(key, None)
 
     def save(self, value):
         if isinstance(value, notify._SentLog):
@@ -426,6 +429,35 @@ class ManualOrdersTest(TestCase):
             self.assertTrue(notify.notify_strategy_trade()["sent"])
         resolve.assert_called_once()
         self.assertEqual(slack.send_signal_order_messages.call_args.kwargs["prepared_orders"], {(1, "buy"): order})
+
+    def test_auto_buy_exceeding_amount_limit_is_shown_without_sending_slack(self):
+        self.strategy["config"]["mode"] = "buy_auto"
+        terms = {"limit_krw": 5000, "used_krw": 4800, "amount_krw": 700, "projected_krw": 5500}
+        usage = {"enabled": True, "max_amount": 5000, "used_amount": 4800}
+        with (
+            patch.object(slack, "resolve_signal_order", return_value={"price": 700, "quantity": 1}),
+            patch.object(orders, "buy_amount_limit_preview", side_effect=[terms, terms, None]) as preview,
+        ):
+            for _ in range(2):
+                self.assertFalse(notify.notify_strategy_trade()["sent"])
+            self.sender.assert_not_called()
+            self.assertEqual(self.sent, {})
+            screen = notify.mark_sent_rounds({"strategies": [self.strategy], "order_limit": usage})
+            issue = screen["strategies"][0]["rounds"][0]["order_failures"][0]
+            self.assertEqual(issue["kind"], "amount_limit_hold")
+            self.assertEqual(issue["reason"], "남은 한도 200원 · 필요 금액 700원")
+            usage["max_amount"] = 5500
+            notify.mark_sent_rounds(screen)
+            self.assertEqual(self.strategy["rounds"][0]["order_failures"], [])
+            usage["max_amount"] = 5000
+            self.strategy["rounds"][0]["buy_reached"] = False
+            notify.mark_sent_rounds(screen)
+            self.assertEqual(self.strategy["rounds"][0]["order_failures"], [])
+            self.strategy["rounds"][0]["buy_reached"] = True
+            self.assertTrue(notify.notify_strategy_trade()["sent"])
+            self.assertEqual(self.failures, {})
+            self.assertEqual(preview.call_count, 3)
+            self.sender.assert_called_once()
 
     def test_partial_order_message_failure_preserves_reply_and_signal(self):
         def send_then_fail(*args, **kwargs):

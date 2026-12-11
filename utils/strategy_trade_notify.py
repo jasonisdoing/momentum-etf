@@ -18,7 +18,7 @@ from config import INSTRUMENT_TRADING_WINDOWS, MARKET_SCHEDULES
 from utils.logger import get_app_logger
 from utils.market_session import VENUE_NXT, is_instrument_trading_time, is_krx_order_time
 from utils.order_confirm import build_confirm_line, pop_filled
-from utils.strategy_trade_config import TRADE_MODE_DISABLED, trade_allowed_sides
+from utils.strategy_trade_config import TRADE_MODE_AUTO, TRADE_MODE_DISABLED, trade_allowed_sides, trade_side_mode
 from utils.strategy_trade_market import format_level, format_money
 from utils.strategy_trade_service import load_settings, load_views_where, refresh_all_ledgers, withdrawal_level
 from utils.strategy_trade_signal_lock import SignalBusyError, batch_signal_lock, signal_lock
@@ -97,7 +97,9 @@ def _load_order_failures() -> dict[str, dict[str, Any]]:
     return {str(k): v for k, v in stored.items() if isinstance(v, dict)} if isinstance(stored, dict) else {}
 
 
-def record_order_failure(strategy_id: str, round_no: int, side: str, reason: str) -> None:
+def record_order_failure(
+    strategy_id: str, round_no: int, side: str, reason: str, *, amount_limit_hold_krw: int | None = None
+) -> None:
     """주문 실패 사유를 화면 상태 표시용으로 남긴다."""
     from utils.db_manager import get_db_connection
 
@@ -115,6 +117,7 @@ def record_order_failure(strategy_id: str, round_no: int, side: str, reason: str
                     "side": side,
                     "reason": str(reason).strip(),
                     "at": datetime.now(KST).isoformat(),
+                    **({"amount_limit_hold_krw": amount_limit_hold_krw} if amount_limit_hold_krw is not None else {}),
                 }
             }
         },
@@ -122,7 +125,7 @@ def record_order_failure(strategy_id: str, round_no: int, side: str, reason: str
     )
 
 
-def clear_order_failure(strategy_id: str, round_no: int, side: str) -> None:
+def clear_order_failure(strategy_id: str, round_no: int, side: str, *, hold_only: bool = False) -> None:
     """후속 주문이 접수되면 이전 실패 흔적을 지운다."""
     from utils.db_manager import get_db_connection
 
@@ -130,7 +133,11 @@ def clear_order_failure(strategy_id: str, round_no: int, side: str) -> None:
     if db is None:
         return
     key = _failure_key(strategy_id, round_no, side)
-    db[_CONFIG_COLLECTION].update_one({"_id": _ORDER_FAILURES_KEY}, {"$unset": {f"failures.{key}": ""}})
+    path = f"failures.{key}"
+    query = {"_id": _ORDER_FAILURES_KEY}
+    if hold_only:
+        query[f"{path}.amount_limit_hold_krw"] = {"$exists": True}
+    db[_CONFIG_COLLECTION].update_one(query, {"$unset": {path: ""}})
 
 
 def clear_strategy_order_failures(strategy_ids: set[str]) -> None:
@@ -368,6 +375,41 @@ def _amount_limit_failure_resolved(reason: str, limit: dict[str, Any] | None) ->
     return limit["used_amount"] + amount <= limit["max_amount"]
 
 
+def _screen_order_issue(
+    failure: dict[str, Any], strategy: dict[str, Any], row: dict[str, Any], limit: dict[str, Any] | None, now: datetime
+) -> dict[str, Any] | None:
+    side, reason = failure["side"], failure["reason"]
+    if (amount := failure.get("amount_limit_hold_krw")) is None:
+        return (
+            None
+            if _amount_limit_failure_resolved(reason, limit)
+            else {
+                "side": side,
+                "reason": reason,
+                "at": failure["at"],
+            }
+        )
+    if (
+        not row["buy_reached"]
+        or not row["is_next"]
+        or trade_side_mode(strategy["config"]["mode"], side) != TRADE_MODE_AUTO
+        or not limit
+        or not limit["enabled"]
+        or limit["max_amount"] is None
+        or not _can_notify(strategy, now)
+    ):
+        return None
+    remaining = limit["max_amount"] - limit["used_amount"]
+    if amount <= remaining:
+        return None
+    return {
+        "side": side,
+        "reason": f"남은 한도 {max(0, remaining):,}원 · 필요 금액 {amount:,}원",
+        "at": failure["at"],
+        "kind": "amount_limit_hold",
+    }
+
+
 def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
     """화면용 — 회차마다 활성 슬랙 신호의 방향·발송 기록 키·회수 가능 여부(`slack_signals`),
     아직 끝나지 않은 주문의 방향(`order_sides`), 체결 후 원장 반영 전 주문(`pending_sync_sides`)을 행에 적는다.
@@ -414,7 +456,8 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
         s["strategy_id"]: s["ledger_at"] for s in view["strategies"] if "error" not in s and s.get("ledger_at")
     }
     pending_sync_keys = filled_since_keys(ledger_at_by_strategy)
-    today = datetime.now(KST).strftime("%Y-%m-%d")
+    now = datetime.now(KST)
+    today = now.date().isoformat()
     limit = view.get("order_limit")
     failures = {
         failure_key: failure
@@ -439,14 +482,14 @@ def mark_sent_rounds(view: dict[str, Any]) -> dict[str, Any]:
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
             ]
             row["order_failures"] = [
-                {"side": side, "reason": failure["reason"], "at": failure["at"]}
+                issue
                 for side in sides
                 if side not in row["order_sides"]
                 and side not in row["pending_sync_sides"]
                 and ((side == "buy" and not row["held"]) or (side == "sell" and row["held"]))
                 and (failure := failures.get(_failure_key(strategy_view["strategy_id"], row["round"], side)))
                 is not None
-                and not _amount_limit_failure_resolved(failure["reason"], limit)
+                and (issue := _screen_order_issue(failure, strategy_view, row, limit, now)) is not None
             ]
     return view
 
@@ -652,26 +695,30 @@ def _send_order_messages(
         return True, False
 
 
-def _prepare_nxt_signals(
+def _prepare_order_signals(
     strategy: dict[str, Any], triggers: list[dict[str, Any]], now: datetime
-) -> tuple[list[dict[str, Any]], dict[tuple[int, str], dict[str, Any]]]:
-    """NXT 주문 구간에는 해당 종목의 주문 호가가 확인된 신호만 발송한다."""
+) -> tuple[list[dict[str, Any]], dict[tuple[int, str], dict[str, Any]], int]:
+    """장후 NXT 호가와 자동 매수 금액 한도를 발송 전에 확인한다."""
     from services.broker_api_service import BrokerApiError
-    from utils.slack_mock_orders import resolve_signal_order
+    from utils.slack_mock_orders import is_auto_trigger, resolve_signal_order
+    from utils.strategy_trade_orders import OrderAmountLimitError, buy_amount_limit_preview
 
     kind = strategy["instrument_kind"]
-    if (
-        not triggers
-        or strategy["country"] != "kor"
-        or kind != "stock"
-        or now.time() < MARKET_SCHEDULES["kor"]["close"]
-        or is_krx_order_time(kind, now=now)
-    ):
-        return triggers, {}
+    nxt = (
+        strategy["country"] == "kor"
+        and kind == "stock"
+        and now.time() >= MARKET_SCHEDULES["kor"]["close"]
+        and not is_krx_order_time(kind, now=now)
+    )
     ready = []
     prepared = {}
+    amount_holds = 0
     for trigger in triggers:
         round_no, side = trigger["round"], trigger["action"]
+        auto_buy = side == "buy" and is_auto_trigger(strategy, trigger)
+        if not nxt and not auto_buy:
+            ready.append(trigger)
+            continue
         try:
             order = resolve_signal_order(
                 strategy["account_id"],
@@ -681,18 +728,41 @@ def _prepare_nxt_signals(
                 round_no,
                 rebuy=trigger["rebuy"],
             )
+            excess = (
+                buy_amount_limit_preview(
+                    strategy["account_id"], order["price"] * order["quantity"], strategy["country"]
+                )
+                if auto_buy
+                else None
+            )
         except BrokerApiError as exc:
-            logger.info("사고팔기 NXT 신호 보류 — %s %s호 %s: %s", trigger["ticker"], round_no, side, exc)
+            logger.info("사고팔기 주문 사전 확인 불가 — %s %s호 %s: %s", trigger["ticker"], round_no, side, exc)
+            if not nxt:
+                ready.append(trigger)
             continue
         except Exception:
-            logger.exception("사고팔기 NXT 주문 확인 오류 — %s %s호 %s", trigger["ticker"], round_no, side)
+            logger.exception("사고팔기 주문 사전 확인 오류 — %s %s호 %s", trigger["ticker"], round_no, side)
+            if not nxt:
+                ready.append(trigger)
             continue
-        if order["venue"] != VENUE_NXT or is_krx_order_time(kind, now=datetime.now(KST)):
+        if nxt and (order["venue"] != VENUE_NXT or is_krx_order_time(kind, now=datetime.now(KST))):
             # 호가 확인 도중 거래소가 바뀌면 다음 배치의 새 시세와 조건으로 다시 판단한다.
             continue
+        if excess:
+            record_order_failure(
+                strategy["strategy_id"],
+                round_no,
+                side,
+                str(OrderAmountLimitError(excess)),
+                amount_limit_hold_krw=excess["amount_krw"],
+            )
+            amount_holds += 1
+            continue
+        if auto_buy:
+            clear_order_failure(strategy["strategy_id"], round_no, side, hold_only=True)
         ready.append(trigger)
         prepared[(round_no, side)] = order
-    return ready, prepared
+    return ready, prepared, amount_holds
 
 
 def _log_entry(trigger: dict[str, Any], held_counts: dict[str, int], stamp: str, signal_ts: str) -> dict[str, Any]:
@@ -1063,7 +1133,7 @@ def _notify_prepared_view(
     )
     dropped = _drop_closed_session_signals(sent_log, {strategy["strategy_id"] for strategy in open_strategies})
 
-    sent_count = failed_count = order_failed = nxt_skipped = 0
+    sent_count = failed_count = order_failed = nxt_skipped = amount_holds = 0
     fresh_all: list[dict[str, Any]] = []
     stamp = now.isoformat()
     for strategy_view in open_strategies:
@@ -1088,8 +1158,9 @@ def _notify_prepared_view(
                 failed_count += 1
                 sent_log.update({_trigger_key(pending): pending for pending in own_confirmed})
         candidates = len(fresh)
-        fresh, prepared = _prepare_nxt_signals(strategy_view, fresh, now)
-        nxt_skipped += candidates - len(fresh)
+        fresh, prepared, held_for_amount = _prepare_order_signals(strategy_view, fresh, now)
+        nxt_skipped += candidates - len(fresh) - held_for_amount
+        amount_holds += held_for_amount
         if fresh:
             for trigger in fresh:
                 sent_log[_trigger_key(trigger)] = _log_entry(trigger, held_counts, stamp, "")
@@ -1113,10 +1184,15 @@ def _notify_prepared_view(
                 fresh_all.extend(fresh)
         _keep_latest_buy(sent_log, sid)
 
+    held_reasons = []
+    if nxt_skipped:
+        held_reasons.append(f"NXT 주문 확인 불가로 신호 {nxt_skipped}건 보류")
+    if amount_holds:
+        held_reasons.append(f"금액 한도 초과로 자동 매수 신호 {amount_holds}건 보류")
     if not sent_count and not failed_count:
-        if nxt_skipped:
+        if held_reasons:
             _save_sent_log(sent_log)
-            return {"sent": False, "reason": f"NXT 주문 확인 불가로 신호 {nxt_skipped}건 보류", "triggers": []}
+            return {"sent": False, "reason": " · ".join(held_reasons), "triggers": []}
         if not triggers and not confirmed and not dropped:
             # 확인할 체결도 신호도 없다 — 2분마다 도는 배치라 여기서 DB 를 건드리면 무의미한 쓰기만 쌓인다.
             return {"sent": False, "reason": "매수·매도 신호가 없습니다.", "triggers": []}
@@ -1134,8 +1210,7 @@ def _notify_prepared_view(
         parts.append(f"슬랙 전송 실패 {failed_count}건")
     if order_failed:
         parts.append(f"주문 메시지 실패 {order_failed}건")
-    if nxt_skipped:
-        parts.append(f"NXT 주문 확인 불가로 신호 {nxt_skipped}건 보류")
+    parts.extend(held_reasons)
     return {"sent": sent_count > 0, "reason": " · ".join(parts), "triggers": fresh_all}
 
 

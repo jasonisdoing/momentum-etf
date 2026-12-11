@@ -153,6 +153,7 @@ export type OrderFailure = {
   side: "buy" | "sell";
   reason: string;
   at: string;
+  kind?: "amount_limit_hold";
 };
 
 export type SlackSignal = {
@@ -481,8 +482,9 @@ function RoundStatus({
   onOpenFailure: (row: RoundRow, failure: OrderFailure) => void;
 }) {
   const currency = useTradeCurrency();
+  const amountHeld = row.order_failures?.some((failure) => failure.kind === "amount_limit_hold");
   const badges = [
-    ...(row.buy_reached || row.sell_reached
+    ...((row.buy_reached && !amountHeld) || row.sell_reached
       ? [<StatusBadge key="reached" color={REACHED_BADGE_COLOR} compact={compact}>도달</StatusBadge>]
       : []),
     ...row.slack_signals.map((signal) => {
@@ -520,7 +522,9 @@ function RoundStatus({
         style={{ all: "unset", cursor: "pointer", whiteSpace: "nowrap" }}
       >
         <StatusBadge color={FAILURE_BADGE_COLOR} background={FAILURE_BADGE_BG} compact={compact}>
-          {SIDE_WORDS[failure.side]}실패
+          {failure.kind === "amount_limit_hold"
+            ? (compact ? "매수 보류 · 한도 초과" : "매수 보류 · 금액 한도 초과")
+            : `${SIDE_WORDS[failure.side]}실패`}
         </StatusBadge>
       </button>
     )),
@@ -2476,7 +2480,8 @@ export function StrategyTradeClient() {
         />
         <AppModal
           open={failureModal !== null}
-          title={failureModal ? `${failureModal.row.round}호 ${SIDE_WORDS[failureModal.failure.side]}실패` : "주문 실패"}
+          title={failureModal ? `${failureModal.row.round}호 ${failureModal.failure.kind === "amount_limit_hold"
+            ? "매수 보류" : `${SIDE_WORDS[failureModal.failure.side]}실패`}` : "주문 실패"}
           onClose={() => setFailureModal(null)}
           footer={<button type="button" className="btn btn-primary" onClick={() => setFailureModal(null)}>확인</button>}
         >
@@ -2484,11 +2489,14 @@ export function StrategyTradeClient() {
             <dl style={{ display: "grid", gridTemplateColumns: "80px 1fr", gap: 8, marginBottom: 12 }}>
               <dt>종목</dt><dd>{failureModal.row.name} ({failureModal.row.ticker})</dd>
               <dt>시각</dt><dd>{failureModal.failure.at.slice(0, 19).replace("T", " ")}</dd>
-              <dt>실패 사유</dt><dd style={{ color: "var(--up-color, #d64545)", fontWeight: 600 }}>{failureModal.failure.reason}</dd>
+              <dt>{failureModal.failure.kind === "amount_limit_hold" ? "보류 사유" : "실패 사유"}</dt>
+              <dd style={{ color: "var(--up-color, #d64545)", fontWeight: 600 }}>{failureModal.failure.reason}</dd>
             </dl>
           ) : null}
           <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
-            슬랙 신호는 사유와 함께 회수됐으며, 한도·현금 등 조건이 해소되면 자동 또는 수동으로 다시 주문할 수 있습니다.
+            {failureModal?.failure.kind === "amount_limit_hold"
+              ? "다음 배치에서 매수 조건과 한도를 다시 확인합니다."
+              : "슬랙 신호는 사유와 함께 회수됐으며, 한도·현금 등 조건이 해소되면 자동 또는 수동으로 다시 주문할 수 있습니다."}
           </p>
         </AppModal>
       </TradeCurrencyContext.Provider>
