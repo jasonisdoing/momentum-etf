@@ -110,6 +110,7 @@ python infra/server_scheduler.py   # 배치 스케줄러 (crontab 파싱 → APS
 - **호주 티커는 `ASX:` 접두사.** 미국과 영문 티커가 겹친다(`TECH`, `HACK`). DB·API·화면까지 붙인 채로 유통하고, 외부 호출 직전에만 `utils/asx_ticker.py` 로 벗긴다. 구성종목의 상장 국가는 수집 소스 신호로만 판별(추정 금지).
 - **캐시 TTL 은 `config.py` 상수 3개**(`CACHE_TTL_LIVE/COMPUTE/SLOW`)와 `utils/ttl_cache.TtlCache` 만 쓴다.
 - **종목 가격 경로는 수집 어댑터(`utils/realtime_quotes.py`) → 공통 시세 서비스(`services/price_service.py`) → 봉 반영(`utils/effective_prices.py`)이다.** 화면·전략·알림은 공통 시세·확정 종가 결과만 사용한다. 관심목록의 정규장·확장 등락률과 세션별 노출 정책도 `price_service.quote_session_changes`가 정한다. 확정 정규장 등락률은 기존 확정 봉 경로로 비동기 확인해 거래일별 공유 캐시에 두며 현재가 응답을 지연시키지 않는다. 참고 시세의 제공처 지연 표기는 `WATCHLIST_REFERENCE_ITEMS`가 단일 소스이며 시세 API를 통해 전달한다. 거래대금·NAV 수집은 가격 판정과 별개다.
+- 미니앱 미국 시총은 네이버 목록의 같은 거래소·회사명 보통주 클래스를 묶는다. 네이버 종목 상세의 종가와 상장주식수로 클래스별 시총을 대조한 뒤 합산하며, 지수 구성종목 화면의 시총은 별도 배치에서 적재한다.
 - 관심목록의 시간 단위 변동률은 공통 현재가와 `watchlist_hour_change`가 비동기로 확보한 분봉을 비교한다. 분봉 조회를 기다리느라 현재가 응답이 지연되지 않는다. 호주 목록은 브라우저 시세 캐시에 저장한 호주 현지 거래일의 관측값을 비교한다.
 - 미국 데이마켓의 토스 시세 세션과 증권사 주문 마감은 서로 다른 기준으로 판정한다.
 - **최신 거래일 기준 날짜(화면 `as_of`)는 모든 시장 공통 한국 날짜.** 단 **실시간을 붙일 봉의 날짜**는 그 시장 현지 날짜다(`utils/effective_prices.effective_bar_date`) — 한국 날짜로 미국 봉을 세면 하루 어긋난다.

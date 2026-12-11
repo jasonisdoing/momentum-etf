@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import defaultdict
+from math import isclose
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -125,6 +128,10 @@ def _fetch_page_skipping_bad_items(
 # 네이버 미국 상장 회사 명단에 넣는 시장 — NASDAQ·NYSE 와 그 밖의 거래소 묶음(AMX: NYSE American·Cboe 등).
 # AMX 를 빼면 Cboe 상장인 CBOE 같은 S&P500 종목이 명단에서 빠진다.
 _US_MARKET_CAP_MARKETS = ("NSQ", "NYS", "AMX")
+# 대표 클래스가 화면 순위 밖에 있어도 함께 읽는다. 포착 범위는 시장별 시총 목록 3페이지다.
+_CLASS_LOOKAHEAD_PAGES = 3
+_CLASS_SUFFIX = re.compile(r"\s+Class\s+([A-Z])$", re.IGNORECASE)
+_NAVER_US_STOCK_BASIC_URL = "https://api.stock.naver.com/stock/{symbol}/basic"
 # 순위에서 빼는 업종 — 로이터 업종 코드 5550(집합투자: 폐쇄형 펀드·뮤추얼 펀드·투자 신탁·ETF).
 # 시총 순위는 「미국 상장 회사」 순위라 PHYS·CEF 같은 펀드가 끼어 회사들이 밀리면 안 된다.
 _FUND_INDUSTRY_CODE_PREFIX = "5550"
@@ -155,17 +162,77 @@ def _is_eligible_us_company_item(item: dict[str, Any]) -> bool:
     return item.get("tradableStatus") != "halt"
 
 
+def _has_naver_class_market_cap(candidate: dict[str, Any]) -> bool:
+    """상세의 같은 시점 종가·상장주식수로 목록의 보통주 클래스 시총을 확인한다."""
+    item = candidate["source"]
+    reuters = str(item.get("reutersCode") or "").strip()
+    traded_at = item.get("localTradedAt")
+    if not reuters or not traded_at:
+        return False
+    try:
+        response = requests.get(
+            _NAVER_US_STOCK_BASIC_URL.format(symbol=quote(reuters, safe="")),
+            headers=NAVER_FINANCE_HEADERS,
+            timeout=4,
+        )
+        response.raise_for_status()
+        detail = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("네이버 미국 클래스 시총 확인 실패 (%s): %s", reuters, exc)
+        return False
+    if not isinstance(detail, dict):
+        return False
+    currency = detail.get("currencyType")
+    if (
+        _normalize_us_company_ticker(detail) != candidate["ticker"]
+        or detail.get("stockCodeClassificationType") != "ORD"
+        or not isinstance(currency, dict)
+        or currency.get("code") != "USD"
+        or detail.get("localTradedAt") != traded_at
+        or _parse_float(detail.get("marketValueFullRaw")) != candidate["market_cap"]
+    ):
+        return False
+    shares = _parse_int(detail.get("countOfListedStock"))
+    price = _parse_float(detail.get("closePriceRaw"))
+    # 상세 시총은 달러 정수로 내려오므로 1달러 이내의 절사 차이만 허용한다.
+    return bool(shares and price and isclose(shares * price, candidate["market_cap"], rel_tol=0, abs_tol=1))
+
+
+def _merge_naver_company_classes(candidates: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """같은 거래소의 같은 회사명으로 확인된 보통주를 묶고 앞선 클래스를 대표로 둔다."""
+    groups: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    for ticker, candidate in candidates.items():
+        name = candidate["name"]
+        match = _CLASS_SUFFIX.search(name)
+        exchange = candidate["source"].get("exchangeCode")
+        if match and exchange:
+            groups[(str(exchange), name[: match.start()].strip().casefold())].append((match[1].upper(), ticker))
+
+    for members in groups.values():
+        if len(members) < 2 or len({letter for letter, _ in members}) != len(members):
+            continue
+        tickers = [ticker for _, ticker in sorted(members)]
+        if not all(_has_naver_class_market_cap(candidates[ticker]) for ticker in tickers):
+            logger.warning("네이버 클래스별 시총을 검증하지 못해 합산 생략: %s", ", ".join(tickers))
+            continue
+        representative, *dupes = tickers
+        candidates[representative]["market_cap"] = sum(candidates[ticker]["market_cap"] for ticker in tickers)
+        for ticker in dupes:
+            del candidates[ticker]
+    return [{k: row[k] for k in ("ticker", "name", "market_cap")} for row in candidates.values()]
+
+
 def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
     """네이버 미국 시총 명단(NSQ·NYS·AMX)에서 상위 N개 상장 회사를 가져온다."""
     if limit <= 0:
         raise ValueError(f"시총 상위 개수는 1 이상이어야 합니다: {limit}")
     skipped: list[int] = []
-    by_ticker: dict[str, tuple[float, str]] = {}
+    by_ticker: dict[str, dict[str, Any]] = {}
     for market in _US_MARKET_CAP_MARKETS:
         page_index = 0
         market_tickers: set[str] = set()
         collected = 0
-        while collected < limit:
+        while page_index < _CLASS_LOOKAHEAD_PAGES or collected < limit:
             skipped_before = len(skipped)
             items = _fetch_page_skipping_bad_items(market, page_index, _NAVER_US_PAGE_SIZE_MAX, skipped)
             page_skipped = len(skipped) - skipped_before
@@ -185,24 +252,23 @@ def load_us_top_market_cap_companies(limit: int) -> list[dict[str, Any]]:
                 if not _is_eligible_us_company_item(item):
                     continue
                 cap = _parse_float(item.get("marketCap"))
-                if cap is None or cap <= 0:
+                if cap is None or not 0 < cap < float("inf"):
                     continue
                 name = str(item.get("itemName") or ticker).strip()
-                if cap > by_ticker.get(ticker, (0.0, ""))[0]:
-                    by_ticker[ticker] = (cap, name)
+                current = by_ticker.get(ticker)
+                if current is None or cap > current["market_cap"]:
+                    by_ticker[ticker] = {"ticker": ticker, "name": name, "market_cap": cap, "source": item}
                 collected += 1
-                if collected >= limit:
-                    break
 
             market_tickers.update(page_tickers)
-            if collected >= limit or len(items) + page_skipped < _NAVER_US_PAGE_SIZE_MAX:
+            if len(items) + page_skipped < _NAVER_US_PAGE_SIZE_MAX:
                 break
             page_index += 1
 
     if not by_ticker:
         raise RuntimeError("미국 시총 상위 종목을 불러오지 못했습니다.")
-    ranked = sorted(by_ticker.items(), key=lambda pair: (-pair[1][0], pair[0]))[:limit]
-    return [{"ticker": ticker, "name": name, "market_cap": cap} for ticker, (cap, name) in ranked]
+    companies = _merge_naver_company_classes(by_ticker)
+    return sorted(companies, key=lambda row: (-row["market_cap"], row["ticker"]))[:limit]
 
 
 def load_us_stock_market(market: str, limit: int, min_market_cap_ukm: int = 0) -> dict[str, Any]:

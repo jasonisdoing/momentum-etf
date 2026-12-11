@@ -263,8 +263,63 @@ class WatchlistAustraliaPoolTest(TestCase):
                 {"ticker": "MSFT", "name": "Microsoft Corp", "market_cap": 3200.0},
             ],
         )
-        # 각 시장에서 상위 limit개만 채우면 다음 페이지(start_idx=1)를 조회하지 않는다.
+        # 첫 페이지가 짧으면 해당 거래소를 끝낸다.
         self.assertEqual(calls, [("NSQ", 0, 100), ("NYS", 0, 100), ("AMX", 0, 100)])
+
+    def test_us_market_cap_ranks_companies_with_verified_classes_before_cutoff(self):
+        from utils import us_stock_market_service as service
+
+        traded_at = "2026-12-10T16:00:00-05:00"
+        market = "NASDAQ"
+        pages = {
+            ("NSQ", 0): [
+                {"symbolCode": "SPCX", "marketCap": "1890"},
+                {"symbolCode": "GOOG", "itemName": "알파벳 Class C", "marketCap": "1497", "reutersCode": "GOOG.O"},
+            ],
+            ("NSQ", 1): [
+                {"symbolCode": "GOOGL", "itemName": "알파벳 Class A", "marketCap": "1400", "reutersCode": "GOOGL.O"},
+            ],
+            ("NYS", 0): [{"symbolCode": "OTHER", "itemName": "알파벳 Class B", "marketCap": "70"}],
+            ("AMX", 0): [{"symbolCode": "OTHER2", "marketCap": "60"}],
+        }
+
+        def fetch(exchange, page, size, skipped):
+            return [
+                {"exchangeCode": market if exchange == "NSQ" else exchange, "localTradedAt": traded_at, **row}
+                for row in pages.get((exchange, page), [])
+            ]
+
+        def detail(url, **kwargs):
+            ticker, cap = ("GOOGL", 1400) if "/GOOGL.O/" in url else ("GOOG", 1497)
+            response = service.requests.Response()
+            response.status_code = 200
+            response.json = lambda: {
+                "symbolCode": ticker,
+                "stockCodeClassificationType": "ORD",
+                "currencyType": {"code": "USD"},
+                "localTradedAt": traded_at,
+                "marketValueFullRaw": cap,
+                "countOfListedStock": cap,
+                "closePriceRaw": 1,
+            }
+            return response
+
+        with (
+            patch.object(service, "_NAVER_US_PAGE_SIZE_MAX", 2),
+            patch.object(service, "_fetch_page_skipping_bad_items", side_effect=fetch),
+            patch.object(service.requests, "get", side_effect=detail),
+        ):
+            rows = service.load_us_top_market_cap_companies(4)
+
+        self.assertEqual(
+            [(row["ticker"], row["market_cap"]) for row in rows],
+            [
+                ("GOOGL", 2897),
+                ("SPCX", 1890),
+                ("OTHER", 70),
+                ("OTHER2", 60),
+            ],
+        )
 
     def test_load_kor_top_market_cap_stocks_filters_etfs_and_keeps_preferred(self):
         from utils import kor_stock_market_service

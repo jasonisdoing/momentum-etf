@@ -2,7 +2,7 @@ import { validateStoredWatchlists, type StoredWatchlists, type WatchStock } from
 
 const SNAPSHOT_KEY = "momentum-etf:miniapp:watchlists:v2";
 const nameKey = (country: string) => `momentum-etf:miniapp:names:v2:${country}`;
-const marketCapKey = (country: string) => `momentum-etf:miniapp:market-cap:v2:${country}`;
+const marketCapKey = (country: string) => `momentum-etf:miniapp:market-cap:${country === "us" ? "v3" : "v2"}:${country}`;
 export type StockNames = Record<string, string | null>;
 export type CachedMarketCapList = { country: string; cachedAt: number; stocks: WatchStock[] };
 
@@ -59,6 +59,7 @@ export function loadMarketCapCache(country: string): CachedMarketCapList | null 
 
 export function saveMarketCapCache(entry: CachedMarketCapList): void {
   window.localStorage.setItem(marketCapKey(entry.country), JSON.stringify(entry));
+  if (entry.country === "us") window.localStorage.removeItem("momentum-etf:miniapp:market-cap:v2:us");
 }
 
 export function isMarketCapCacheFresh(entry: CachedMarketCapList | null, now: number, ttlSeconds: number): boolean {
